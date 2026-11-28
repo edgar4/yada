@@ -2,11 +2,14 @@ import Anthropic from "@anthropic-ai/sdk";
 import type {
   ContentBlock,
   ContentBlockParam,
+  Message,
   MessageCreateParamsNonStreaming,
   MessageParam,
   ToolUnion,
 } from "@anthropic-ai/sdk/resources/messages";
 import { z } from "zod";
+import { abortable } from "../../core/abort.js";
+import { retryDelayMs } from "../../core/transient.js";
 import type { ServerToolSettings } from "../options.js";
 import { uniqueSources } from "../../core/content.js";
 import { objectArgs } from "../shared.js";
@@ -51,6 +54,13 @@ const blocksOf = (content: Content): ContentBlockParam[] =>
       );
 
 const maxContinuations = 3;
+
+const streamedTransient = (error: unknown) =>
+  error instanceof Anthropic.APIError &&
+  error.status === undefined &&
+  ["overloaded_error", "api_error", "rate_limit_error"].includes(
+    error.type ?? "",
+  );
 
 const thinkingBlocks = z.array(
   z.looseObject({ type: z.enum(["thinking", "redacted_thinking"]) }),
@@ -264,6 +274,41 @@ export function nativeAnthropicAdapter(
       }),
     };
   };
+  async function* streamLeg(
+    body: MessageCreateParamsNonStreaming,
+    signal: AbortSignal,
+  ): AsyncGenerator<ProviderDelta, Message> {
+    for (let attempt = 0; ; attempt++) {
+      let started = false;
+      try {
+        const stream = client.messages.stream(body, { signal });
+        for await (const event of stream)
+          if (
+            event.type === "content_block_delta" &&
+            event.delta.type === "text_delta"
+          ) {
+            started = true;
+            yield { type: "text", delta: event.delta.text };
+          }
+        return await stream.finalMessage();
+      } catch (error) {
+        if (
+          started ||
+          signal.aborted ||
+          attempt >= settings.maxRetries ||
+          !streamedTransient(error)
+        )
+          throw error;
+        await abortable(
+          () =>
+            new Promise((resolve) =>
+              setTimeout(resolve, retryDelayMs(error, attempt)),
+            ),
+          signal,
+        );
+      }
+    }
+  }
   async function* generate(
     request: ProviderRequest,
   ): AsyncGenerator<ProviderDelta, ProviderResult> {
@@ -276,7 +321,7 @@ export function nativeAnthropicAdapter(
       cache_read_input_tokens: 0,
     };
     for (let leg = 0; ; leg++) {
-      const stream = client.messages.stream(
+      const message = yield* streamLeg(
         {
           ...base,
           messages: [
@@ -291,15 +336,8 @@ export function nativeAnthropicAdapter(
               : []),
           ],
         },
-        { signal: request.signal },
+        request.signal,
       );
-      for await (const event of stream)
-        if (
-          event.type === "content_block_delta" &&
-          event.delta.type === "text_delta"
-        )
-          yield { type: "text", delta: event.delta.text };
-      const message = await stream.finalMessage();
       request.signal.throwIfAborted();
       content.push(...message.content);
       for (const key of Object.keys(usage) as (keyof typeof usage)[])

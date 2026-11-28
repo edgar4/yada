@@ -38,6 +38,26 @@ const openai = (extra: object = {}) =>
   });
 
 describe("anthropic", () => {
+  const overloaded = (prefix = "") =>
+    new Response(
+      `${prefix}event: error\ndata: ${JSON.stringify({ type: "error", error: { type: "overloaded_error", message: "Overloaded" } })}\n\n`,
+      { status: 200, headers: { "content-type": "text/event-stream" } },
+    );
+
+  it("retries an overloaded stream error that comes before any text", async () => {
+    const calls = stubFetch((n) => (n === 1 ? overloaded() : claudeReply()));
+    expect((await anthropic().complete(request())).content).toBe("ok");
+    expect(calls).toHaveLength(2);
+  });
+
+  it("does not retry a stream error after text started", async () => {
+    const start = `event: message_start\ndata: ${JSON.stringify({ type: "message_start", message: { id: "m", type: "message", role: "assistant", model: "m", content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 1, output_tokens: 1 } } })}\n\n`;
+    const block = `event: content_block_start\ndata: ${JSON.stringify({ type: "content_block_start", index: 0, content_block: { type: "text", text: "" } })}\n\nevent: content_block_delta\ndata: ${JSON.stringify({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "Hi" } })}\n\n`;
+    const calls = stubFetch(() => overloaded(start + block));
+    await expect(anthropic().complete(request())).rejects.toThrow();
+    expect(calls).toHaveLength(1);
+  });
+
   it("sends the configured temperature", async () => {
     const calls = stubFetch(() => claudeReply());
     await createProvider({

@@ -21,7 +21,7 @@ import {
   type ToolCallDelivery,
   type ToolCallErrorCode,
 } from "./tool.js";
-import { transient } from "./transient.js";
+import { retryDelayMs, transient } from "./transient.js";
 import {
   checkpointSchema,
   CheckpointError,
@@ -688,7 +688,6 @@ async function summarize(loop: Loop): Promise<RunResult | undefined> {
   return undefined;
 }
 const maxModelRetries = 2;
-const retryBaseMs = 500;
 async function completeWithRetry(
   provider: ProviderAdapter,
   request: ProviderRequest,
@@ -714,9 +713,11 @@ async function backoff(
     !transient(error)
   )
     throw error;
-  const delay = retryBaseMs * 2 ** attempt * (0.5 + Math.random() / 2);
   await abortable(
-    () => new Promise((resolve) => setTimeout(resolve, delay)),
+    () =>
+      new Promise((resolve) =>
+        setTimeout(resolve, retryDelayMs(error, attempt)),
+      ),
     signal,
   );
 }

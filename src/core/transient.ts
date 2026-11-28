@@ -29,3 +29,22 @@ export function transient(error: unknown): boolean {
     )
   );
 }
+
+const maxRetryAfterMs = 60_000;
+const retryAfterMs = (error: unknown) => {
+  const headers = (error as { headers?: unknown } | null)?.headers;
+  const value =
+    headers instanceof Headers
+      ? headers.get("retry-after")
+      : typeof headers === "object" && headers !== null
+        ? (headers as Record<string, unknown>)["retry-after"]
+        : undefined;
+  if (typeof value !== "string" || !value.trim()) return 0;
+  const ms = /^\s*\d+(\.\d+)?\s*$/.test(value)
+    ? Number(value) * 1000
+    : Date.parse(value) - Date.now();
+  return Math.min(maxRetryAfterMs, Math.max(0, ms || 0));
+};
+
+export const retryDelayMs = (error: unknown, attempt: number) =>
+  Math.max(500 * 2 ** attempt * (0.5 + Math.random() / 2), retryAfterMs(error));
