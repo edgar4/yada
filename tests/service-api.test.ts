@@ -478,17 +478,20 @@ it("backs off event stream polling while a run is idle", async () => {
   const s = await setup();
   await s.submit("a");
   const load = vi.spyOn(s.storage.jobs, "load");
+  vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
   const response = await s.call("/v1/conversations/chat/runs/a/events");
   const reader = response.body?.getReader();
   try {
     await reader?.read();
     load.mockClear();
     const next = reader?.read();
-    await new Promise((resolve) => setTimeout(resolve, 1500));
+    await vi.advanceTimersByTimeAsync(1500);
     expect(load.mock.calls.length).toBeLessThan(8);
     await s.storage.jobs.update(s.identity, "chat", "a", { type: "running" });
+    await vi.advanceTimersByTimeAsync(10_000);
     expect((await next)?.done).toBe(false);
   } finally {
+    vi.useRealTimers();
     await reader?.cancel();
   }
 });

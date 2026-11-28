@@ -63,7 +63,6 @@ const base = {
   system: "Help",
   signal: new AbortController().signal,
 };
-const settle = () => new Promise((resolve) => setTimeout(resolve, 10));
 describe("tracing hooks", () => {
   it("records run, model and tool spans without content", async () => {
     const { spans, tracer } = memoryTracer();
@@ -74,7 +73,6 @@ describe("tracing hooks", () => {
       tools: [lookup(() => Promise.resolve("private-output"))],
       hooks: tracingHooks(tracer, { provider: "fake", model: "m1" }),
     });
-    await settle();
     expect(spans.map((span) => span.name)).toEqual([
       "yada.run",
       "yada.model",
@@ -113,7 +111,6 @@ describe("tracing hooks", () => {
       run({ ...base, provider: slow(5), tools: [], hooks }),
       run({ ...base, provider: slow(40), tools: [], hooks }),
     ]);
-    await settle();
     expect(spans.filter((span) => span.name === "yada.run")).toHaveLength(2);
     expect(spans.filter((span) => span.name === "yada.model")).toHaveLength(2);
     expect(spans.every((span) => span.ended)).toBe(true);
@@ -132,7 +129,6 @@ describe("tracing hooks", () => {
       tools: [lookup(() => Promise.reject(new Error("private-error")))],
       hooks: tracingHooks(tracer),
     });
-    await settle();
     const tool = spans.find((span) => span.name === "yada.tool");
     expect(tool?.attrs["tool.outcome"]).toBe("tool_failed");
     expect(tool?.status).toBe("error");
@@ -148,7 +144,6 @@ describe("tracing hooks", () => {
       tools: [],
       hooks: tracingHooks(tracer),
     });
-    await settle();
     expect(result).toEqual({ status: "failed", code: "dependency_failed" });
     expect(spans.every((span) => span.ended)).toBe(true);
     expect(spans[0]?.attrs["run.code"]).toBe("dependency_failed");
@@ -182,7 +177,6 @@ describe("suspended runs", () => {
         Promise.resolve({ status: "awaiting_approval", approvalId: "x" }),
       hooks,
     });
-    await settle();
     expect(result.status).toBe("awaiting_approval");
     expect(events.filter((type) => type.startsWith("run_"))).toEqual([
       "run_suspended",

@@ -7,6 +7,7 @@ import {
   ListToolsRequestSchema,
 } from "@modelcontextprotocol/sdk/types.js";
 import { storageFixture } from "./helpers/storage.js";
+import { expireLeases } from "./helpers/fixtures.js";
 import { connectMcpTransport } from "../src/connectors/mcp/session.js";
 import { createHandler } from "../src/service/http.js";
 import { createWorker } from "../src/service/worker.js";
@@ -291,11 +292,11 @@ describe("MCP elicitation", () => {
     expect(declined.seen.replies.at(-1)).toEqual({ action: "decline" });
     const expired = await setup();
     const b = await expired.connect({ elicitation: true });
-    expect(await expired.durable(b.tools, 50)).toMatchObject({
+    expect(await expired.durable(b.tools, 60_000)).toMatchObject({
       status: "awaiting_approval",
     });
-    await new Promise((resolve) => setTimeout(resolve, 80));
-    expect(await expired.durable(b.tools, 50)).toEqual({
+    expireLeases(61_000);
+    expect(await expired.durable(b.tools, 60_000)).toEqual({
       status: "completed",
       text: "Done",
     });
