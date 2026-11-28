@@ -58,6 +58,25 @@ describe("anthropic", () => {
     expect(calls).toHaveLength(1);
   });
 
+  it("omits empty text blocks", async () => {
+    const calls = stubFetch(() => claudeReply());
+    await anthropic().complete(
+      request([
+        { role: "user", content: "" },
+        {
+          role: "user",
+          content: [
+            { type: "text", text: "" },
+            { type: "text", text: "Hi" },
+          ],
+        },
+      ]),
+    );
+    expect(calls[0]?.body["messages"]).toEqual([
+      { role: "user", content: [{ type: "text", text: "Hi" }] },
+    ]);
+  });
+
   it("completes with a large max_tokens through streaming", async () => {
     const calls = stubFetch(() => claudeReply());
     const provider = createProvider({

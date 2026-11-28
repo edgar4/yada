@@ -44,12 +44,31 @@ export class Suspended extends Error {
     super("Run suspended");
   }
 }
+const elicitationArgs = z.object({
+  requestedSchema: z.record(z.string(), z.unknown()),
+});
+const validators = new Map<string, ReturnType<typeof compileSchema>>();
+const maxValidators = 64;
 export function validElicitation(
   action: Readonly<{ args: unknown }>,
   content: unknown,
 ) {
-  const { requestedSchema } = action.args as Elicitation;
-  return compileSchema(requestedSchema)(content);
+  const args = elicitationArgs.safeParse(action.args);
+  if (!args.success) return false;
+  const key = JSON.stringify(args.data.requestedSchema);
+  let validate = validators.get(key);
+  if (!validate) {
+    try {
+      validate = compileSchema(args.data.requestedSchema);
+    } catch {
+      return false;
+    }
+    const oldest = validators.keys().next().value;
+    if (validators.size >= maxValidators && oldest !== undefined)
+      validators.delete(oldest);
+    validators.set(key, validate);
+  }
+  return validate(content);
 }
 export type ActionExecutor = ((
   tool: WriteTool,

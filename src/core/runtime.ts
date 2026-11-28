@@ -350,6 +350,15 @@ async function executePending(loop: Loop): Promise<RunResult | undefined> {
   }
   return undefined;
 }
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (error: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
 async function executeGroup(
   loop: Loop,
   group: readonly ToolCall[],
@@ -369,18 +378,7 @@ async function executeGroup(
           costShare: Math.min(concurrency, group.length),
         }
       : loop;
-  const slots = group.map(() => {
-    const slot = {} as {
-      promise: Promise<ToolOutcome>;
-      resolve: (outcome: ToolOutcome) => void;
-      reject: (error: unknown) => void;
-    };
-    slot.promise = new Promise((resolve, reject) => {
-      slot.resolve = resolve;
-      slot.reject = reject;
-    });
-    return slot;
-  });
+  const slots = group.map(() => deferred<ToolOutcome>());
   for (const slot of slots) slot.promise.catch(() => undefined);
   let next = 0;
   const worker = async () => {
@@ -618,13 +616,25 @@ function reserveCost(loop: Loop): Promise<RunResult> | undefined {
   }
   return undefined;
 }
+const optionalUsage = [
+  "cacheReadTokens",
+  "cacheWriteTokens",
+  "serverToolCalls",
+] as const;
 function addUsage(state: RunCheckpoint, usage: ProviderResult["usage"]) {
   if (!usage) return;
-  const total = { ...state.usage };
-  for (const [key, value] of Object.entries(usage))
-    total[key as keyof typeof total] =
-      (total[key as keyof typeof total] ?? 0) + value;
-  state.usage = total as NonNullable<RunCheckpoint["usage"]>;
+  const before = state.usage;
+  state.usage = {
+    inputTokens: (before?.inputTokens ?? 0) + usage.inputTokens,
+    outputTokens: (before?.outputTokens ?? 0) + usage.outputTokens,
+    ...Object.fromEntries(
+      optionalUsage.flatMap((key) =>
+        before?.[key] === undefined && usage[key] === undefined
+          ? []
+          : [[key, (before?.[key] ?? 0) + (usage[key] ?? 0)]],
+      ),
+    ),
+  };
 }
 const transcriptLine = (turn: Turn) =>
   turn.role === "assistant"

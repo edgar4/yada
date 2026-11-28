@@ -2,9 +2,11 @@ import Anthropic from "@anthropic-ai/sdk";
 import type {
   ContentBlock,
   ContentBlockParam,
+  ImageBlockParam,
   Message,
   MessageCreateParamsNonStreaming,
   MessageParam,
+  TextBlockParam,
   ToolUnion,
 } from "@anthropic-ai/sdk/resources/messages";
 import { z } from "zod";
@@ -21,6 +23,7 @@ import { uniqueSources } from "../../core/content.js";
 import { clientOptions, objectArgs } from "../shared.js";
 import type {
   Content,
+  ContentPart,
   ProviderAdapter,
   ProviderDelta,
   ProviderRequest,
@@ -39,21 +42,26 @@ export type AnthropicSettings = ServerToolSettings &
     promptCache?: PromptCache | undefined;
   }>;
 
-const blocksOf = (content: Content): ContentBlockParam[] =>
-  typeof content === "string"
-    ? [{ type: "text", text: content }]
-    : content.map((part) =>
-        part.type === "text"
-          ? part
-          : {
-              type: "image",
-              source: {
-                type: "base64",
-                media_type: part.mimeType,
-                data: part.data,
-              },
+const blocksOf = (content: Content): (TextBlockParam | ImageBlockParam)[] =>
+  (typeof content === "string"
+    ? ([{ type: "text", text: content }] satisfies ContentPart[])
+    : content
+  ).flatMap((part): (TextBlockParam | ImageBlockParam)[] =>
+    part.type === "text"
+      ? part.text
+        ? [{ type: "text" as const, text: part.text }]
+        : []
+      : [
+          {
+            type: "image" as const,
+            source: {
+              type: "base64" as const,
+              media_type: part.mimeType,
+              data: part.data,
             },
-      );
+          },
+        ],
+  );
 
 const maxContinuations = 3;
 
@@ -65,7 +73,14 @@ const streamedTransient = (error: unknown) =>
   );
 
 const thinkingBlocks = z.array(
-  z.looseObject({ type: z.enum(["thinking", "redacted_thinking"]) }),
+  z.discriminatedUnion("type", [
+    z.looseObject({
+      type: z.literal("thinking"),
+      thinking: z.string(),
+      signature: z.string(),
+    }),
+    z.looseObject({ type: z.literal("redacted_thinking"), data: z.string() }),
+  ]),
 );
 
 function toMessages(turns: readonly Turn[]) {
@@ -90,7 +105,7 @@ function toMessages(turns: readonly Turn[]) {
             content:
               typeof turn.content === "string"
                 ? turn.content
-                : (blocksOf(turn.content) as never),
+                : blocksOf(turn.content),
           },
         ]);
         break;
@@ -105,18 +120,19 @@ function toMessages(turns: readonly Turn[]) {
           .optional()
           .parse(turn.providerMetadata?.data["contentBlocks"]);
         let calls = 0;
+        const replayed: object[] | undefined = stored?.map((block) =>
+          block.type === "tool_use"
+            ? { ...block, id: turn.toolCalls[calls++]?.id ?? block["id"] }
+            : block,
+        );
         add(
           "assistant",
-          stored
-            ? (stored.map((block) =>
-                block.type === "tool_use"
-                  ? { ...block, id: turn.toolCalls[calls++]?.id ?? block["id"] }
-                  : block,
-              ) as unknown as ContentBlockParam[])
+          replayed
+            ? (replayed as ContentBlockParam[])
             : [
-                ...(thinkingBlocks.parse(
+                ...thinkingBlocks.parse(
                   turn.providerMetadata?.data["thinkingBlocks"] ?? [],
-                ) as unknown as ContentBlockParam[]),
+                ),
                 ...(turn.content
                   ? [{ type: "text" as const, text: turn.content }]
                   : []),
