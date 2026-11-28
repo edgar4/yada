@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { execFile, spawn } from "node:child_process";
 import { glob, mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import {
@@ -7,6 +8,7 @@ import {
   join,
   relative,
   resolve,
+  sep,
 } from "node:path";
 import { z } from "zod";
 import { writeTool } from "../core/action.js";
@@ -16,6 +18,7 @@ import { readTool } from "../core/tool.js";
 const maxOutput = 30_000;
 const exclude = (name: string) => /(^|[/\\])(node_modules|\.git)$/.test(name);
 const allow = () => Promise.resolve(true);
+const hash = (text: string) => createHash("sha256").update(text).digest("hex");
 
 export function truncate(text: string, limit = maxOutput) {
   if (text.length <= limit) return text;
@@ -101,14 +104,17 @@ export function codingTools(options: { root: string }): Tool[] {
   const locate = async (path: string) => {
     const target = resolve(root, path);
     const inside = relative(await real(root), await real(target));
-    if (
-      relative(root, target).startsWith("..") ||
-      inside.startsWith("..") ||
-      isAbsolute(inside)
-    )
+    const escapes = (path: string) =>
+      path.split(sep)[0] === ".." || isAbsolute(path);
+    if (escapes(relative(root, target)) || escapes(inside))
       throw new Error(`Path is outside the project: ${path}`);
     return target;
   };
+  const contained = (path: string) =>
+    locate(path).then(
+      () => true,
+      () => false,
+    );
   const show = (path: string) => relative(root, path) || ".";
   const editInput = z.strictObject({
     path: z.string().min(1),
@@ -129,7 +135,7 @@ export function codingTools(options: { root: string }): Tool[] {
     const after = args.replace_all
       ? before.replaceAll(args.old_string, () => args.new_string)
       : before.replace(args.old_string, () => args.new_string);
-    return { path, before, after };
+    return { path, before, after, version: hash(before) };
   };
   const writeInput = z.strictObject({
     path: z.string().min(1),
@@ -178,13 +184,15 @@ export function codingTools(options: { root: string }): Tool[] {
         path: z.string().default("."),
       }),
       authorize: allow,
-      execute: async ({ pattern, path }) => {
+      execute: async ({ pattern, path }, _identity, signal) => {
         const cwd = await locate(path);
         const files: string[] = [];
         for await (const entry of glob(pattern, {
           cwd,
           exclude,
         })) {
+          signal.throwIfAborted();
+          if (!(await contained(resolve(cwd, entry)))) continue;
           files.push(show(resolve(cwd, entry)));
           if (files.length > 1000) break;
         }
@@ -237,14 +245,15 @@ export function codingTools(options: { root: string }): Tool[] {
           cwd,
           exclude,
         })) {
-          const text = await readFile(resolve(cwd, entry), "utf8").catch(
-            () => "",
-          );
+          signal.throwIfAborted();
+          const file = resolve(cwd, entry);
+          if (!(await contained(file))) continue;
+          const text = await readFile(file, "utf8").catch(() => "");
           if (text.includes("\0")) continue;
           text.split("\n").forEach((line, index) => {
             if (regex.test(line))
               matches.push(
-                `${show(resolve(cwd, entry))}:${String(index + 1)}:${line.slice(0, 500)}`,
+                `${show(file)}:${String(index + 1)}:${line.slice(0, 500)}`,
               );
           });
         }
@@ -259,11 +268,13 @@ export function codingTools(options: { root: string }): Tool[] {
       input: editInput,
       authorize: allow,
       prepare: async (args) => {
-        const { path, before, after } = await edited(args);
-        return { preview: diff(show(path), before, after), version: "1" };
+        const { path, before, after, version } = await edited(args);
+        return { preview: diff(show(path), before, after), version };
       },
-      execute: async (args) => {
-        const { path, after } = await edited(args);
+      execute: async (args, { version }) => {
+        const { path, after, version: current } = await edited(args);
+        if (current !== version)
+          throw new Error("The file changed after the edit was approved");
         await writeFile(path, after);
         return `Edited ${show(path)}`;
       },
@@ -300,26 +311,55 @@ export function codingTools(options: { root: string }): Tool[] {
         Promise.resolve({ preview: `$ ${command}`, version: "1" }),
       execute: ({ command, timeout_ms }, { signal }) =>
         new Promise((done) => {
+          const stop = AbortSignal.any([
+            signal,
+            AbortSignal.timeout(timeout_ms),
+          ]);
           const child = spawn("bash", ["-c", command], {
             cwd: root,
-            signal: AbortSignal.any([signal, AbortSignal.timeout(timeout_ms)]),
+            detached: true,
+            env: Object.fromEntries(
+              Object.entries(process.env).filter(
+                ([name]) => !name.startsWith("YADA_"),
+              ),
+            ),
             stdio: ["ignore", "pipe", "pipe"],
           });
-          let output = "";
-          const collect = (chunk: Buffer) => {
-            output += chunk.toString();
-            if (output.length > 4 * maxOutput)
-              output = truncate(output, 2 * maxOutput);
+          const half = Math.floor(maxOutput / 2);
+          let head = "";
+          let tail = "";
+          let total = 0;
+          let stopped = false;
+          const collect = (chunk: string) => {
+            total += chunk.length;
+            const room = half - head.length;
+            head += chunk.slice(0, Math.max(room, 0));
+            tail = (tail + chunk.slice(Math.max(room, 0))).slice(-half);
           };
-          child.stdout.on("data", collect);
-          child.stderr.on("data", collect);
+          const output = () =>
+            total <= maxOutput
+              ? head + tail
+              : `${head}\n[... ${String(total - maxOutput)} characters omitted ...]\n${tail}`;
+          const kill = () => {
+            stopped = true;
+            try {
+              if (child.pid) process.kill(-child.pid, "SIGKILL");
+            } catch {
+              child.kill("SIGKILL");
+            }
+          };
+          if (stop.aborted) kill();
+          else stop.addEventListener("abort", kill, { once: true });
+          child.stdout.setEncoding("utf8").on("data", collect);
+          child.stderr.setEncoding("utf8").on("data", collect);
           child.on("error", (error) => {
-            done(
-              `${truncate(output)}\n[${error.name === "AbortError" ? "timed out or cancelled" : error.message}]`,
-            );
+            done(`${output()}\n[${error.message}]`);
           });
           child.on("close", (code) => {
-            done(`${truncate(output)}\n[exit code ${String(code)}]`);
+            stop.removeEventListener("abort", kill);
+            done(
+              `${output()}\n[${stopped ? "timed out or cancelled" : `exit code ${String(code)}`}]`,
+            );
           });
         }),
     }),

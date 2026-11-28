@@ -1,8 +1,9 @@
 import { execFile } from "node:child_process";
 import { readFile } from "node:fs/promises";
-import { homedir, platform } from "node:os";
+import { platform } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
+import { defaultHome } from "./agent.js";
 
 const instructionFiles = ["AGENTS.md", "CLAUDE.md", "YADA.md"];
 
@@ -23,11 +24,11 @@ const git = async (root: string, args: string[]) => {
   }
 };
 
-export async function codingSystem(root: string) {
+export async function codingSystem(root: string, home = defaultHome()) {
   const instructions = (
     await Promise.all(
       [
-        join(homedir(), ".yada", "YADA.md"),
+        join(home, "YADA.md"),
         ...instructionFiles.map((name) => join(root, name)),
       ].map(async (path) => {
         const text = await readFile(path, "utf8").catch(() => undefined);
