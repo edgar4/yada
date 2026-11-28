@@ -512,9 +512,14 @@ for (const driver of drivers)
           v1: {
             provider: createFakeProvider(async () => {
               failing = true;
-              await vi.waitFor(() => expect(rejected).toBeGreaterThan(0), {
-                timeout: 20_000,
-              });
+              await vi.waitFor(
+                () => {
+                  expect(rejected).toBeGreaterThan(0);
+                },
+                {
+                  timeout: 20_000,
+                },
+              );
               failing = false;
               return { content: "Done", toolCalls: [], finishReason: "stop" };
             }),
