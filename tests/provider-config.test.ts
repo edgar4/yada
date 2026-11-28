@@ -4,6 +4,7 @@ import {
   pricingFromEnv,
   providerConfigFromEnv,
 } from "../src/index.js";
+import { withFallback } from "../src/providers/config.js";
 import type { ProviderRequest } from "../src/index.js";
 import { chatReply, claudeReply, json, stubFetch } from "./helpers/http.js";
 afterEach(() => vi.unstubAllGlobals());
@@ -171,6 +172,55 @@ it("retries once on the fallback model after a server error", async () => {
     content: "ok",
   });
   expect(calls.map((call) => call.body["model"])).toEqual(["big", "small"]);
+});
+
+it("does not replay fallback model metadata to the primary", async () => {
+  const calls = stubFetch((call) =>
+    call === 1
+      ? json({ error: { message: "overloaded" } }, 529)
+      : call === 2
+        ? claudeReply([
+            { type: "thinking", thinking: "hm", signature: "s" },
+            { type: "text", text: "hi" },
+          ])
+        : claudeReply(),
+  );
+  const provider = createProvider({
+    provider: "anthropic",
+    apiKey: "k",
+    model: "big",
+    fallbackModel: "small",
+    maxRetries: 0,
+  });
+  const first = await provider.complete(request());
+  await provider.complete({
+    ...request(),
+    messages: [
+      { role: "user", content: "Hi" },
+      {
+        role: "assistant",
+        content: first.content,
+        toolCalls: [],
+        ...(first.providerMetadata
+          ? { providerMetadata: first.providerMetadata }
+          : {}),
+      },
+      { role: "user", content: "More" },
+    ],
+  });
+  expect(calls[2]?.body["model"]).toBe("big");
+  expect(JSON.stringify(calls[2]?.body["messages"])).not.toContain("thinking");
+});
+
+it("advertises only the capabilities both models share", () => {
+  const model = (vision: boolean, retries: boolean) => ({
+    name: "m",
+    capabilities: { toolCalling: true, vision, retries },
+    complete: () => Promise.reject(new Error("unused")),
+  });
+  expect(
+    withFallback(model(true, true), model(false, true)).capabilities,
+  ).toEqual({ toolCalling: true, vision: false, retries: true });
 });
 
 it("does not fall back on client errors", async () => {
