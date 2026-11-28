@@ -5,6 +5,7 @@ import { isTerminal } from "../service/terminal.js";
 import {
   conversationStateSchema,
   createJobStore,
+  parseTolerant,
   quarantineScope,
 } from "./jobs.js";
 import { conversationKey, retiredKey } from "./conversations.js";
@@ -20,7 +21,7 @@ export function createRetention(records: ReturnType<typeof recordStore>) {
     retiredRuns: true,
   });
   const stateFrom = (value: unknown) =>
-    stateSchema.parse({
+    parseTolerant(stateSchema, {
       jobs: [],
       ...(Array.isArray(value) || value === undefined ? {} : value),
     });

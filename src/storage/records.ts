@@ -83,6 +83,17 @@ export function recordStore(
     const row = rowSchema.parse(raw);
     return { revision: row.revision, value: cipher.open(id, row.value) };
   }
+  async function stamp(key: string) {
+    const raw: unknown = await db("yada_records")
+      .where({ id: idFor(key) })
+      .first("revision", "updated_at");
+    if (!raw) return undefined;
+    const row = rowSchema
+      .pick({ revision: true })
+      .extend({ updated_at: z.coerce.number() })
+      .parse(raw);
+    return `${String(row.revision)}:${String(row.updated_at)}`;
+  }
   async function write(
     key: string,
     value: unknown,
@@ -283,6 +294,7 @@ export function recordStore(
   }
   return {
     read,
+    stamp,
     write,
     mutate,
     rowId: idFor,

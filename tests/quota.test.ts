@@ -364,7 +364,6 @@ describe.each(drivers)("tenant quotas on %s", (driver) => {
     const s = await storageFixture(driver);
     const { quota } = s.storage;
     const key = JSON.stringify(["quota", "k"]);
-    const other = JSON.stringify(["quota", "j"]);
     const requests = { limit: 2, windowMs: 60_000 };
     const costMicros = { limit: 100, windowMs: 60_000 };
     await quota.consume(key, { requests, costMicros });

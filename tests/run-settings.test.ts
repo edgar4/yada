@@ -122,7 +122,7 @@ describe("corrupt records", () => {
       sequence: 2,
       type: "usage",
       at: 1,
-      futureField: 1,
+      inputTokens: "bogus",
     });
     return value;
   };
@@ -150,7 +150,7 @@ describe("corrupt records", () => {
 
     const { records } = await s.storage.jobs.quarantined();
     expect(records).toHaveLength(1);
-    expect(JSON.stringify(records[0]?.value)).toContain("futureField");
+    expect(JSON.stringify(records[0]?.value)).toContain("bogus");
     expect(records[0]?.issues.length).toBeGreaterThan(0);
   });
 
