@@ -7,7 +7,7 @@ import {
 import type { Identity } from "../core/contracts.js";
 import { ToolCallError } from "../core/tool.js";
 import {
-  executedStatuses,
+  postExecutionStatuses,
   operationId,
   undeliveredOutcome,
   unknownOutcome,
@@ -60,7 +60,7 @@ export function actionExecutor(
       JSON.stringify(state.args) !== JSON.stringify(call.args)
     )
       throw new Error("Action mismatch");
-    if (executedStatuses.includes(state.status)) return state.receipt ?? "";
+    if (postExecutionStatuses.includes(state.status)) return state.receipt ?? "";
     const unresolved = async (): Promise<string | Suspension> => {
       if (tool.reconcile) return { status: "reconciling", approvalId: id };
       await store.unknown(identity, id);

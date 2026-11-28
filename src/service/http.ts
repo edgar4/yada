@@ -5,7 +5,7 @@ import type { YadaStorage } from "../storage/index.js";
 import { elicitationTool, validElicitation } from "../core/action.js";
 import {
   ActionConflict,
-  executedStatuses,
+  postExecutionStatuses,
   type RememberScope,
 } from "../storage/actions.js";
 import { JobConflict } from "../storage/jobs.js";
@@ -366,7 +366,7 @@ export function createHandler(options: {
           const applied =
             action.status === "declined"
               ? !decision.approved
-              : ["approved", "executing", ...executedStatuses].includes(
+              : ["approved", "executing", ...postExecutionStatuses].includes(
                   action.status,
                 ) && decision.approved;
           if (applied) return json({ accepted: true }, 202);
