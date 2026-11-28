@@ -5,9 +5,17 @@ import {
   type RunEvent,
 } from "../client/index.js";
 import { contentText, ValidationError } from "../client/validate.js";
-import { createFace, part, sendIconSlot, sheetFor, slot } from "./dom.js";
+import {
+  createFace,
+  growPrompt,
+  part,
+  sendIconSlot,
+  sheetFor,
+  slot,
+  sourceList,
+} from "./dom.js";
 import { errorLabels, resolveLabels, statusLabels } from "./labels.js";
-import { externalLink, markdown } from "./markdown.js";
+import { markdown } from "./markdown.js";
 import { safeUrl, sanitize } from "./sanitize.js";
 import { unreadSteering } from "./steering.js";
 import { baseStyles, defaultStyles } from "./styles.js";
@@ -260,18 +268,7 @@ export function defineYadaWidget(name = "yada-chat"): void {
     }
 
     private grow(): void {
-      const { prompt } = this;
-      const autoGrow = this.options?.composer?.autoGrow ?? true;
-      prompt.rows = autoGrow ? 1 : 2;
-      prompt.toggleAttribute("data-auto-grow", autoGrow);
-      if (!autoGrow || CSS.supports("field-sizing", "content")) {
-        prompt.style.removeProperty("height");
-        return;
-      }
-      prompt.style.height = "auto";
-      prompt.style.height = `${String(
-        prompt.scrollHeight + prompt.offsetHeight - prompt.clientHeight,
-      )}px`;
+      growPrompt(this.prompt, this.options?.composer?.autoGrow ?? true);
     }
 
     private applyStyles(): void {
@@ -304,21 +301,7 @@ export function defineYadaWidget(name = "yada-chat"): void {
     };
 
     private sourceList(sources: readonly Source[]): Node {
-      const links = sources.filter((source) =>
-        /^https?:\/\//i.test(source.url),
-      );
-      if (!links.length) return document.createDocumentFragment();
-      const list = part("ol", "sources", "sources");
-      list.setAttribute("aria-label", this.labels.sources);
-      for (const source of links) {
-        const link = externalLink(source.url);
-        link.setAttribute("part", "source");
-        link.textContent = source.title || link.hostname;
-        const item = document.createElement("li");
-        item.append(link);
-        list.append(item);
-      }
-      return list;
+      return sourceList(sources, this.labels.sources);
     }
 
     private rendered(build: () => WidgetRendered): Node | undefined {

@@ -1,3 +1,6 @@
+import type { Source } from "../core/content.js";
+import { externalLink } from "./markdown.js";
+
 export const part = <K extends keyof HTMLElementTagNameMap>(
   tag: K,
   name: string,
@@ -39,4 +42,32 @@ export function sheetFor(css: string): CSSStyleSheet {
     sheets.set(css, sheet);
   }
   return sheet;
+}
+
+export function sourceList(sources: readonly Source[], label: string): Node {
+  const links = sources.filter((source) => /^https?:\/\//i.test(source.url));
+  if (!links.length) return document.createDocumentFragment();
+  const list = part("ol", "sources", "sources");
+  list.setAttribute("aria-label", label);
+  for (const source of links) {
+    const link = externalLink(source.url);
+    link.setAttribute("part", "source");
+    link.textContent = source.title || link.hostname;
+    const item = document.createElement("li");
+    item.append(link);
+    list.append(item);
+  }
+  return list;
+}
+export function growPrompt(prompt: HTMLTextAreaElement, autoGrow: boolean) {
+  prompt.rows = autoGrow ? 1 : 2;
+  prompt.toggleAttribute("data-auto-grow", autoGrow);
+  if (!autoGrow || CSS.supports("field-sizing", "content")) {
+    prompt.style.removeProperty("height");
+    return;
+  }
+  prompt.style.height = "auto";
+  prompt.style.height = `${String(
+    prompt.scrollHeight + prompt.offsetHeight - prompt.clientHeight,
+  )}px`;
 }
