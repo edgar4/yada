@@ -584,7 +584,7 @@ function remainingCost({ state, limits, costShare }: Loop) {
   return Math.max(
     0,
     Math.floor(
-      (limits.maxCostMicros - spent - (state.reservedCostMicros ?? 0)) /
+      (limits.maxCostMicros - Math.max(spent, state.reservedCostMicros ?? 0)) /
         (costShare ?? 1),
     ),
   );

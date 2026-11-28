@@ -124,3 +124,38 @@ describe("write tool timeouts", () => {
     );
   });
 });
+
+describe("remaining cost", () => {
+  it("counts the larger of actual spend and reservations once", async () => {
+    let remaining: number | undefined;
+    const lookup = readTool({
+      name: "lookup",
+      description: "d",
+      input: z.strictObject({}),
+      authorize: () => Promise.resolve(true),
+      execute: (_args, _identity, _signal, toolRun) => {
+        remaining = toolRun?.remainingCostMicros;
+        return Promise.resolve("found");
+      },
+    });
+    const provider = createFakeProvider((_request, n) =>
+      n === 1
+        ? { ...call("lookup"), usage: { inputTokens: 50, outputTokens: 0 } }
+        : say("done"),
+    );
+    await run({
+      provider,
+      tools: [lookup],
+      identity,
+      input: "x",
+      system: "s",
+      signal: AbortSignal.timeout(5000),
+      limits: {
+        maxCostMicros: 1000,
+        costPerCallMicros: 100,
+        pricing: { inputMicrosPer1k: 1000, outputMicrosPer1k: 0 },
+      },
+    });
+    expect(remaining).toBe(900);
+  });
+});
