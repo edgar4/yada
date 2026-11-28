@@ -272,7 +272,7 @@ it("expires an approved action before execution and rejects out-of-order receipt
   }
   expect(t.execute).not.toHaveBeenCalled();
 });
-it("reconciles an uncertain write even after cancellation was requested", async () => {
+async function reconcilingRun() {
   const s = await storageFixture("sqlite");
   const t = toolFixture();
   const provider = createFakeProvider((_req, n) =>
@@ -298,19 +298,64 @@ it("reconciles an uncertain write even after cancellation was requested", async 
     "reconciling",
   );
   await worker.stop();
-  await s.storage.jobs.cancel(s.identity, "chat", "run");
+  return { s, t, id, profiles };
+}
+it("reconciles an uncertain write until its receipt resolves", async () => {
+  const { s, t, profiles } = await reconcilingRun();
   t.reconcile
     .mockRejectedValueOnce(new Error("Offline"))
     .mockResolvedValue("Receipt: done");
   const resumed = createWorker({ storage: s.storage, profiles });
-  await resumed.tick();
-  expect((await s.storage.jobs.load(s.identity, "chat", "run"))?.status).toBe(
-    "reconciling",
-  );
-  await resumed.tick();
-  await resumed.tick();
+  const now = vi.spyOn(Date, "now");
+  const start = Date.now();
+  try {
+    now.mockReturnValue(start + 6000);
+    await resumed.tick();
+    expect((await s.storage.jobs.load(s.identity, "chat", "run"))?.status).toBe(
+      "reconciling",
+    );
+    now.mockReturnValue(start + 12_000);
+    await resumed.tick();
+    now.mockReturnValue(start + 18_000);
+    await resumed.tick();
+  } finally {
+    now.mockRestore();
+  }
   expect((await s.storage.jobs.load(s.identity, "chat", "run"))?.status).toBe(
     "completed",
+  );
+  expect(t.execute).toHaveBeenCalledOnce();
+  await resumed.stop();
+});
+it("cancels a reconciling run and marks its action unknown", async () => {
+  const { s, t, id, profiles } = await reconcilingRun();
+  await s.storage.jobs.cancel(s.identity, "chat", "run");
+  const resumed = createWorker({ storage: s.storage, profiles });
+  await resumed.tick();
+  expect((await s.storage.jobs.load(s.identity, "chat", "run"))?.status).toBe(
+    "cancelled",
+  );
+  expect((await s.storage.actions.load(s.identity, id))?.status).toBe(
+    "unknown",
+  );
+  expect(t.execute).toHaveBeenCalledOnce();
+  await resumed.stop();
+});
+it("fails a run whose reconciliation outlasts the window", async () => {
+  const { s, t, id, profiles } = await reconcilingRun();
+  const resumed = createWorker({ storage: s.storage, profiles });
+  const now = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 3_700_000);
+  try {
+    await resumed.tick();
+  } finally {
+    now.mockRestore();
+  }
+  expect(await s.storage.jobs.load(s.identity, "chat", "run")).toMatchObject({
+    status: "failed",
+    outcome: { status: "failed", code: "dependency_failed" },
+  });
+  expect((await s.storage.actions.load(s.identity, id))?.status).toBe(
+    "unknown",
   );
   expect(t.execute).toHaveBeenCalledOnce();
   await resumed.stop();

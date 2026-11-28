@@ -16,7 +16,7 @@ Yada binds approval to the authenticated tenant and actor, run, tool call, exact
 
 Before execution, Yada rechecks authorization and prepared state. Duplicate decisions cannot execute an action twice. Once execution starts, subsequent recovery checks the receipt; it does not issue the write again. A lost response produces `reconciling`, including when cancellation interrupts an already-started write. Cancellation cannot undo an external change.
 
-Persist operation receipts in the system that owns the mutation. If the backend cannot resolve an ambiguous result, the run remains reconciling for operator investigation; do not retry it under a new operation ID. A new tool version or changed arguments require a new proposal. Do not implement writes through `readTool` or read-only MCP annotations.
+Persist operation receipts in the system that owns the mutation. If the backend cannot resolve an ambiguous result, the run stays reconciling for up to one hour; then the worker marks the action `unknown` and fails the run with `dependency_failed`. Cancelling a reconciling run likewise marks the action `unknown` and ends the run as `cancelled`. Investigate the receipt and do not retry under a new operation ID. A new tool version or changed arguments require a new proposal. Do not implement writes through `readTool` or read-only MCP annotations.
 
 ## Action lifecycle
 

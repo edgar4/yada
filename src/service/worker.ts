@@ -25,7 +25,12 @@ import { runTurns, type SummarizeOptions } from "../core/runtime.js";
 import { RunLeaseError, type RunOwnership } from "../storage/runs.js";
 import type { YadaStorage } from "../storage/index.js";
 import type { JobStore } from "../storage/jobs.js";
-import { isTerminal, usageFieldsSchema, type RunEvent } from "./contracts.js";
+import {
+  isTerminal,
+  usageFieldsSchema,
+  type Job,
+  type RunEvent,
+} from "./contracts.js";
 import {
   resolveSetting,
   type ProfileSetting,
@@ -52,6 +57,12 @@ export type AgentProfile = Readonly<{
   summarize?: SummarizeOptions;
 }>;
 const maxAdapters = 4096;
+const reconcileWindowMs = 3_600_000;
+const reconcilingSince = (job: Job) => {
+  const marks = job.events.filter((event) => event.type === "reconciling");
+  const last = marks.at(-1);
+  return marks.find((event) => event.approvalId === last?.approvalId)?.at;
+};
 const usageEvent = (usage: unknown) => {
   const fields = usageFieldsSchema.safeParse(usage).data;
   return fields && { type: "usage" as const, ...fields };
@@ -382,7 +393,28 @@ export function createWorker(options: {
         ...(exhausted ? { code: "retry_exhausted" } : {}),
       });
     };
+    const abandonReconciling = async (final: TerminalResult) => {
+      const tree = await runTree(runs, identity, runId, true);
+      for (const id of tree.actionIds)
+        if (
+          (await options.storage.actions.load(identity, id))?.status ===
+          "executing"
+        )
+          await options.storage.actions.unknown(identity, id);
+      await finalize(final);
+    };
     try {
+      const current = await loadJob();
+      if (current?.status === "reconciling") {
+        const since = reconcilingSince(current);
+        if (current.cancelRequested)
+          return await abandonReconciling({ status: "cancelled" });
+        if (since !== undefined && Date.now() - since >= reconcileWindowMs)
+          return await abandonReconciling({
+            status: "failed",
+            code: "dependency_failed",
+          });
+      }
       await checkCancellation();
       const stored = await runs.load(identity, runId);
       const context: RunContext = {
