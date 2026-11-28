@@ -20,6 +20,8 @@ type Script = Readonly<{
   approval?: Readonly<{ expiresAt: number }>;
   runStatus?: number;
   eventsStatus?: number;
+  snapshot?: boolean;
+  approvalStatuses?: readonly string[];
 }>;
 declare global {
   const Yada: Readonly<{
@@ -51,8 +53,9 @@ window.waiting = [
 ];
 window.calls = [];
 window.seen = [];
-window.mock = (script = {}) =>
-  new Yada.BrowserClient({
+window.mock = (script = {}) => {
+  let approvals = 0;
+  return new Yada.BrowserClient({
     baseUrl: "http://localhost:1",
     reconnectDelayMs: 0,
     maxRetries: 0,
@@ -71,7 +74,7 @@ window.mock = (script = {}) =>
         return Response.json({
           id: "a",
           preview: script.preview ?? "firstName: Testy",
-          status: "pending",
+          status: script.approvalStatuses?.[approvals++] ?? "pending",
           expiresAt: Date.now() + 60000,
           ...(script.approval ?? {}),
         });
@@ -96,10 +99,12 @@ window.mock = (script = {}) =>
       const input = init.body ? JSON.parse(init.body) : { id: "run", profileId: "p", input: "Hello" };
       return Response.json({
         ...input, createdAt: 1, updatedAt: 1, status: "queued", cancelRequested: false,
-        history: script.history ?? [], steering: [], events: [],
+        history: script.history ?? [], steering: [],
+        events: script.snapshot ? (script.events ?? window.waiting) : [],
       }, { status: init.method === "POST" ? 202 : 200 });
     },
   });
+};
 window.make = (options = {}, script = {}, attributes = {}, children = "") => {
   const element = document.createElement("yada-chat");
   for (const [key, value] of Object.entries(attributes)) element.setAttribute(key, value);
@@ -847,7 +852,7 @@ describe("hooks", () => {
             return button;
           },
         },
-        { approval: { expiresAt: 1 } },
+        { approval: { expiresAt: 1 }, approvalStatuses: ["expired"] },
       ),
     );
     await send(page);
@@ -860,6 +865,37 @@ describe("hooks", () => {
         window.calls.some((call) => call.endsWith("/decision")),
       ),
     ).toBe(false);
+  });
+
+  it("keeps a pending approval usable when the client clock says it expired", async () => {
+    const page = await open();
+    await page.evaluate(() => make({}, { approval: { expiresAt: 1 } }));
+    await send(page);
+    const widget = page.locator("yada-chat");
+    const approve = widget.getByRole("button", { name: "Approve action" });
+    await approve.waitFor();
+    await page.waitForTimeout(150);
+    expect(await approve.isEnabled()).toBe(true);
+  });
+
+  it("disables an approval once the server reports it expired", async () => {
+    const page = await open();
+    await page.evaluate(() =>
+      make(
+        {},
+        {
+          approval: { expiresAt: Date.now() + 300 },
+          approvalStatuses: ["pending", "expired"],
+        },
+      ),
+    );
+    await send(page);
+    const approve = page
+      .locator("yada-chat")
+      .getByRole("button", { name: "Approve action" });
+    await approve.waitFor();
+    expect(await approve.isEnabled()).toBe(true);
+    await expect.poll(() => approve.isDisabled()).toBe(true);
   });
 
   it("shows tool activity through a hook and clears it", async () => {
@@ -1105,5 +1141,141 @@ describe("theming guide", () => {
       expect(guide, name).toContain(`\`${name}\``);
     const labels = /`errorCorruptRecord`/.test(browserGuide);
     expect(labels).toBe(true);
+  });
+});
+
+describe("streaming", () => {
+  const deltas = [
+    { version: 1, sequence: 1, type: "queued", at: 1 },
+    { version: 1, sequence: 2, type: "text_delta", at: 1, text: "Hel" },
+    { version: 1, sequence: 2, type: "text_delta", at: 1, text: "lo" },
+  ] as const;
+
+  it("hides the growing message from screen readers until it completes", async () => {
+    const page = await open();
+    await page.evaluate(
+      (events) => make({}, { events }),
+      [
+        ...deltas,
+        { version: 1, sequence: 2, type: "completed", at: 1, text: "Hello" },
+      ],
+    );
+    const widget = await send(page);
+    const message = widget.locator(".assistant");
+    await expect.poll(() => message.count()).toBe(1);
+    await expect.poll(() => message.textContent()).toBe("Hello");
+    expect(await message.getAttribute("aria-hidden")).toBeNull();
+    const streaming = await open();
+    await streaming.evaluate((events) => make({}, { events }), [...deltas]);
+    const live = await send(streaming);
+    const bubble = live.locator(".assistant");
+    await expect.poll(() => bubble.textContent()).toBe("Hello");
+    expect(await bubble.getAttribute("aria-hidden")).toBe("true");
+  });
+
+  it("reports a throwing message hook once per message", async () => {
+    const page = await open();
+    await page.evaluate(
+      (events) =>
+        make(
+          {
+            renderMessage: (message) => {
+              if (message.role === "assistant") throw new Error("boom");
+              return null;
+            },
+          },
+          { events },
+        ),
+      [...deltas],
+    );
+    const widget = await send(page);
+    await expect
+      .poll(() => widget.locator(".assistant").textContent())
+      .toBe("Hello");
+    await page.waitForTimeout(100);
+    expect(
+      await page.evaluate(
+        () => window.seen.filter(([type]) => type === "yada-error").length,
+      ),
+    ).toBe(1);
+  });
+
+  it("neither focuses nor emits host events for a replayed finished run", async () => {
+    const page = await open();
+    await page.evaluate(
+      async (events) => {
+        const widget = make({}, { events, snapshot: true });
+        await widget.resume("run");
+      },
+      [
+        { version: 1, sequence: 1, type: "queued", at: 1 },
+        { version: 1, sequence: 2, type: "completed", at: 1, text: "Done" },
+      ],
+    );
+    const widget = page.locator("yada-chat");
+    await widget.locator(".assistant", { hasText: "Done" }).waitFor();
+    await page.waitForTimeout(100);
+    expect(
+      await page.evaluate(() => window.widget?.shadowRoot?.activeElement),
+    ).toBeNull();
+    expect(
+      await page.evaluate(() =>
+        window.seen.some(([type]) => type === "yada-run-end"),
+      ),
+    ).toBe(false);
+  });
+});
+
+describe("status labels", () => {
+  it("labels every run status, including overridden ones", async () => {
+    const page = await open();
+    await page.evaluate(() =>
+      make(
+        { labels: { reconciling: "Checking {name}" } },
+        {
+          events: [
+            { version: 1, sequence: 1, type: "steering_received", at: 1 },
+            { version: 1, sequence: 2, type: "reconciling", at: 1 },
+          ],
+        },
+      ),
+    );
+    const widget = await send(page);
+    await expect
+      .poll(() => widget.getByRole("status").textContent())
+      .toBe("Checking Yada");
+    const other = await open();
+    await other.evaluate(() =>
+      make(
+        {},
+        {
+          events: [
+            { version: 1, sequence: 1, type: "steering_received", at: 1 },
+          ],
+        },
+      ),
+    );
+    const status = (await send(other)).getByRole("status");
+    await expect.poll(() => status.textContent()).toBe("message received");
+  });
+});
+
+describe("oversized input", () => {
+  it("shows an error instead of throwing for an over-long suggestion", async () => {
+    const page = await open();
+    const errors: string[] = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    await page.evaluate(() =>
+      make({ suggestions: [{ label: "Long", text: "x".repeat(33_000) }] }),
+    );
+    const widget = page.locator("yada-chat");
+    await widget.getByRole("button", { name: "Long" }).click();
+    await widget.getByRole("alert").getByText("too long").waitFor();
+    expect(errors).toEqual([]);
+    expect(
+      await page.evaluate(() =>
+        window.calls.some((call) => call.includes("POST")),
+      ),
+    ).toBe(false);
   });
 });

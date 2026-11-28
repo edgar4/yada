@@ -392,6 +392,41 @@ describe("browser widget", () => {
       "Done",
     );
   });
+  it("follows a streaming reply only while the reader is at the bottom", async () => {
+    deltaMode = true;
+    const page = await open();
+    const widget = await start(page);
+    const assistant = widget.locator(".assistant");
+    await expect.poll(() => assistant.textContent()).toBe("Hello there");
+    const delta = (text: string) => {
+      for (const response of streams)
+        response.write(
+          `${JSON.stringify({ version: 1, sequence: 2, type: "text_delta", at: 1, text })}\n`,
+        );
+    };
+    const log = widget.locator(".log");
+    const offset = () =>
+      log.evaluate(
+        (element) =>
+          element.scrollHeight - element.scrollTop - element.clientHeight,
+      );
+    delta("\n\n" + "line\n\n".repeat(60));
+    await expect
+      .poll(() => assistant.textContent().then((text) => text?.length))
+      .toBeGreaterThan(200);
+    await expect.poll(offset).toBeLessThan(24);
+    await log.evaluate((element) => {
+      element.scrollTop = 0;
+    });
+    await page.waitForTimeout(100);
+    delta("tail");
+    await expect
+      .poll(() =>
+        assistant.textContent().then((text) => text?.endsWith("tail")),
+      )
+      .toBe(true);
+    expect(await log.evaluate((element) => element.scrollTop)).toBeLessThan(24);
+  });
   it("links cited sources and only http(s) Markdown links", async () => {
     const page = await open();
     const widget = await start(page);
@@ -701,6 +736,31 @@ describe("browser widget", () => {
       await page.close();
     },
   );
+
+  it("restores unread messages to the draft when together they are too long to resend", async () => {
+    const page = await open();
+    const widget = await start(page);
+    const first = "a".repeat(20_000);
+    const second = "b".repeat(20_000);
+    await widget.getByRole("button", { name: "Approve action" }).waitFor();
+    await widget.getByRole("textbox").fill(first);
+    await widget.getByRole("button", { name: "Send", exact: true }).click();
+    await expect.poll(() => steered.length).toBe(1);
+    await expect
+      .poll(() => widget.locator(".user").last().textContent())
+      .toContain(first);
+    const { id } = JSON.parse(steered[0] ?? "{}") as { id: string };
+    unconsumed = [{ id, input: first, consumed: false }];
+    steerConflict = "completed";
+    await widget.getByRole("textbox").fill(second);
+    await widget.getByRole("button", { name: "Send", exact: true }).click();
+    await widget.getByRole("alert").getByText("too long").waitFor();
+    expect(await widget.getByRole("textbox").inputValue()).toBe(
+      `${first}\n\n${second}`,
+    );
+    expect(inputs).toHaveLength(1);
+    await page.close();
+  });
 
   it("recovers an unread message when the element is moved as the run ends", async () => {
     const page = await open();
