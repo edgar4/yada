@@ -151,7 +151,9 @@ async function runLoop(
   emit: (event: AgentEvent) => void,
 ): Promise<RunResult> {
   const { provider } = options;
-  const limits = limitsSchema.parse(options.limits ?? {});
+  const parsedLimits = limitsSchema.safeParse(options.limits ?? {});
+  if (!parsedLimits.success) throw new Error("Invalid run limits");
+  const limits = parsedLimits.data;
   const deadline = limits.maxDurationMs
     ? AbortSignal.timeout(limits.maxDurationMs)
     : undefined;
@@ -177,7 +179,7 @@ async function runLoop(
   const tools = new Map(options.tools.map((tool) => [tool.spec.name, tool]));
   if (tools.size !== options.tools.length)
     throw new Error("Duplicate tool names");
-  const state = checkpointSchema.parse(
+  const checkpoint = checkpointSchema.safeParse(
     options.checkpoint ?? {
       version: 1,
       messages: [
@@ -189,6 +191,12 @@ async function runLoop(
       calls: 0,
     },
   );
+  if (!checkpoint.success) {
+    const result: TerminalResult = { status: "failed", code: "corrupt_record" };
+    emit({ type: "run_finished", result });
+    return result;
+  }
+  const state = checkpoint.data;
   const save = async () => {
     try {
       await options.persist?.(structuredClone(state));
@@ -228,9 +236,7 @@ async function runLoop(
   );
   const loop: Loop = {
     options,
-    system: options.output
-      ? `${options.system}\n\nAnswer with only JSON matching this JSON Schema:\n${JSON.stringify(z.toJSONSchema(options.output))}`
-      : options.system,
+    system: options.system,
     signal,
     identity,
     limits,
@@ -247,6 +253,8 @@ async function runLoop(
   };
   try {
     signal.throwIfAborted();
+    if (options.output)
+      loop.system = `${options.system}\n\nAnswer with only JSON matching this JSON Schema:\n${JSON.stringify(z.toJSONSchema(options.output))}`;
     for (const tool of tools.values())
       if (await abortable(() => tool.authorize(identity), signal))
         loop.visible.push(tool);
