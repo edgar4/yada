@@ -229,6 +229,15 @@ export function createMcpOAuth(options: {
           discovery.authorizationServerUrl
       )
         throw new Error("OAuth discovery issuer mismatch");
+      const metadata = discovery.authorizationServerMetadata;
+      for (const endpoint of [
+        metadata?.authorization_endpoint,
+        metadata?.token_endpoint,
+        metadata?.registration_endpoint,
+        metadata?.revocation_endpoint,
+      ])
+        if (endpoint !== undefined && !allowedEndpoint(new URL(endpoint)))
+          throw new Error("OAuth discovery endpoint not allowed");
       return update({ discovery });
     },
     state: () =>
