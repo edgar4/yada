@@ -162,3 +162,36 @@ it("accepts reviewed OpenAPI path templates", () => {
     "mismatch",
   );
 });
+it("cancels the body of a failed response", async () => {
+  const cancel = vi.fn();
+  const body = new ReadableStream({ cancel });
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(() => Promise.resolve(new Response(body, { status: 500 }))),
+  );
+  await expect(
+    httpReadTool(httpOptions).execute({ id: "a" }, identity, signal()),
+  ).rejects.toThrow("HTTP read failed");
+  expect(cancel).toHaveBeenCalledOnce();
+});
+it("keeps the real error when cancelling the stream rejects", async () => {
+  const body = new ReadableStream({
+    pull(controller) {
+      controller.enqueue(new Uint8Array(10));
+    },
+    cancel() {
+      throw new Error("cancel failed");
+    },
+  });
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(() => Promise.resolve(new Response(body))),
+  );
+  await expect(
+    httpReadTool({ ...httpOptions, maxBytes: 3 }).execute(
+      { id: "a" },
+      identity,
+      signal(),
+    ),
+  ).rejects.toThrow("too large");
+});
