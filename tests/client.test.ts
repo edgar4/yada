@@ -5,6 +5,7 @@ import {
   type RunEvent,
 } from "../src/client/index.js";
 import { parseApproval } from "../src/client/validate.js";
+import { json } from "./helpers/http.js";
 
 const event = (
   sequence: number,
@@ -22,8 +23,6 @@ const job = {
   history: [],
   events: [event(1, "queued")],
 };
-const json = (value: unknown, status = 200) =>
-  new Response(JSON.stringify(value), { status });
 const stream = (...values: unknown[]) =>
   new Response(values.map((value) => JSON.stringify(value)).join("\n"), {
     headers: { "content-type": "application/x-ndjson" },

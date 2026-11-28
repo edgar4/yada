@@ -2,8 +2,8 @@ import { expect, it, vi } from "vitest";
 import { connectMcp, readTool, reconnectingMcp } from "../src/index.js";
 import type { McpConnection, ReadTool } from "../src/index.js";
 import { z } from "zod";
+import { identity } from "./helpers/fixtures.js";
 
-const identity = { actorId: "a", tenantId: "t" };
 it("rediscovers a restarted real stdio server", async () => {
   let latest: McpConnection | undefined;
   const authorize = vi.fn(() => Promise.resolve(true));

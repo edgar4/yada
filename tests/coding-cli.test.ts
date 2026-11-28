@@ -4,9 +4,9 @@ import { join } from "node:path";
 import { PassThrough, Readable } from "node:stream";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createCodingAgent, createFakeProvider } from "../src/index.js";
-import type { ProviderResult } from "../src/index.js";
 import { chat, colorDiff, printer, printOnce } from "../src/cli/chat.js";
 import { commands, startCoding } from "../src/cli/coding.js";
+import { say } from "./helpers/fixtures.js";
 
 vi.mock("../src/cli/tui.js", () => ({
   runTui: vi.fn(
@@ -22,11 +22,6 @@ vi.mock("../src/cli/tui.js", () => ({
     },
   ),
 }));
-const say = (content: string): ProviderResult => ({
-  content,
-  toolCalls: [],
-  finishReason: "stop",
-});
 let root: string;
 let output: string;
 beforeEach(async () => {

@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { httpReadTool, reviewedOpenApiGet } from "../src/connectors/http.js";
-const identity = { actorId: "a", tenantId: "t" };
+import { identity } from "./helpers/fixtures.js";
 const signal = () => AbortSignal.timeout(5000);
 afterEach(() => {
   vi.unstubAllGlobals();

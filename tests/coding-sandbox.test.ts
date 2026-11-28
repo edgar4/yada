@@ -17,8 +17,8 @@ import {
   listSessions,
 } from "../src/index.js";
 import type { ReadTool, Tool, WriteTool } from "../src/index.js";
+import { identity } from "./helpers/fixtures.js";
 
-const identity = { actorId: "a", tenantId: "t" };
 const signal = new AbortController().signal;
 let parent: string;
 let root: string;

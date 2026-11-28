@@ -12,14 +12,8 @@ import { run } from "../src/core/runtime.js";
 import { actionExecutor } from "../src/service/actions.js";
 import { CheckpointError } from "../src/core/checkpoint.js";
 import { conversationKey } from "../src/storage/conversations.js";
+import { gate } from "./helpers/fixtures.js";
 
-function gate() {
-  let release = () => {};
-  const waiting = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  return { release, waiting };
-}
 function toolFixture() {
   const authorize = vi.fn(() => Promise.resolve(true));
   const execute = vi.fn(() => Promise.resolve("receipt"));

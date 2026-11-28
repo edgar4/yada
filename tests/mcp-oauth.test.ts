@@ -5,7 +5,7 @@ import {
   type McpOAuthStore,
   type OAuthSession,
 } from "../src/index.js";
-const identity = { actorId: "a", tenantId: "t" };
+import { identity } from "./helpers/fixtures.js";
 function setup() {
   const records = new Map<string, OAuthSession>();
   const store: McpOAuthStore = {

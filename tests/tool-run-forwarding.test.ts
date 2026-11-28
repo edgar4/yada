@@ -12,12 +12,7 @@ import type { ProviderResult, ToolRun } from "../src/index.js";
 import type { ActionExecutor } from "../src/core/action.js";
 import { actionExecutor } from "../src/service/actions.js";
 import { storageFixture } from "./helpers/storage.js";
-const identity = { actorId: "a", tenantId: "t" };
-const say = (content: string): ProviderResult => ({
-  content,
-  toolCalls: [],
-  finishReason: "stop",
-});
+import { identity, say } from "./helpers/fixtures.js";
 const call = (name: string): ProviderResult => ({
   content: "",
   toolCalls: [{ id: "c1", name, args: {} }],

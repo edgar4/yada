@@ -10,17 +10,7 @@ import {
   writeTool,
 } from "../src/index.js";
 import type { ProviderResult } from "../src/index.js";
-const identity = { actorId: "a", tenantId: "t" };
-const say = (content: string): ProviderResult => ({
-  content,
-  toolCalls: [],
-  finishReason: "stop",
-});
-const call = (name: string, args: unknown): ProviderResult => ({
-  content: "",
-  toolCalls: [{ id: "c1", name, args }],
-  finishReason: "tool_calls",
-});
+import { identity, say, call } from "./helpers/fixtures.js";
 const base = { description: "d", system: "s" };
 const parent = (tool: ReturnType<typeof agentTool>, signal?: AbortSignal) => {
   const provider = createFakeProvider((_r, n) =>

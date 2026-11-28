@@ -5,6 +5,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { SSEServerTransport } from "@modelcontextprotocol/sdk/server/sse.js";
 import { z } from "zod";
 import { connectMcp } from "../src/index.js";
+import { identity } from "./helpers/fixtures.js";
 
 let http: Server | undefined;
 afterEach(() => {
@@ -38,7 +39,6 @@ async function legacyServer(postStatus: number) {
   return `http://127.0.0.1:${String((http.address() as AddressInfo).port)}/mcp`;
 }
 
-const identity = { actorId: "a", tenantId: "t" };
 const access = { identity, authorize: () => Promise.resolve(true) };
 
 it("falls back to legacy SSE when Streamable HTTP is unsupported", async () => {

@@ -8,13 +8,13 @@ import {
   run,
 } from "../src/index.js";
 import { transient } from "../src/core/transient.js";
-import type { ProviderAdapter, ProviderResult } from "../src/index.js";
+import type { ProviderAdapter } from "../src/index.js";
 import { chatReply, claudeReply, stubFetch } from "./helpers/http.js";
+import { identity, say } from "./helpers/fixtures.js";
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.useRealTimers();
 });
-const identity = { actorId: "a", tenantId: "t" };
 const input = {
   tools: [],
   identity,
@@ -24,11 +24,6 @@ const input = {
     return AbortSignal.timeout(20_000);
   },
 };
-const say = (content: string): ProviderResult => ({
-  content,
-  toolCalls: [],
-  finishReason: "stop",
-});
 
 describe("transient", () => {
   class APIConnectionError extends Error {}

@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { createProvider, type ProviderResult } from "../src/index.js";
+import { json } from "./helpers/http.js";
 afterEach(() => vi.unstubAllGlobals());
 const sse = (events: readonly [string | undefined, unknown][]) =>
   new Response(
@@ -11,10 +12,6 @@ const sse = (events: readonly [string | undefined, unknown][]) =>
       .join(""),
     { headers: { "content-type": "text/event-stream" } },
   );
-const json = (body: unknown) =>
-  new Response(JSON.stringify(body), {
-    headers: { "content-type": "application/json" },
-  });
 const anthropicMessage = {
   id: "msg_1",
   type: "message",

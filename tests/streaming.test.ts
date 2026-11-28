@@ -13,6 +13,7 @@ import {
   type ProviderResult,
 } from "../src/index.js";
 import { eventSchema } from "../src/service/contracts.js";
+import { identity } from "./helpers/fixtures.js";
 const lookup = readTool({
   name: "lookup",
   description: "Lookup",
@@ -34,7 +35,6 @@ const script = (_: unknown, call: number): ProviderResult =>
         finishReason: "stop",
         usage: { inputTokens: 5, outputTokens: 4 },
       };
-const identity = { actorId: "a", tenantId: "t" };
 const options = (
   provider = createFakeProvider(script, ["Hello ", "there"]),
 ) => ({

@@ -6,8 +6,8 @@ import { afterEach, expect, it, vi } from "vitest";
 import { connectMcp, mcpServersFromEnv } from "../src/index.js";
 import { contentText } from "../src/core/content.js";
 import type { McpConnection } from "../src/index.js";
+import { identity } from "./helpers/fixtures.js";
 
-const identity = { actorId: "a", tenantId: "t" };
 const access = { identity, authorize: () => Promise.resolve(true) };
 const tsx = pathToFileURL(createRequire(import.meta.url).resolve("tsx")).href;
 const cleanups: (() => Promise<void>)[] = [];

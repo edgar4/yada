@@ -11,8 +11,8 @@ import {
   ToolCallError,
   type Tool,
 } from "../src/index.js";
+import { identity } from "./helpers/fixtures.js";
 
-const identity = { actorId: "a", tenantId: "t" };
 const signal = () => AbortSignal.timeout(5000);
 const cleanups: (() => Promise<void>)[] = [];
 afterEach(async () => {
