@@ -66,7 +66,7 @@ Ctrl+C or Esc stops the current turn. Ctrl+C on an empty prompt quits.
 | `auto`      | yes   | yes        | yes            |
 | `read-only` | yes   | no         | no             |
 
-`ask` is the default. `-p` defaults to `read-only`, since nobody is there to approve. Answering "always" allows that tool for the rest of the session. Every edit and new file shows a diff first. Paths outside the project, including through symlinks, are refused. `/undo` restores files only; it cannot undo shell commands.
+`ask` is the default. `-p` defaults to `read-only`, since nobody is there to approve. Answering "always" allows that tool for the rest of the session. Every edit and new file shows a diff first. Paths outside the project, including through symlinks, are refused. In `auto-edit`, writes under `.git` or `.husky` still ask. Shell commands do not see `YADA_*` environment variables. Answers to approval prompts must be typed after the prompt appears. `/undo` restores files only; it cannot undo shell commands.
 
 ## Tools
 
@@ -79,7 +79,7 @@ Ctrl+C or Esc stops the current turn. Ctrl+C on an empty prompt quits.
 | `write_file` | Create or overwrite a file                                     |
 | `bash`       | Run a command in the project, with a timeout and capped output |
 
-Skills in `.claude/skills`, `.agents/skills` and `~/.yada/skills` are loaded too.
+Skills in `.claude/skills`, `.agents/skills` and `~/.yada/skills` are loaded too; invalid or duplicate skills are skipped with a warning, and the first directory wins.
 
 ## Context and sessions
 

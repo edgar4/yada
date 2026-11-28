@@ -1,6 +1,21 @@
+import type { PermissionMode } from "../coding/agent.js";
 import type { ToolCall } from "../core/contracts.js";
 
-export const modes = ["ask", "auto-edit", "auto", "read-only"] as const;
+export const modes: readonly PermissionMode[] = [
+  "ask",
+  "auto-edit",
+  "auto",
+  "read-only",
+];
+
+export const isMode = (value: unknown): value is PermissionMode =>
+  modes.some((mode) => mode === value);
+
+export const printable = (text: string) =>
+  text.replace(
+    /(?![\n\t])[\p{Cc}\u202a-\u202e\u2066-\u2069]/gu,
+    (char) => `\\u${(char.codePointAt(0) ?? 0).toString(16).padStart(4, "0")}`,
+  );
 
 export const help = `Commands:
   /clear            start a new session
@@ -17,7 +32,7 @@ export function callSummary(call: ToolCall) {
     .map((key) => args[key])
     .find((value) => typeof value === "string");
   const text = typeof main === "string" ? main : JSON.stringify(args);
-  return `${call.name}(${text.length > 80 ? `${text.slice(0, 79)}…` : text})`;
+  return `${call.name}(${printable(text.length > 80 ? `${text.slice(0, 79)}…` : text)})`;
 }
 
 export function resultSummary(content: string, failed: boolean) {
