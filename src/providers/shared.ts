@@ -30,4 +30,8 @@ export function withTrailingImages<M>(
   flush();
   return messages;
 }
-export { uniqueSources } from "../core/content.js";
+
+export const objectArgs = (args: unknown): Record<string, unknown> =>
+  typeof args === "object" && args !== null && !Array.isArray(args)
+    ? (args as Record<string, unknown>)
+    : {};

@@ -8,7 +8,8 @@ import type {
 } from "openai/resources/responses/responses";
 import { z } from "zod";
 import { contentText } from "../../core/content.js";
-import { uniqueSources, withTrailingImages } from "../shared.js";
+import { uniqueSources } from "../../core/content.js";
+import { withTrailingImages } from "../shared.js";
 import type {
   Content,
   ProviderAdapter,

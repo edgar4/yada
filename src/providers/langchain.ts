@@ -8,7 +8,7 @@ import type { BaseChatModel } from "@langchain/core/language_models/chat_models"
 import { z } from "zod";
 import { optionalImport } from "../optional.js";
 import { contentText } from "../core/content.js";
-import { imageUrlParts, withTrailingImages } from "./shared.js";
+import { imageUrlParts, objectArgs, withTrailingImages } from "./shared.js";
 import type {
   Content,
   ProviderAdapter,
@@ -48,7 +48,7 @@ function toMessage(
         tool_calls: turn.toolCalls.map((call) => ({
           id: call.id,
           name: call.name,
-          args: z.record(z.string(), z.unknown()).parse(call.args),
+          args: objectArgs(call.args),
           type: "tool_call",
         })),
       });

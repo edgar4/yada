@@ -11,7 +11,8 @@ import type {
 import { z } from "zod";
 import { contentText } from "../../core/content.js";
 import { optionalImport } from "../../optional.js";
-import { uniqueSources, withTrailingImages } from "../shared.js";
+import { uniqueSources } from "../../core/content.js";
+import { objectArgs, withTrailingImages } from "../shared.js";
 import type { ServerToolSettings } from "../options.js";
 import type {
   Content,
@@ -78,7 +79,7 @@ function toContent(turn: Turn): GeminiContent {
         return {
           ...(id && !id.startsWith(generatedPrefix) && { id }),
           ...(name && { name }),
-          args: z.record(z.string(), z.unknown()).parse(args),
+          args: objectArgs(args),
         };
       };
       return {

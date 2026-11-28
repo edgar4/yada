@@ -8,7 +8,8 @@ import type {
 } from "@anthropic-ai/sdk/resources/messages";
 import { z } from "zod";
 import type { ServerToolSettings } from "../options.js";
-import { uniqueSources } from "../shared.js";
+import { uniqueSources } from "../../core/content.js";
+import { objectArgs } from "../shared.js";
 import type {
   Content,
   ProviderAdapter,
@@ -110,7 +111,7 @@ function toMessages(turns: readonly Turn[]) {
                   type: "tool_use" as const,
                   id: call.id,
                   name: call.name,
-                  input: z.record(z.string(), z.unknown()).parse(call.args),
+                  input: objectArgs(call.args),
                 })),
               ],
         );
