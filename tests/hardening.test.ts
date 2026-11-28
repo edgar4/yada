@@ -161,9 +161,13 @@ for (const driver of drivers)
         await worker.tick();
         await worker.tick();
         t.authorize.mockResolvedValue(false);
-        await s.storage.jobs.cancel(s.identity, "chat", "one");
-        await worker.tick();
-        await worker.tick();
+        const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 6000);
+        try {
+          await worker.tick();
+          await worker.tick();
+        } finally {
+          clock.mockRestore();
+        }
         const suspended = await s.storage.jobs.load(s.identity, "chat", "one");
         expect(suspended?.status).toBe("reconciling");
         expect(suspended?.outcome).toBeUndefined();
