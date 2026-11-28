@@ -212,6 +212,7 @@ export function createWorker(options: {
     const runs = options.storage.runs;
     const loadJob = () =>
       options.storage.jobs.load(identity, conversationId, job.id);
+    let fresh = false;
     const updateJob = (
       ...args: [
         event: Parameters<JobStore["update"]>[3],
@@ -220,15 +221,15 @@ export function createWorker(options: {
         turns?: readonly Turn[],
         summary?: ConversationSummary,
       ]
-    ) =>
-      options.storage.jobs
+    ) => {
+      const since = Date.now();
+      return options.storage.jobs
         .update(identity, conversationId, job.id, ...args)
         .then((updated) => {
           const type = args[0].type;
-          if (
-            (isTerminal(type) || type === "awaiting_approval") &&
-            updated.events.at(-1)?.type === type
-          )
+          const last = updated.events.at(-1);
+          fresh = last?.type === type && last.at >= since;
+          if (fresh && (isTerminal(type) || type === "awaiting_approval"))
             notify?.({
               type,
               conversationId,
@@ -237,6 +238,7 @@ export function createWorker(options: {
             });
           return updated;
         });
+    };
     let token = "";
     const owned = (): RunOwnership | undefined =>
       token ? { runId, token } : undefined;
@@ -352,7 +354,7 @@ export function createWorker(options: {
         summary,
       );
       adapters.delete(adapterKey);
-      await accrueCost(identity, runId, quota).catch(() => undefined);
+      if (fresh) await accrueCost(identity, runId, quota).catch(() => undefined);
       await traceFinished(
         final.status,
         final.status === "failed" ? final.code : undefined,
@@ -377,7 +379,8 @@ export function createWorker(options: {
           lease ? owned() : undefined,
         );
         adapters.delete(adapterKey);
-        await accrueCost(identity, runId, quota).catch(() => undefined);
+        if (fresh)
+          await accrueCost(identity, runId, quota).catch(() => undefined);
       } else
         await options.storage.jobs.retry(
           identity,

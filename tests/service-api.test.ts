@@ -290,7 +290,11 @@ it("resumes a decided approval when the client only polls", async () => {
 
 it("posts signed webhooks for terminal and approval events without blocking", async () => {
   const s = await setup();
-  const received: { body: string; signature: string | undefined }[] = [];
+  const received: {
+    body: string;
+    signature: string | undefined;
+    timestamp: string | undefined;
+  }[] = [];
   const sink = createServer((req, res) => {
     let body = "";
     req.on("data", (chunk: Buffer) => (body += chunk.toString()));
@@ -298,6 +302,7 @@ it("posts signed webhooks for terminal and approval events without blocking", as
       received.push({
         body,
         signature: req.headers["x-yada-signature"] as string | undefined,
+        timestamp: req.headers["x-yada-timestamp"] as string | undefined,
       });
       res.end();
     });
@@ -336,11 +341,73 @@ it("posts signed webhooks for terminal and approval events without blocking", as
       runId: "a",
       status: "completed",
     });
+    expect(Math.abs(Number(hook?.timestamp) - Date.now() / 1000)).toBeLessThan(
+      60,
+    );
     expect(hook?.signature).toBe(
       `sha256=${createHmac("sha256", secret)
-        .update(hook?.body ?? "")
+        .update(`${hook?.timestamp ?? ""}.${hook?.body ?? ""}`)
         .digest("hex")}`,
     );
+  } finally {
+    await worker.stop();
+    await closeNodeServer(sink, 0);
+  }
+});
+
+it("notifies and accrues cost only for the update that finalizes a run", async () => {
+  const s = await setup();
+  const hooks: string[] = [];
+  const sink = createServer((req, res) => {
+    hooks.push(req.url ?? "");
+    res.end();
+  });
+  sink.listen(0, "127.0.0.1");
+  await once(sink, "listening");
+  const address = sink.address();
+  if (!address || typeof address === "string")
+    throw new Error("Missing address");
+  const settle = vi.spyOn(s.storage.quota, "settle");
+  const worker = createWorker({
+    storage: s.storage,
+    quota: { costMicros: { limit: 1000, windowMs: 60_000 } },
+    profiles: {
+      v1: {
+        provider: createFakeProvider(async () => {
+          await s.storage.jobs.update(
+            s.identity,
+            "chat",
+            "a",
+            { type: "cancelled" },
+            { status: "cancelled" },
+          );
+          await new Promise((resolve) => setTimeout(resolve, 5));
+          return {
+            content: "Hi",
+            toolCalls: [],
+            finishReason: "stop" as const,
+            usage: { inputTokens: 1000, outputTokens: 0 },
+          };
+        }),
+        tools: [],
+        system: "Help",
+        limits: { pricing: { inputMicrosPer1k: 100, outputMicrosPer1k: 0 } },
+      },
+    },
+    webhooks: {
+      url: `http://127.0.0.1:${String(address.port)}/hook`,
+      secret: "s".repeat(32),
+    },
+  });
+  try {
+    await s.submit("a");
+    await worker.tick();
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(
+      (await s.storage.jobs.load(s.identity, "chat", "a"))?.status,
+    ).toBe("cancelled");
+    expect(hooks).toHaveLength(0);
+    expect(settle).not.toHaveBeenCalled();
   } finally {
     await worker.stop();
     await closeNodeServer(sink, 0);

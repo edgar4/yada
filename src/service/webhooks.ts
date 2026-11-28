@@ -10,7 +10,8 @@ export function webhookSender(options: WebhookOptions) {
   const { url, secret } = webhookSchema.parse(options);
   return (payload: Readonly<Record<string, string>>) => {
     const body = JSON.stringify(payload);
-    const signature = `sha256=${createHmac("sha256", secret).update(body).digest("hex")}`;
+    const timestamp = String(Math.floor(Date.now() / 1000));
+    const signature = `sha256=${createHmac("sha256", secret).update(`${timestamp}.${body}`).digest("hex")}`;
     void (async () => {
       for (let attempt = 0; attempt < 3; attempt++) {
         const settled = await fetch(url, {
@@ -18,12 +19,16 @@ export function webhookSender(options: WebhookOptions) {
           headers: {
             "content-type": "application/json",
             "x-yada-signature": signature,
+            "x-yada-timestamp": timestamp,
           },
           body,
           redirect: "manual",
           signal: AbortSignal.timeout(5000),
         }).then(
-          (response) => response.status < 500 && response.status !== 429,
+          (response) => {
+            void response.body?.cancel();
+            return response.status < 500 && response.status !== 429;
+          },
           () => false,
         );
         if (settled) return;
