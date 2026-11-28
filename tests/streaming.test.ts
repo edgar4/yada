@@ -1,4 +1,5 @@
-import { expect, it, vi } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
+afterEach(() => vi.useRealTimers());
 import { z } from "zod";
 import { storageFixture } from "./helpers/storage.js";
 import {
@@ -182,17 +183,19 @@ it("behaves as before without a shared bus", async () => {
   expect(events.at(-1)?.type).toBe("completed");
   expect(s.stream).not.toHaveBeenCalled();
 });
-it("re-authenticates a waiting stream at most every five seconds", async () => {
+it("re-authenticates a waiting stream every five seconds", async () => {
   const s = await service(createEventBus());
+  const before = s.authenticate.mock.calls.length;
+  vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
   const controller = new AbortController();
   const response = await s.call("/a/events", { signal: controller.signal });
   const reader = response.body?.getReader();
   await reader?.read();
   const pending = reader?.read().catch(() => undefined);
-  await new Promise((resolve) => setTimeout(resolve, 1300));
+  await vi.advanceTimersByTimeAsync(12_000);
   controller.abort();
   await pending;
-  expect(s.authenticate.mock.calls.length).toBeLessThanOrEqual(3);
+  expect(s.authenticate.mock.calls.length - before).toBe(3);
 });
 it("records parallel read calls in call order and keeps profile hooks", async () => {
   const s = await storageFixture("sqlite");

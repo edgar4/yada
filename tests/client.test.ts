@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   BrowserClient,
   ClientError,
@@ -421,6 +421,12 @@ describe("browser client", () => {
 });
 
 describe("timeouts", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
   const hang = (_: unknown, init?: RequestInit) =>
     new Promise<Response>((_resolve, reject) => {
       init?.signal?.addEventListener("abort", () => {
@@ -432,9 +438,11 @@ describe("timeouts", () => {
   it("rejects a hanging request with a typed 408 after retrying it", async () => {
     const fetch = vi.fn(hang);
     const client = new BrowserClient({ ...options, fetch, timeoutMs: 20 });
-    const error = await client
+    const pending = client
       .createRun("c", client.createInput("p", "hi"))
       .catch((failure: unknown) => failure);
+    await vi.advanceTimersByTimeAsync(1000);
+    const error = await pending;
     expect(error).toBeInstanceOf(ClientError);
     expect((error as ClientError).status).toBe(408);
     expect(fetch).toHaveBeenCalledTimes(2);
@@ -447,9 +455,11 @@ describe("timeouts", () => {
       headers: () => new Promise<HeadersInit>(() => undefined),
       timeoutMs: 20,
     });
-    await expect(client.getRun("c", "r")).rejects.toMatchObject({
+    const pending = expect(client.getRun("c", "r")).rejects.toMatchObject({
       status: 408,
     });
+    await vi.advanceTimersByTimeAsync(1000);
+    await pending;
   });
 
   it("keeps a caller abort distinct from a timeout", async () => {
@@ -477,7 +487,9 @@ describe("timeouts", () => {
       ),
       timeoutMs: 0,
     });
-    await expect(client.cancel("c", "r")).resolves.toBeUndefined();
+    const pending = expect(client.cancel("c", "r")).resolves.toBeUndefined();
+    await vi.advanceTimersByTimeAsync(1000);
+    await pending;
     expect(() => new BrowserClient({ ...options, timeoutMs: -1 })).toThrow(
       "timeoutMs",
     );
@@ -505,8 +517,11 @@ describe("timeouts", () => {
       fetch: fetch,
       timeoutMs: 20,
     });
-    const stream = client.events("c", "r");
-    await expect(stream.next()).rejects.toThrow("disconnected");
+    const pending = expect(client.events("c", "r").next()).rejects.toThrow(
+      "disconnected",
+    );
+    await vi.advanceTimersByTimeAsync(1000);
+    await pending;
   });
 
   it("finishes a silent stream once the probe shows a terminal run", async () => {
@@ -538,9 +553,9 @@ describe("timeouts", () => {
       ),
     );
     const client = new BrowserClient({ ...options, fetch, timeoutMs: 20 });
-    const seen: string[] = [];
-    for await (const item of client.events("c", "r")) seen.push(item.type);
-    expect(seen).toEqual(["completed"]);
+    const pending = collect(client.events("c", "r"));
+    await vi.advanceTimersByTimeAsync(1000);
+    expect((await pending).map((item) => item.type)).toEqual(["completed"]);
   });
 
   it("keeps a silent stream open while the agent still answers", async () => {
@@ -584,9 +599,9 @@ describe("timeouts", () => {
       fetch: fetch,
       timeoutMs: 20,
     });
-    const seen: string[] = [];
-    for await (const item of client.events("c", "r")) seen.push(item.type);
-    expect(seen).toEqual(["completed"]);
+    const pending = collect(client.events("c", "r"));
+    await vi.advanceTimersByTimeAsync(1000);
+    expect((await pending).map((item) => item.type)).toEqual(["completed"]);
     expect(probes).toBeGreaterThan(0);
   });
 });

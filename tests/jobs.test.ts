@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import { setTimeout as delay } from "node:timers/promises";
 import { drivers, storageFixture } from "./helpers/storage.js";
+import { expireLeases } from "./helpers/fixtures.js";
 import { createWorker } from "../src/service/worker.js";
 import { createFakeProvider } from "../src/providers/fake.js";
 import { JobConflict } from "../src/storage/jobs.js";
@@ -109,7 +109,7 @@ for (const driver of drivers)
       const worker = createWorker({
         storage: s.storage,
         profiles: { v1: { provider, tools: [], system: "Help" } },
-        leaseMs: 100,
+        leaseMs: 60_000,
         pollMs: 10,
       });
       worker.start();
@@ -123,7 +123,7 @@ for (const driver of drivers)
       expect(
         (await s.storage.jobs.load(s.identity, "chat", "one"))?.outcome,
       ).toBeUndefined();
-      await delay(120);
+      expireLeases(61_000);
       const resumed = createWorker({
         storage: s.storage,
         profiles: {

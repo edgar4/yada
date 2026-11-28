@@ -1,4 +1,5 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+afterEach(() => vi.useRealTimers());
 import { z } from "zod";
 import { drivers, storageFixture } from "./helpers/storage.js";
 import { writeTool } from "../src/core/action.js";
@@ -98,7 +99,7 @@ for (const driver of drivers)
               "look*": "ask",
             }),
             system: "Help",
-            ...(decision === "expire" ? { approvalTtlMs: 300 } : {}),
+            ...(decision === "expire" ? { approvalTtlMs: 60_000 } : {}),
           },
         },
       });
@@ -112,8 +113,10 @@ for (const driver of drivers)
         JSON.stringify(["chat", "run"]),
         call.id,
       );
-      if (decision === "expire") await new Promise((r) => setTimeout(r, 350));
-      else
+      if (decision === "expire") {
+        vi.useFakeTimers({ toFake: ["Date"] });
+        vi.setSystemTime(Date.now() + 61_000);
+      } else
         await s.storage.actions.decide(s.identity, id, decision === "approve");
       await s.storage.jobs.update(s.identity, "chat", "run", {
         type: "queued",

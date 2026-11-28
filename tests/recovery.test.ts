@@ -15,15 +15,12 @@ import {
   type StorageConfig,
   type DurableRequest,
 } from "../src/index.js";
+import { expireLeases } from "./helpers/fixtures.js";
 const cleanups: (() => Promise<void>)[] = [];
 afterEach(async () => {
   vi.useRealTimers();
   for (const close of cleanups.splice(0).reverse()) await close();
 });
-const expireLeases = (ms: number) => {
-  vi.useFakeTimers({ toFake: ["Date"] });
-  vi.setSystemTime(Date.now() + ms);
-};
 const identity = { actorId: "actor", tenantId: "tenant" };
 const request: DurableRequest = {
   input: "Find a",

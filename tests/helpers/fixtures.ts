@@ -1,3 +1,4 @@
+import { afterEach, vi } from "vitest";
 import type { ProviderResult } from "../../src/index.js";
 export const identity = { actorId: "a", tenantId: "t" };
 export const say = (content: string): ProviderResult => ({
@@ -21,3 +22,10 @@ export function gate() {
   });
   return { release, waiting };
 }
+afterEach(() => {
+  vi.useRealTimers();
+});
+export const expireLeases = (ms: number) => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(Date.now() + ms);
+};

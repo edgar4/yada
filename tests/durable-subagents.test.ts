@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
-import { setTimeout as delay } from "node:timers/promises";
 import { z } from "zod";
 import { drivers, storageFixture } from "./helpers/storage.js";
+import { expireLeases } from "./helpers/fixtures.js";
 import { agentTool } from "../src/core/agent-tool.js";
 import { readTool } from "../src/core/tool.js";
 import { writeTool } from "../src/core/action.js";
@@ -125,14 +125,14 @@ for (const driver of drivers)
       await expect(
         runDurable(
           options(tool, {
-            leaseMs: 100,
+            leaseMs: 60_000,
             store: failSave(s.storage.runs, "p", (c) =>
               c.messages.some((m) => m.role === "tool"),
             ),
           }),
         ),
       ).rejects.toThrow();
-      await delay(150);
+      expireLeases(61_000);
       const failing = failSave(s.storage.runs, "p", () => false);
       expect(await runDurable(options(tool, { store: failing }))).toEqual({
         status: "completed",
@@ -149,12 +149,12 @@ for (const driver of drivers)
       await expect(
         runDurable(
           options(tool, {
-            leaseMs: 100,
+            leaseMs: 60_000,
             store: failSave(s.storage.runs, childId, (c) => c.rounds === 2),
           }),
         ),
       ).rejects.toBeInstanceOf(CheckpointError);
-      await delay(150);
+      expireLeases(61_000);
       expect(await runDurable(options(tool))).toEqual({
         status: "completed",
         text: "parent done",
