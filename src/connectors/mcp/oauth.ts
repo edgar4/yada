@@ -133,11 +133,14 @@ export function createMcpOAuth(options: {
     });
     const pending = previous.then(() => waiting);
     queue.set(key, pending);
+    let running: Promise<unknown> = Promise.resolve();
     try {
       await abortable(() => previous, signal);
-      return await abortable(() => run(options.store, signal), signal);
+      const operation = run(options.store, signal);
+      running = operation;
+      return await abortable(() => operation, signal);
     } finally {
-      release();
+      void running.then(release, release);
       void pending.then(() => {
         if (queue.get(key) === pending) queue.delete(key);
       });
