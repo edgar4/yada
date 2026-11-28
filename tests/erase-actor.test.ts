@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { drivers, storageFixture } from "./helpers/storage.js";
 import { openDatabase } from "../src/storage/database.js";
+import { conversationKey } from "../src/storage/conversations.js";
 import { recordStore, StorageConflict } from "../src/storage/records.js";
 import { createRetention } from "../src/storage/retention.js";
 
@@ -179,5 +180,40 @@ describe.each(drivers)("%s eraseActor", (driver) => {
     const { remaining } = await s.storage.retention.eraseActor(s.identity);
     expect(remaining).toHaveLength(105);
     expect(new Set(remaining).size).toBe(105);
+  });
+
+  it("erases saved message arrays and undecryptable rows", async () => {
+    const s = await storageFixture(driver);
+    const other = { ...s.identity, actorId: "other" };
+    await s.storage.conversations.save(
+      s.identity,
+      "saved",
+      [{ role: "user", content: "secret" }],
+      0,
+    );
+    await s.storage.conversations.save(
+      other,
+      "theirs",
+      [{ role: "user", content: "keep" }],
+      0,
+    );
+    const db = await openDatabase(s.config);
+    try {
+      await recordStore(db, "cd".repeat(32)).write(
+        conversationKey(s.identity, "foreign"),
+        { id: "foreign" },
+        0,
+      );
+      await s.storage.retention.eraseActor(s.identity);
+      expect(
+        await db("yada_records").where({ kind: "conversation" }),
+      ).toHaveLength(1);
+    } finally {
+      await db.destroy();
+    }
+    expect(await s.storage.conversations.load(s.identity, "saved")).toBe(
+      undefined,
+    );
+    expect(await s.storage.conversations.load(other, "theirs")).toBeDefined();
   });
 });

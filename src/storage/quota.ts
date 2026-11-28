@@ -27,7 +27,11 @@ export interface QuotaStore {
   ): Promise<boolean>;
   release(scopeKey: string, id: string): Promise<void>;
 }
-const counterSchema = z.object({ start: z.number(), used: z.number() });
+const counterSchema = z.object({
+  start: z.number(),
+  used: z.number(),
+  settled: z.array(z.string()).optional(),
+});
 const storedSchema = z.object({
   requests: counterSchema.optional(),
   cost: counterSchema.optional(),
@@ -36,6 +40,8 @@ const storedSchema = z.object({
     .optional(),
 });
 const leasesSchema = z.object({ leases: z.record(z.string(), z.number()) });
+const leasesOf = (value: unknown) =>
+  leasesSchema.parse(value ?? { leases: {} }).leases;
 const current = (
   counter: z.infer<typeof counterSchema> | undefined,
   windowMs: number,
@@ -57,11 +63,18 @@ export function createQuotaStore(
       const reserved = Object.fromEntries(
         Object.entries(stored.reserved ?? {}).filter(([key]) => key !== id),
       );
+      const charge = micros > 0 && !cost.settled?.includes(id);
       return {
         value: {
           ...stored,
           ...(stored.reserved ? { reserved } : {}),
-          cost: { ...cost, used: cost.used + micros },
+          cost: charge
+            ? {
+                ...cost,
+                used: cost.used + micros,
+                ...(id ? { settled: [...(cost.settled ?? []), id] } : {}),
+              }
+            : cost,
         },
         result: undefined,
       };
@@ -106,14 +119,20 @@ export function createQuotaStore(
         );
         if (retryAfterMs > 0)
           return {
-            value: { ...stored, requests, cost },
+            value: {
+              ...stored,
+              requests: requests ?? stored.requests,
+              cost: cost ?? stored.cost,
+            },
             result: { retryAfterMs },
           };
         return {
           value: {
             ...stored,
-            requests: requests && { ...requests, used: requests.used + 1 },
-            cost,
+            requests: requests
+              ? { ...requests, used: requests.used + 1 }
+              : stored.requests,
+            cost: cost ?? stored.cost,
             ...(reservation && cost
               ? {
                   reserved: {
@@ -133,9 +152,9 @@ export function createQuotaStore(
       records.mutate(scopeKey, (value) => {
         const now = Date.now();
         const leases = Object.fromEntries(
-          Object.entries(
-            leasesSchema.catch({ leases: {} }).parse(value).leases,
-          ).filter(([, expiresAt]) => expiresAt > now),
+          Object.entries(leasesOf(value)).filter(
+            ([, expiresAt]) => expiresAt > now,
+          ),
         );
         const granted = id in leases || Object.keys(leases).length < limit;
         if (granted) leases[id] = now + ttlMs;
@@ -144,9 +163,7 @@ export function createQuotaStore(
     release: async (scopeKey, id) => {
       await records.mutate(scopeKey, (value) => {
         const leases = Object.fromEntries(
-          Object.entries(
-            leasesSchema.catch({ leases: {} }).parse(value).leases,
-          ).filter(([leaseId]) => leaseId !== id),
+          Object.entries(leasesOf(value)).filter(([leaseId]) => leaseId !== id),
         );
         return { value: { leases }, result: undefined };
       });

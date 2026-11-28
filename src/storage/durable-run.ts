@@ -5,6 +5,7 @@ import { RunLeaseError, subRunId, type RunStore } from "./runs.js";
 import { scopedExecutor, type Suspension } from "../core/action.js";
 import type { ChildRun, RunResult } from "../core/contracts.js";
 import { CheckpointError } from "../core/checkpoint.js";
+import { renewEvery } from "./renewal.js";
 import { sourcesOf } from "../core/content.js";
 export async function runDurable(
   options: Omit<Parameters<typeof run>[0], "checkpoint" | "persist"> & {
@@ -53,24 +54,14 @@ export async function runDurable(
   const controller = new AbortController();
   const signal = AbortSignal.any([options.signal, controller.signal]);
   let lost: Error | undefined;
-  let renewal: Promise<void> | undefined;
-  const timer = setInterval(
-    () => {
-      if (renewal) return;
-      renewal = store
-        .renew(options.identity, runId, token, leaseMs)
-        .catch((error: unknown) => {
-          lost =
-            error instanceof Error
-              ? error
-              : new Error("Run lease renewal failed");
-          controller.abort();
-        })
-        .finally(() => {
-          renewal = undefined;
-        });
-    },
+  const stopRenewing = renewEvery(
     Math.floor(leaseMs / 3),
+    () => store.renew(options.identity, runId, token, leaseMs),
+    (error) => {
+      lost =
+        error instanceof Error ? error : new Error("Run lease renewal failed");
+      controller.abort();
+    },
   );
   try {
     const result = await run({
@@ -114,13 +105,11 @@ export async function runDurable(
       result.status === "reconciling"
     ) {
       await onSuspend?.(result, token);
-      clearInterval(timer);
-      await renewal;
+      await stopRenewing();
       await store.release(options.identity, runId, token);
     }
     return result;
   } finally {
-    clearInterval(timer);
-    await renewal;
+    await stopRenewing();
   }
 }
