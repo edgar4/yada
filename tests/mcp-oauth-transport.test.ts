@@ -24,7 +24,7 @@ it("relies on an SDK transport that still has the background SSE hook", () => {
 it("fails loudly when the SDK background SSE hook is missing", () => {
   const target = transport();
   Object.defineProperty(target, "_startOrAuthSse", { value: undefined });
-  expect(() => coordinateOAuthTransport(target, oauth())).toThrow(
-    "Unsupported MCP OAuth transport",
-  );
+  expect(() => {
+    coordinateOAuthTransport(target, oauth());
+  }).toThrow("Unsupported MCP OAuth transport");
 });

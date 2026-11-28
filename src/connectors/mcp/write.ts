@@ -25,20 +25,22 @@ const outcome = z.discriminatedUnion("status", [
   receipt,
   z.strictObject({ status: z.literal("unknown") }),
 ]);
+export const argumentRecord = (args: unknown) =>
+  z.record(z.string(), z.unknown()).parse(args);
 const operationId = z.string().min(1).max(256);
 export function injectArguments(
   names: readonly string[] | undefined,
   args: unknown,
   id: string,
 ) {
-  const values = (names ?? []).map((name) => {
+  const values = (names ?? []).map((name): [string, string] => {
     const hash = createHash("sha256").update(`${id}:${name}`).digest("hex");
     return [
       name,
       `${hash.slice(0, 8)}-${hash.slice(8, 12)}-5${hash.slice(13, 16)}-8${hash.slice(17, 20)}-${hash.slice(20, 32)}`,
     ];
   });
-  return { ...(args as object), ...Object.fromEntries(values) } as unknown;
+  return { ...argumentRecord(args), ...Object.fromEntries(values) };
 }
 export function mcpWriteTool(options: {
   config: McpConfig;

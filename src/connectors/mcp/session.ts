@@ -25,7 +25,7 @@ import { clientRequests } from "./client-requests.js";
 import { canonical, discoverMcpTools } from "./discovery.js";
 import { promptApi, resourceTools, type McpPrompt } from "./resources.js";
 import { mcpInvoker, readResult } from "./rpc.js";
-import { injectArguments, mcpWriteTool } from "./write.js";
+import { argumentRecord, injectArguments, mcpWriteTool } from "./write.js";
 export type McpAccess = Readonly<{
   identity: Identity;
   authorize: (identity: Identity, tool: string) => Promise<boolean>;
@@ -274,7 +274,7 @@ export async function connectParsed(
             prepare: (args: unknown, identity: Identity, signal: AbortSignal) =>
               tool.prepare(
                 Object.fromEntries(
-                  Object.entries(args as object).filter(
+                  Object.entries(argumentRecord(args)).filter(
                     ([key]) => !names.includes(key),
                   ),
                 ),

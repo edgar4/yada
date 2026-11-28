@@ -64,11 +64,10 @@ export async function createMcpActorPool(options: {
     idleMs = 300_000,
     maxConnections = 100,
   } = options;
-  const actorConfig = {
-    ...config,
-    token: undefined,
-    headers: options.actorHeaders,
-  } as McpConfig;
+  const actorConfig = { ...config };
+  delete actorConfig.token;
+  delete actorConfig.headers;
+  if (options.actorHeaders) actorConfig.headers = options.actorHeaders;
   const provider = options.provider ? { provider: options.provider } : {};
   const serverUrl = new URL(config.url).href;
   const oauthFor = (
@@ -118,6 +117,9 @@ export async function createMcpActorPool(options: {
   );
   const pool = new Map<string, Entry>();
   let closed = false;
+  const assertOpen = () => {
+    if (closed) throw new Error("MCP connection closed");
+  };
   const poolKey = (identity: Identity) =>
     JSON.stringify([identity.tenantId, identity.actorId]);
   const waiting = new Set<() => void>();
@@ -152,7 +154,7 @@ export async function createMcpActorPool(options: {
     identity: Identity,
     signal: AbortSignal,
   ): Promise<[string, Entry]> {
-    if (closed) throw new Error("MCP connection closed");
+    assertOpen();
     const key = poolKey(identity);
     const held = (entry: Entry): [string, Entry] => {
       entry.active++;
@@ -176,7 +178,7 @@ export async function createMcpActorPool(options: {
         () => new Promise<void>((resolve) => waiting.add(resolve)),
         signal,
       );
-      if (closed) throw new Error("MCP connection closed");
+      assertOpen();
     }
     const access = { identity, authorize: options.authorize, ...provider };
     const entry: Entry = {
@@ -359,6 +361,7 @@ export async function createMcpActorPool(options: {
     },
     async close() {
       closed = true;
+      freeSlot();
       await Promise.all([...pool].map(([key, entry]) => evict(key, entry)));
       await catalog.close();
     },

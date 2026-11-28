@@ -412,7 +412,9 @@ describe("createMcpActorPool", () => {
     });
     s.hold.alice = gate;
     const first = s.read("mine").execute({}, alice, signal());
-    await vi.waitFor(() => expect(s.calls).toHaveLength(1));
+    await vi.waitFor(() => {
+      expect(s.calls).toHaveLength(1);
+    });
     const second = s.read("mine").execute({}, bob, signal());
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(s.sessions).not.toContain("token-bob");
@@ -433,7 +435,9 @@ describe("createMcpActorPool", () => {
     });
     s.hold.alice = gate;
     const first = s.read("mine").execute({}, alice, signal());
-    await vi.waitFor(() => expect(s.calls).toHaveLength(1));
+    await vi.waitFor(() => {
+      expect(s.calls).toHaveLength(1);
+    });
     await expect(
       s.read("mine").execute({}, bob, AbortSignal.timeout(50)),
     ).rejects.toThrow();
