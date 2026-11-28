@@ -103,7 +103,11 @@ describe("tracing hooks", () => {
     const slow = (ms: number) =>
       createFakeProvider(
         () =>
-          new Promise<ProviderResult>((r) => setTimeout(() => r(answer), ms)),
+          new Promise<ProviderResult>((resolve) =>
+            setTimeout(() => {
+              resolve(answer);
+            }, ms),
+          ),
       );
     await Promise.all([
       run({ ...base, provider: slow(5), tools: [], hooks }),
