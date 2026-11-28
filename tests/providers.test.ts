@@ -126,6 +126,19 @@ describe("provider adapters", () => {
       { id: "bad", name: "lookup", args: "not-json" },
     ]);
   });
+  it("keeps the usage fields a model reports", async () => {
+    const s = setup(
+      new AIMessageChunk({
+        content: "Hi",
+        response_metadata: { stop_reason: "end_turn" },
+        usage_metadata: { input_tokens: 7 } as never,
+      }),
+    );
+    expect((await s.provider.complete(request)).usage).toEqual({
+      inputTokens: 7,
+      outputTokens: 0,
+    });
+  });
   it("rejects missing call IDs", async () => {
     const s = setup(
       new AIMessageChunk({

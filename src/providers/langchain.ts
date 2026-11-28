@@ -172,11 +172,15 @@ function toResult(
             : "other";
   const usage = usageOf(message);
   return {
-    ...(usage?.input_tokens !== undefined && usage.output_tokens !== undefined
+    ...(usage &&
+    (usage.input_tokens !== undefined || usage.output_tokens !== undefined)
       ? {
           usage: {
-            inputTokens: usage.input_tokens,
-            outputTokens: usage.output_tokens - startedOutputTokens,
+            inputTokens: usage.input_tokens ?? 0,
+            outputTokens:
+              usage.output_tokens === undefined
+                ? 0
+                : usage.output_tokens - startedOutputTokens,
           },
         }
       : {}),

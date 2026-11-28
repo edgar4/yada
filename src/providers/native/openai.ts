@@ -89,8 +89,8 @@ export type Completion = Readonly<{
   refused?: boolean;
   usage?:
     | {
-        prompt_tokens: number;
-        completion_tokens: number;
+        prompt_tokens?: number | undefined;
+        completion_tokens?: number | undefined;
         prompt_tokens_details?: { cached_tokens?: number | null } | null;
       }
     | null
@@ -123,8 +123,8 @@ export function toResult(completion: Completion): ProviderResult {
   return {
     ...(completion.usage && {
       usage: {
-        inputTokens: completion.usage.prompt_tokens,
-        outputTokens: completion.usage.completion_tokens,
+        inputTokens: completion.usage.prompt_tokens ?? 0,
+        outputTokens: completion.usage.completion_tokens ?? 0,
         ...(completion.usage.prompt_tokens_details?.cached_tokens && {
           cacheReadTokens: completion.usage.prompt_tokens_details.cached_tokens,
         }),
@@ -222,6 +222,7 @@ export function nativeOpenAIAdapter(settings: OpenAISettings): ProviderAdapter {
       let seen = false;
       let refused = false;
       const calls: { id: string; name: string; arguments: string }[] = [];
+      const slots = new Map<number, (typeof calls)[number]>();
       const chunks = await client.chat.completions.create(
         {
           ...params(request),
@@ -242,13 +243,15 @@ export function nativeOpenAIAdapter(settings: OpenAISettings): ProviderAdapter {
           yield { type: "text", delta: choice.delta.content };
         }
         for (const call of choice.delta.tool_calls ?? []) {
-          const current = (calls[call.index] ??= {
-            id: "",
-            name: "",
-            arguments: "",
-          });
+          let current = slots.get(call.index);
+          if (!current || (call.id && current.id && call.id !== current.id)) {
+            current = { id: "", name: "", arguments: "" };
+            calls.push(current);
+            slots.set(call.index, current);
+          }
           current.id ||= call.id ?? "";
-          current.name += call.function?.name ?? "";
+          const name = call.function?.name;
+          if (name && name !== current.name) current.name += name;
           current.arguments += call.function?.arguments ?? "";
         }
       }
@@ -256,7 +259,7 @@ export function nativeOpenAIAdapter(settings: OpenAISettings): ProviderAdapter {
       if (!seen) throw new Error("Empty model stream");
       return toResult({
         content,
-        calls: calls.filter(Boolean),
+        calls,
         finish,
         refused,
         usage,
