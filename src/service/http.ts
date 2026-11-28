@@ -117,11 +117,14 @@ export function createHandler(options: {
   const maxStreams = options.limits?.streamsPerActor ?? 8;
   const windows = new Map<string, { start: number; used: number }>();
   const streams = new Map<string, number>();
+  let nextSweep = 0;
   const retryAfter = (key: string) => {
     const now = Date.now();
-    if (windows.size > 10_000)
+    if (windows.size > 10_000 && now >= nextSweep) {
+      nextSweep = now + 60_000;
       for (const [name, window] of windows)
         if (now - window.start >= 60_000) windows.delete(name);
+    }
     let window = windows.get(key);
     if (!window || now - window.start >= 60_000) {
       window = { start: now, used: 0 };
@@ -475,6 +478,7 @@ export function createHandler(options: {
       };
       const stopped = new AbortController();
       const signal = AbortSignal.any([request.signal, stopped.signal]);
+      request.signal.addEventListener("abort", release, { once: true });
       const encoder = new TextEncoder();
       const pending: RunEvent[] = [];
       let wake: (() => void) | undefined;

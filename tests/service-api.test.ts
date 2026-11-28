@@ -428,6 +428,52 @@ it("rejects unsafe list cursors and maps only size limits to 413", async () => {
   expect(onError).toHaveBeenCalledOnce();
 });
 
+it("sweeps expired rate windows at most once a minute and releases streams on abort", async () => {
+  let actor = 0;
+  const s = await setup({
+    authenticate: () =>
+      Promise.resolve({ tenantId: "t", actorId: String(actor++) }),
+    limits: { streamsPerActor: 1 },
+  });
+  const ping = () => s.call("/v1/nothing");
+  for (let index = 0; index < 10_100; index++) await ping();
+  const original = Map.prototype[Symbol.iterator];
+  let sweeps = 0;
+  Map.prototype[Symbol.iterator] = function (this: Map<unknown, unknown>) {
+    if (this.size > 10_000) sweeps++;
+    return original.call(this);
+  };
+  try {
+    for (let index = 0; index < 20; index++) await ping();
+    expect(sweeps).toBeLessThanOrEqual(1);
+  } finally {
+    Map.prototype[Symbol.iterator] = original;
+  }
+
+  const fixed = await setup({ limits: { streamsPerActor: 1 } });
+  await fixed.submit("a");
+  const cleared = vi.spyOn(globalThis, "clearInterval");
+  try {
+    const controller = new AbortController();
+    const open = (signal?: AbortSignal) =>
+      fixed.handler(
+        new Request("http://localhost/v1/conversations/chat/runs/a/events", {
+          ...(signal ? { signal } : {}),
+        }),
+      );
+    const unread = await open(controller.signal);
+    expect(unread.status).toBe(200);
+    expect((await open()).status).toBe(429);
+    controller.abort();
+    expect(cleared).toHaveBeenCalled();
+    const reopened = await open();
+    expect(reopened.status).toBe(200);
+    await reopened.body?.cancel();
+  } finally {
+    cleared.mockRestore();
+  }
+});
+
 it("applies node server defaults and drains on close", async () => {
   const onError = vi.fn();
   const server = createNodeServer(() => Promise.reject(new Error("boom")), {
