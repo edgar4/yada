@@ -9,6 +9,7 @@ import {
   readTool,
   run,
   type AgentEvent,
+  type ProviderAdapter,
   type ProviderResult,
 } from "../src/index.js";
 import { eventSchema } from "../src/service/contracts.js";
@@ -252,4 +253,50 @@ it("records parallel read calls in call order and keeps profile hooks", async ()
     "tool_finished:fast",
   ]);
   expect(seen).toContain("run_finished");
+});
+
+it("slows a stream down when hooks fall behind without dropping events", async () => {
+  let yielded = 0;
+  let release: () => void = () => undefined;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const result: ProviderResult = {
+    content: "x",
+    toolCalls: [],
+    finishReason: "stop",
+  };
+  const provider: ProviderAdapter = {
+    name: "slow-hook",
+    capabilities: { toolCalling: true },
+    complete: () => Promise.resolve(result),
+    async *stream() {
+      for (let i = 0; i < 2000; i++) {
+        await Promise.resolve();
+        yielded++;
+        yield { type: "text" as const, delta: "x" };
+      }
+      return result;
+    },
+  };
+  let deltas = 0;
+  const pending = run({
+    provider,
+    tools: [],
+    identity: { actorId: "a", tenantId: "t" },
+    input: "hi",
+    system: "s",
+    signal: AbortSignal.timeout(20_000),
+    hooks: {
+      async onEvent(event) {
+        await gate;
+        if (event.type === "text_delta") deltas++;
+      },
+    },
+  });
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  expect(yielded).toBeLessThan(600);
+  release();
+  await pending;
+  expect(deltas).toBe(2000);
 });

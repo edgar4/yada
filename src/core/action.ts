@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { Identity, ToolSpec, ToolCall } from "./contracts.js";
+import type { Identity, ToolSpec, ToolCall, ToolRun } from "./contracts.js";
 import { compileSchema } from "./json-schema.js";
 export type Preparation = Readonly<{ preview: string; version: string }>;
 export type ActionContext = Readonly<{
@@ -7,6 +7,7 @@ export type ActionContext = Readonly<{
   signal: AbortSignal;
   operationId: string;
   version: string;
+  run?: ToolRun;
 }>;
 export interface WriteTool {
   readonly effect: "write";
@@ -43,17 +44,37 @@ export class Suspended extends Error {
     super("Run suspended");
   }
 }
+const elicitationArgs = z.object({
+  requestedSchema: z.record(z.string(), z.unknown()),
+});
+const validators = new Map<string, ReturnType<typeof compileSchema>>();
+const maxValidators = 64;
 export function validElicitation(
   action: Readonly<{ args: unknown }>,
   content: unknown,
 ) {
-  const { requestedSchema } = action.args as Elicitation;
-  return compileSchema(requestedSchema)(content);
+  const args = elicitationArgs.safeParse(action.args);
+  if (!args.success) return false;
+  const key = JSON.stringify(args.data.requestedSchema);
+  let validate = validators.get(key);
+  if (!validate) {
+    try {
+      validate = compileSchema(args.data.requestedSchema);
+    } catch {
+      return false;
+    }
+    const oldest = validators.keys().next().value;
+    if (validators.size >= maxValidators && oldest !== undefined)
+      validators.delete(oldest);
+    validators.set(key, validate);
+  }
+  return validate(content);
 }
 export type ActionExecutor = ((
   tool: WriteTool,
   call: ToolCall,
   signal: AbortSignal,
+  run?: ToolRun,
 ) => Promise<string | Suspension>) & {
   unresolved?: (call: ToolCall) => Promise<Suspension | undefined>;
   withLease?: (token: string) => ActionExecutor;
@@ -68,8 +89,8 @@ export function scopedExecutor(
     ...call,
     id: subPrefix(callId) + call.id,
   });
-  const execute: ActionExecutor = (tool, call, signal) =>
-    parent(tool, scope(call), signal);
+  const execute: ActionExecutor = (tool, call, signal, run) =>
+    parent(tool, scope(call), signal, run);
   const { unresolved, ask } = parent;
   if (unresolved) execute.unresolved = (call) => unresolved(scope(call));
   if (ask) execute.ask = (call) => ask(scope(call));

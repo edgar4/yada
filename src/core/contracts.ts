@@ -87,6 +87,7 @@ export type ToolRun = Readonly<{
   maxOutput: number;
   limits?: RunLimits;
   remainingCostMicros?: number | undefined;
+  fail?: () => void;
   runChild?: (options: RunOptions) => Promise<ChildRun>;
 }>;
 export type ChildRun = Readonly<{

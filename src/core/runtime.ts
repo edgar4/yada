@@ -7,7 +7,7 @@ import {
 } from "./limits.js";
 import { Suspended, type ActionExecutor } from "./action.js";
 import type { AgentEvent, ModelCall, RunHooks } from "./hooks.js";
-import { abortable } from "./abort.js";
+import { abortable, Cancelled } from "./abort.js";
 import {
   contentText,
   hasImages,
@@ -21,7 +21,7 @@ import {
   type ToolCallDelivery,
   type ToolCallErrorCode,
 } from "./tool.js";
-import { transient } from "./transient.js";
+import { retryDelayMs, transient } from "./transient.js";
 import {
   checkpointSchema,
   CheckpointError,
@@ -38,6 +38,7 @@ import type {
   ProviderResult,
   Tool,
   ToolCall,
+  ToolRun,
   TerminalResult,
   RunResult,
   Turn,
@@ -101,6 +102,7 @@ type Loop = {
   save: () => Promise<void>;
   finish: (result: TerminalResult) => Promise<RunResult>;
   emit: (event: AgentEvent) => void;
+  settle: () => Promise<void>;
 };
 type ToolOutcome =
   | {
@@ -119,15 +121,33 @@ const causeText = (error: unknown) =>
         .slice(0, 500)
     : undefined;
 const hookDrainMs = 5000;
+const maxEventBacklog = 256;
+async function drained(queue: Promise<void>) {
+  let timer: NodeJS.Timeout | undefined;
+  await Promise.race([
+    queue,
+    new Promise((resolve) => {
+      timer = setTimeout(resolve, hookDrainMs);
+    }),
+  ]);
+  clearTimeout(timer);
+}
 export async function run(options: RunOptions): Promise<RunResult> {
   let queue: Promise<void> = Promise.resolve();
+  let backlog = 0;
   const emit = (event: AgentEvent) => {
+    backlog++;
     queue = queue
-      .then(() => options.hooks?.onEvent?.(event))
-      .catch(() => undefined);
+      .then(() => options.hooks?.onEvent?.(event, options))
+      .catch(() => undefined)
+      .finally(() => {
+        backlog--;
+      });
   };
+  const settle = () =>
+    backlog > maxEventBacklog ? drained(queue) : Promise.resolve();
   try {
-    const result = await runLoop(options, emit);
+    const result = await runLoop(options, emit, settle);
     if (
       result.status === "awaiting_approval" ||
       result.status === "reconciling"
@@ -135,22 +155,18 @@ export async function run(options: RunOptions): Promise<RunResult> {
       emit({ type: "run_suspended", result });
     return result;
   } finally {
-    let timer: NodeJS.Timeout | undefined;
-    await Promise.race([
-      queue,
-      new Promise((resolve) => {
-        timer = setTimeout(resolve, hookDrainMs);
-      }),
-    ]);
-    clearTimeout(timer);
+    await drained(queue);
   }
 }
 async function runLoop(
   options: RunOptions,
   emit: (event: AgentEvent) => void,
+  settle: () => Promise<void>,
 ): Promise<RunResult> {
   const { provider } = options;
-  const limits = limitsSchema.parse(options.limits ?? {});
+  const parsedLimits = limitsSchema.safeParse(options.limits ?? {});
+  if (!parsedLimits.success) throw new Error("Invalid run limits");
+  const limits = parsedLimits.data;
   const deadline = limits.maxDurationMs
     ? AbortSignal.timeout(limits.maxDurationMs)
     : undefined;
@@ -176,7 +192,7 @@ async function runLoop(
   const tools = new Map(options.tools.map((tool) => [tool.spec.name, tool]));
   if (tools.size !== options.tools.length)
     throw new Error("Duplicate tool names");
-  const state = checkpointSchema.parse(
+  const checkpoint = checkpointSchema.safeParse(
     options.checkpoint ?? {
       version: 1,
       messages: [
@@ -188,6 +204,12 @@ async function runLoop(
       calls: 0,
     },
   );
+  if (!checkpoint.success) {
+    const result: TerminalResult = { status: "failed", code: "corrupt_record" };
+    emit({ type: "run_finished", result });
+    return result;
+  }
+  const state = checkpoint.data;
   const save = async () => {
     try {
       await options.persist?.(structuredClone(state));
@@ -227,9 +249,7 @@ async function runLoop(
   );
   const loop: Loop = {
     options,
-    system: options.output
-      ? `${options.system}\n\nAnswer with only JSON matching this JSON Schema:\n${JSON.stringify(z.toJSONSchema(options.output))}`
-      : options.system,
+    system: options.system,
     signal,
     identity,
     limits,
@@ -243,9 +263,12 @@ async function runLoop(
     save,
     finish,
     emit,
+    settle,
   };
   try {
     signal.throwIfAborted();
+    if (options.output)
+      loop.system = `${options.system}\n\nAnswer with only JSON matching this JSON Schema:\n${JSON.stringify(z.toJSONSchema(options.output))}`;
     for (const tool of tools.values())
       if (await abortable(() => tool.authorize(identity), signal))
         loop.visible.push(tool);
@@ -341,6 +364,15 @@ async function executePending(loop: Loop): Promise<RunResult | undefined> {
   }
   return undefined;
 }
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (error: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
 async function executeGroup(
   loop: Loop,
   group: readonly ToolCall[],
@@ -360,18 +392,7 @@ async function executeGroup(
           costShare: Math.min(concurrency, group.length),
         }
       : loop;
-  const slots = group.map(() => {
-    const slot = {} as {
-      promise: Promise<ToolOutcome>;
-      resolve: (outcome: ToolOutcome) => void;
-      reject: (error: unknown) => void;
-    };
-    slot.promise = new Promise((resolve, reject) => {
-      slot.resolve = resolve;
-      slot.reject = reject;
-    });
-    return slot;
-  });
+  const slots = group.map(() => deferred<ToolOutcome>());
   for (const slot of slots) slot.promise.catch(() => undefined);
   let next = 0;
   const worker = async () => {
@@ -470,55 +491,75 @@ async function executeCall(loop: Loop, call: ToolCall): Promise<ToolOutcome> {
   if (!(await abortable(() => tool.authorize(identity), signal)))
     return stop({ status: "failed", code: "tool_denied" });
   signal.throwIfAborted();
-  if (tool.effect === "write" && !options.executeWrite)
+  const { executeWrite } = options;
+  if (tool.effect === "write" && !executeWrite)
     return stop({ status: "failed", code: "unsupported" });
-  const verdict = await options.hooks?.beforeTool?.(call, tool);
+  const verdict = await options.hooks?.beforeTool?.(call, tool, options);
   if (verdict?.deny !== undefined)
     return { failed: true, content: toolError("denied", verdict.deny) };
-  if (tool.effect === "write") {
-    const content = await options.executeWrite?.(tool, call, signal);
-    if (content === undefined) return { failed: false, content: "" };
-    return typeof content === "string"
-      ? { failed: false, content }
-      : { stop: content };
-  }
-  const timeoutMs = tool.timeoutMs ?? loop.limits.toolTimeoutMs;
-  const toolSignal =
-    timeoutMs === Infinity
-      ? signal
-      : AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]);
+  const timeoutMs =
+    (tool.effect === "read" ? tool.timeoutMs : undefined) ??
+    loop.limits.toolTimeoutMs;
+  const timeout =
+    timeoutMs === Infinity ? undefined : AbortSignal.timeout(timeoutMs);
+  const toolSignal = timeout ? AbortSignal.any([signal, timeout]) : signal;
   const sources: Source[] = [];
+  let failed = false;
+  const toolRun: ToolRun = {
+    addUsage: (usage) => {
+      addUsage(loop.state, usage);
+    },
+    addSources: (found) => {
+      sources.push(...found);
+    },
+    maxOutput: loop.limits.maxToolOutput,
+    limits: loop.limits,
+    remainingCostMicros: remainingCost(loop),
+    fail: () => {
+      failed = true;
+    },
+    ...(nest ? { runChild: (child) => nest(call, child) } : {}),
+    ...(executeWrite?.ask ? { ask: executeWrite.ask(call) } : {}),
+  };
+  const withSources = () => (sources.length ? { sources } : {});
   try {
+    if (tool.effect === "write") {
+      const output = await abortable(
+        async () =>
+          (await executeWrite?.(tool, call, toolSignal, toolRun)) ?? "",
+        toolSignal,
+      );
+      return typeof output === "string"
+        ? { failed: false, content: output, ...withSources() }
+        : { stop: output };
+    }
     const content = await abortable(
-      () =>
-        tool.execute(call.args, identity, toolSignal, {
-          addUsage: (usage) => {
-            addUsage(loop.state, usage);
-          },
-          addSources: (found) => {
-            sources.push(...found);
-          },
-          maxOutput: loop.limits.maxToolOutput,
-          limits: loop.limits,
-          remainingCostMicros: remainingCost(loop),
-          ...(nest ? { runChild: (child) => nest(call, child) } : {}),
-          ...(options.executeWrite?.ask
-            ? { ask: options.executeWrite.ask(call) }
-            : {}),
-        }),
+      () => tool.execute(call.args, identity, toolSignal, toolRun),
       toolSignal,
     );
-    return { failed: false, content, ...(sources.length ? { sources } : {}) };
+    return { failed, content, ...withSources() };
   } catch (error) {
     if (error instanceof Suspended) return { stop: error.suspension };
     if (error instanceof CheckpointError) throw error;
     signal.throwIfAborted();
-    if (toolSignal.aborted)
+    if (
+      timeout?.aborted &&
+      (error instanceof Cancelled ||
+        (error instanceof Error &&
+          (error.name === "AbortError" || error.name === "TimeoutError")))
+    ) {
+      const unresolved =
+        tool.effect === "write"
+          ? await executeWrite?.unresolved?.(call)
+          : undefined;
+      if (unresolved) return { stop: unresolved };
       return {
         failed: true,
         content: toolError("timeout", "The tool timed out"),
         cause: "TimeoutError: The tool timed out",
       };
+    }
+    if (tool.effect === "write") throw error;
     const cause = causeText(error);
     return {
       failed: true,
@@ -567,7 +608,7 @@ function remainingCost({ state, limits, costShare }: Loop) {
   return Math.max(
     0,
     Math.floor(
-      (limits.maxCostMicros - spent - (state.reservedCostMicros ?? 0)) /
+      (limits.maxCostMicros - Math.max(spent, state.reservedCostMicros ?? 0)) /
         (costShare ?? 1),
     ),
   );
@@ -589,13 +630,25 @@ function reserveCost(loop: Loop): Promise<RunResult> | undefined {
   }
   return undefined;
 }
+const optionalUsage = [
+  "cacheReadTokens",
+  "cacheWriteTokens",
+  "serverToolCalls",
+] as const;
 function addUsage(state: RunCheckpoint, usage: ProviderResult["usage"]) {
   if (!usage) return;
-  const total = { ...state.usage };
-  for (const [key, value] of Object.entries(usage))
-    total[key as keyof typeof total] =
-      (total[key as keyof typeof total] ?? 0) + value;
-  state.usage = total as NonNullable<RunCheckpoint["usage"]>;
+  const before = state.usage;
+  state.usage = {
+    inputTokens: (before?.inputTokens ?? 0) + usage.inputTokens,
+    outputTokens: (before?.outputTokens ?? 0) + usage.outputTokens,
+    ...Object.fromEntries(
+      optionalUsage.flatMap((key) =>
+        before?.[key] === undefined && usage[key] === undefined
+          ? []
+          : [[key, (before?.[key] ?? 0) + (usage[key] ?? 0)]],
+      ),
+    ),
+  };
 }
 const transcriptLine = (turn: Turn) =>
   turn.role === "assistant"
@@ -659,7 +712,6 @@ async function summarize(loop: Loop): Promise<RunResult | undefined> {
   return undefined;
 }
 const maxModelRetries = 2;
-const retryBaseMs = 500;
 async function completeWithRetry(
   provider: ProviderAdapter,
   request: ProviderRequest,
@@ -685,9 +737,11 @@ async function backoff(
     !transient(error)
   )
     throw error;
-  const delay = retryBaseMs * 2 ** attempt * (0.5 + Math.random() / 2);
   await abortable(
-    () => new Promise((resolve) => setTimeout(resolve, delay)),
+    () =>
+      new Promise((resolve) =>
+        setTimeout(resolve, retryDelayMs(error, attempt)),
+      ),
     signal,
   );
 }
@@ -721,7 +775,7 @@ async function modelCall(
 ): Promise<ProviderResult> {
   const { state, signal, options } = loop;
   const { hooks } = options;
-  const edited = await hooks?.beforeModel?.(request, call);
+  const edited = await hooks?.beforeModel?.(request, call, options);
   if (edited) request = { ...edited, signal };
   let result: ProviderResult;
   if (!call.purpose && provider.stream && hooks?.onEvent) {
@@ -733,6 +787,7 @@ async function modelCall(
         break;
       }
       loop.emit({ type: "text_delta", delta: next.value.delta });
+      await loop.settle();
     }
   } else
     result = await abortable(
@@ -742,7 +797,7 @@ async function modelCall(
   signal.throwIfAborted();
   addUsage(state, result.usage);
   if (!call.purpose) await loop.save();
-  await hooks?.afterModel?.(result, call);
+  await hooks?.afterModel?.(result, call, options);
   loop.emit({
     type: "model_finished",
     ...call,

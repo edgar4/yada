@@ -27,19 +27,26 @@ const category = (content: string) => {
     return "error";
   }
 };
+type RunSpans = { run?: Span; model?: Span; tools: Map<string, Span> };
+
 export function tracingHooks(
   tracer: Tracer,
   info: { provider?: string; model?: string } = {},
 ): RunHooks {
-  let run: Span | undefined;
-  let model: Span | undefined;
-  const tools = new Map<string, Span>();
-  const root = () => (run ??= tracer.startSpan("yada.run"));
-  const tool = (id: string, name: string) => {
-    let span = tools.get(id);
+  const runs = new WeakMap<object, RunSpans>();
+  const anonymous = {};
+  const spans = (key: object = anonymous) => {
+    let found = runs.get(key);
+    if (!found) runs.set(key, (found = { tools: new Map() }));
+    return found;
+  };
+  const root = (state: RunSpans) =>
+    (state.run ??= tracer.startSpan("yada.run"));
+  const tool = (state: RunSpans, id: string, name: string) => {
+    let span = state.tools.get(id);
     if (!span) {
-      span = tracer.startSpan("yada.tool", { "tool.name": name }, root());
-      tools.set(id, span);
+      span = tracer.startSpan("yada.tool", { "tool.name": name }, root(state));
+      state.tools.set(id, span);
     }
     return span;
   };
@@ -48,19 +55,22 @@ export function tracingHooks(
     span.end();
   };
   return {
-    beforeModel(_request, call) {
-      model = tracer.startSpan(
+    beforeModel(_request, call, run) {
+      const state = spans(run);
+      state.model = tracer.startSpan(
         "yada.model",
         {
           ...(call?.purpose ? { "model.purpose": call.purpose } : {}),
           ...(info.provider ? { "model.provider": info.provider } : {}),
           ...(info.model ? { "model.name": info.model } : {}),
         },
-        root(),
+        root(state),
       );
       return undefined;
     },
-    afterModel(result) {
+    afterModel(result, _call, run) {
+      const state = spans(run);
+      const { model } = state;
       if (!model) return undefined;
       model.setAttribute("model.finish_reason", result.finishReason);
       if (result.usage) {
@@ -83,41 +93,46 @@ export function tracingHooks(
           );
       }
       close(model, true);
-      model = undefined;
+      delete state.model;
       return undefined;
     },
-    beforeTool(call, definition) {
-      tool(call.id, call.name).setAttribute("tool.effect", definition.effect);
+    beforeTool(call, definition, run) {
+      tool(spans(run), call.id, call.name).setAttribute(
+        "tool.effect",
+        definition.effect,
+      );
       return undefined;
     },
-    onEvent(event) {
-      if (event.type === "tool_started") tool(event.call.id, event.call.name);
+    onEvent(event, run) {
+      const state = spans(run);
+      if (event.type === "tool_started")
+        tool(state, event.call.id, event.call.name);
       else if (event.type === "tool_finished") {
-        const span = tool(event.call.id, event.call.name);
+        const span = tool(state, event.call.id, event.call.name);
         span.setAttribute(
           "tool.outcome",
           event.failed ? category(event.content) : "ok",
         );
         if (event.cause) span.setAttribute("tool.cause", event.cause);
         close(span, !event.failed);
-        tools.delete(event.call.id);
+        state.tools.delete(event.call.id);
       } else if (
         event.type === "run_finished" ||
         event.type === "run_suspended"
       ) {
         const ok = event.type === "run_suspended";
-        if (model) close(model, ok);
-        for (const span of tools.values()) close(span, ok);
-        model = undefined;
-        tools.clear();
-        const span = root();
+        if (state.model) close(state.model, ok);
+        for (const span of state.tools.values()) close(span, ok);
+        delete state.model;
+        state.tools.clear();
+        const span = root(state);
         span.setAttribute("run.status", event.result.status);
         if (event.result.status === "failed")
           span.setAttribute("run.code", event.result.code);
         if (event.type === "run_finished" && event.cause)
           span.setAttribute("run.cause", event.cause);
         close(span, ok || event.result.status === "completed");
-        run = undefined;
+        delete state.run;
       }
       return undefined;
     },

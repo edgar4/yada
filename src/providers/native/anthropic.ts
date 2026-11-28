@@ -2,15 +2,28 @@ import Anthropic from "@anthropic-ai/sdk";
 import type {
   ContentBlock,
   ContentBlockParam,
+  ImageBlockParam,
+  Message,
   MessageCreateParamsNonStreaming,
   MessageParam,
+  TextBlockParam,
   ToolUnion,
 } from "@anthropic-ai/sdk/resources/messages";
 import { z } from "zod";
-import type { ServerToolSettings } from "../options.js";
-import { uniqueSources } from "../shared.js";
+import { abortable } from "../../core/abort.js";
+import { retryDelayMs } from "../../core/transient.js";
+import type {
+  ClientSettings,
+  Effort,
+  PromptCache,
+  ServerToolSettings,
+  ThinkingDisplay,
+} from "../options.js";
+import { uniqueSources } from "../../core/content.js";
+import { clientOptions, objectArgs } from "../shared.js";
 import type {
   Content,
+  ContentPart,
   ProviderAdapter,
   ProviderDelta,
   ProviderRequest,
@@ -19,39 +32,55 @@ import type {
 } from "../../core/contracts.js";
 
 export type AnthropicSettings = ServerToolSettings &
+  ClientSettings &
   Readonly<{
     apiKey: string;
     model: string;
     maxTokens: number;
-    maxRetries: number;
-    timeoutMs?: number | undefined;
-    baseUrl?: string | undefined;
-    headers?: Record<string, string> | undefined;
-    effort?: "low" | "medium" | "high" | "xhigh" | "max" | undefined;
-    thinkingDisplay?: "summarized" | "omitted" | undefined;
-    promptCache?: "off" | "5m" | "1h" | undefined;
+    effort?: Effort | undefined;
+    thinkingDisplay?: ThinkingDisplay | undefined;
+    promptCache?: PromptCache | undefined;
   }>;
 
-const blocksOf = (content: Content): ContentBlockParam[] =>
-  typeof content === "string"
-    ? [{ type: "text", text: content }]
-    : content.map((part) =>
-        part.type === "text"
-          ? part
-          : {
-              type: "image",
-              source: {
-                type: "base64",
-                media_type: part.mimeType,
-                data: part.data,
-              },
+const blocksOf = (content: Content): (TextBlockParam | ImageBlockParam)[] =>
+  (typeof content === "string"
+    ? ([{ type: "text", text: content }] satisfies ContentPart[])
+    : content
+  ).flatMap((part): (TextBlockParam | ImageBlockParam)[] =>
+    part.type === "text"
+      ? part.text
+        ? [{ type: "text" as const, text: part.text }]
+        : []
+      : [
+          {
+            type: "image" as const,
+            source: {
+              type: "base64" as const,
+              media_type: part.mimeType,
+              data: part.data,
             },
-      );
+          },
+        ],
+  );
 
 const maxContinuations = 3;
 
+const streamedTransient = (error: unknown) =>
+  error instanceof Anthropic.APIError &&
+  error.status === undefined &&
+  ["overloaded_error", "api_error", "rate_limit_error"].includes(
+    error.type ?? "",
+  );
+
 const thinkingBlocks = z.array(
-  z.looseObject({ type: z.enum(["thinking", "redacted_thinking"]) }),
+  z.discriminatedUnion("type", [
+    z.looseObject({
+      type: z.literal("thinking"),
+      thinking: z.string(),
+      signature: z.string(),
+    }),
+    z.looseObject({ type: z.literal("redacted_thinking"), data: z.string() }),
+  ]),
 );
 
 function toMessages(turns: readonly Turn[]) {
@@ -76,7 +105,7 @@ function toMessages(turns: readonly Turn[]) {
             content:
               typeof turn.content === "string"
                 ? turn.content
-                : (blocksOf(turn.content) as never),
+                : blocksOf(turn.content),
           },
         ]);
         break;
@@ -91,18 +120,19 @@ function toMessages(turns: readonly Turn[]) {
           .optional()
           .parse(turn.providerMetadata?.data["contentBlocks"]);
         let calls = 0;
+        const replayed: object[] | undefined = stored?.map((block) =>
+          block.type === "tool_use"
+            ? { ...block, id: turn.toolCalls[calls++]?.id ?? block["id"] }
+            : block,
+        );
         add(
           "assistant",
-          stored
-            ? (stored.map((block) =>
-                block.type === "tool_use"
-                  ? { ...block, id: turn.toolCalls[calls++]?.id ?? block["id"] }
-                  : block,
-              ) as unknown as ContentBlockParam[])
+          replayed
+            ? (replayed as ContentBlockParam[])
             : [
-                ...(thinkingBlocks.parse(
+                ...thinkingBlocks.parse(
                   turn.providerMetadata?.data["thinkingBlocks"] ?? [],
-                ) as unknown as ContentBlockParam[]),
+                ),
                 ...(turn.content
                   ? [{ type: "text" as const, text: turn.content }]
                   : []),
@@ -110,7 +140,7 @@ function toMessages(turns: readonly Turn[]) {
                   type: "tool_use" as const,
                   id: call.id,
                   name: call.name,
-                  input: z.record(z.string(), z.unknown()).parse(call.args),
+                  input: objectArgs(call.args),
                 })),
               ],
         );
@@ -197,13 +227,7 @@ function toResult(message: {
 export function nativeAnthropicAdapter(
   settings: AnthropicSettings,
 ): ProviderAdapter {
-  const client = new Anthropic({
-    apiKey: settings.apiKey,
-    maxRetries: settings.maxRetries,
-    ...(settings.timeoutMs && { timeout: settings.timeoutMs }),
-    ...(settings.baseUrl && { baseURL: settings.baseUrl }),
-    ...(settings.headers && { defaultHeaders: settings.headers }),
-  });
+  const client = new Anthropic(clientOptions(settings));
   const params = (
     request: ProviderRequest,
   ): MessageCreateParamsNonStreaming => {
@@ -259,6 +283,41 @@ export function nativeAnthropicAdapter(
       }),
     };
   };
+  async function* streamLeg(
+    body: MessageCreateParamsNonStreaming,
+    signal: AbortSignal,
+  ): AsyncGenerator<ProviderDelta, Message> {
+    for (let attempt = 0; ; attempt++) {
+      let started = false;
+      try {
+        const stream = client.messages.stream(body, { signal });
+        for await (const event of stream)
+          if (
+            event.type === "content_block_delta" &&
+            event.delta.type === "text_delta"
+          ) {
+            started = true;
+            yield { type: "text", delta: event.delta.text };
+          }
+        return await stream.finalMessage();
+      } catch (error) {
+        if (
+          started ||
+          signal.aborted ||
+          attempt >= settings.maxRetries ||
+          !streamedTransient(error)
+        )
+          throw error;
+        await abortable(
+          () =>
+            new Promise((resolve) =>
+              setTimeout(resolve, retryDelayMs(error, attempt)),
+            ),
+          signal,
+        );
+      }
+    }
+  }
   async function* generate(
     request: ProviderRequest,
   ): AsyncGenerator<ProviderDelta, ProviderResult> {
@@ -271,7 +330,7 @@ export function nativeAnthropicAdapter(
       cache_read_input_tokens: 0,
     };
     for (let leg = 0; ; leg++) {
-      const stream = client.messages.stream(
+      const message = yield* streamLeg(
         {
           ...base,
           messages: [
@@ -286,15 +345,8 @@ export function nativeAnthropicAdapter(
               : []),
           ],
         },
-        { signal: request.signal },
+        request.signal,
       );
-      for await (const event of stream)
-        if (
-          event.type === "content_block_delta" &&
-          event.delta.type === "text_delta"
-        )
-          yield { type: "text", delta: event.delta.text };
-      const message = await stream.finalMessage();
       request.signal.throwIfAborted();
       content.push(...message.content);
       for (const key of Object.keys(usage) as (keyof typeof usage)[])

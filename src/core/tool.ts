@@ -1,5 +1,12 @@
 import { z } from "zod";
-import type { Content, Identity, ReadTool, ToolRun } from "./contracts.js";
+import type {
+  Content,
+  Identity,
+  ReadTool,
+  Tool,
+  ToolRun,
+} from "./contracts.js";
+export const toolDepths = new WeakMap<Tool, number>();
 export class InvalidArguments extends Error {}
 export type ToolCallErrorCode =
   | "access_denied"

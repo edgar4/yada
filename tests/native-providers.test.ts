@@ -1,5 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createProvider, providerConfigFromEnv } from "../src/index.js";
+import { z } from "zod";
+import {
+  createProvider,
+  providerConfigFromEnv,
+  readTool,
+  run,
+} from "../src/index.js";
 import type { ProviderRequest, Turn } from "../src/index.js";
 import { chatReply, claudeReply, json, stubFetch } from "./helpers/http.js";
 afterEach(() => vi.unstubAllGlobals());
@@ -32,6 +38,45 @@ const openai = (extra: object = {}) =>
   });
 
 describe("anthropic", () => {
+  const overloaded = (prefix = "") =>
+    new Response(
+      `${prefix}event: error\ndata: ${JSON.stringify({ type: "error", error: { type: "overloaded_error", message: "Overloaded" } })}\n\n`,
+      { status: 200, headers: { "content-type": "text/event-stream" } },
+    );
+
+  it("retries an overloaded stream error that comes before any text", async () => {
+    const calls = stubFetch((n) => (n === 1 ? overloaded() : claudeReply()));
+    expect((await anthropic().complete(request())).content).toBe("ok");
+    expect(calls).toHaveLength(2);
+  });
+
+  it("does not retry a stream error after text started", async () => {
+    const start = `event: message_start\ndata: ${JSON.stringify({ type: "message_start", message: { id: "m", type: "message", role: "assistant", model: "m", content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 1, output_tokens: 1 } } })}\n\n`;
+    const block = `event: content_block_start\ndata: ${JSON.stringify({ type: "content_block_start", index: 0, content_block: { type: "text", text: "" } })}\n\nevent: content_block_delta\ndata: ${JSON.stringify({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "Hi" } })}\n\n`;
+    const calls = stubFetch(() => overloaded(start + block));
+    await expect(anthropic().complete(request())).rejects.toThrow();
+    expect(calls).toHaveLength(1);
+  });
+
+  it("omits empty text blocks", async () => {
+    const calls = stubFetch(() => claudeReply());
+    await anthropic().complete(
+      request([
+        { role: "user", content: "" },
+        {
+          role: "user",
+          content: [
+            { type: "text", text: "" },
+            { type: "text", text: "Hi" },
+          ],
+        },
+      ]),
+    );
+    expect(calls[0]?.body["messages"]).toEqual([
+      { role: "user", content: [{ type: "text", text: "Hi" }] },
+    ]);
+  });
+
   it("completes with a large max_tokens through streaming", async () => {
     const calls = stubFetch(() => claudeReply());
     const provider = createProvider({
@@ -370,18 +415,32 @@ describe("anthropic", () => {
       expect(result.finishReason).toBe("tool_calls");
     });
 
-    it("ignores server tools where a provider has none", () => {
-      for (const config of [
-        { provider: "deepseek", apiKey: "k", serverTools: ["web_search"] },
-        { provider: "ollama", model: "m", serverTools: ["web_search"] },
-        {
+    it("rejects settings a chat provider cannot honor", () => {
+      expect(() =>
+        createProvider({
+          provider: "deepseek",
+          apiKey: "k",
+          serverTools: ["web_search"],
+        }),
+      ).toThrow("YADA_LLM_SERVER_TOOLS is not supported for deepseek");
+      expect(() =>
+        createProvider({ provider: "deepseek", apiKey: "k", effort: "high" }),
+      ).toThrow("YADA_LLM_EFFORT is not supported for deepseek");
+      expect(() =>
+        providerConfigFromEnv({
+          YADA_LLM_PROVIDER: "ollama",
+          YADA_LLM_MODEL: "m",
+          YADA_LLM_PROMPT_CACHE: "1h",
+        }),
+      ).toThrow("YADA_LLM_PROMPT_CACHE is not supported");
+      expect(() =>
+        createProvider({
           provider: "gemini",
           apiKey: "k",
           serverTools: ["web_search"],
           webSearch: { maxUses: 1 },
-        },
-      ] satisfies Parameters<typeof createProvider>[0][])
-        expect(() => createProvider(config)).not.toThrow();
+        }),
+      ).not.toThrow();
     });
 
     it("rejects unknown server tools", () => {
@@ -636,23 +695,44 @@ describe("openai-compatible", () => {
     });
   });
 
-  it("throws on invalid tool call arguments", async () => {
-    stubFetch(() =>
-      chatReply(
-        {
-          content: null,
-          tool_calls: [
+  it("lets the model retry after invalid tool call arguments", async () => {
+    const calls = stubFetch((call) =>
+      call === 1
+        ? chatReply(
             {
-              id: "c",
-              type: "function",
-              function: { name: "lookup", arguments: "not-json" },
+              content: null,
+              tool_calls: [
+                {
+                  id: "c",
+                  type: "function",
+                  function: { name: "lookup", arguments: "not-json" },
+                },
+              ],
             },
-          ],
-        },
-        "tool_calls",
-      ),
+            "tool_calls",
+          )
+        : chatReply({ content: "done" }),
     );
-    await expect(openai().complete(request())).rejects.toThrow("Invalid model");
+    const result = await run({
+      provider: openai(),
+      tools: [
+        readTool({
+          name: "lookup",
+          description: "Lookup",
+          input: z.strictObject({ id: z.string() }),
+          authorize: () => Promise.resolve(true),
+          execute: () => Promise.resolve("found"),
+        }),
+      ],
+      identity: { actorId: "a", tenantId: "t" },
+      input: "Hi",
+      system: "Help",
+      signal: AbortSignal.timeout(5000),
+    });
+    expect(result).toEqual({ status: "completed", text: "done" });
+    expect(JSON.stringify(calls[1]?.body["messages"])).toContain(
+      "invalid_arguments",
+    );
   });
 
   it("sends the deepseek thinking switch and max_tokens to compatible servers", async () => {

@@ -220,13 +220,11 @@ describe("providers", () => {
     tools: [],
     signal: AbortSignal.timeout(5000),
   });
-  it("keeps the default max tokens for providers that ignore effort", async () => {
+  it("keeps the default max tokens for providers without effort", async () => {
     const calls = stubFetch(() => chatReply());
-    await createProvider({
-      provider: "deepseek",
-      apiKey: "k",
-      effort: "max",
-    }).complete(request());
+    await createProvider({ provider: "deepseek", apiKey: "k" }).complete(
+      request(),
+    );
     expect(JSON.stringify(calls[0]?.body)).toContain("8192");
     expect(JSON.stringify(calls[0]?.body)).not.toContain("32000");
   });

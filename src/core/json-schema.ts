@@ -1,8 +1,8 @@
 import { Ajv2020 } from "ajv/dist/2020.js";
 import { Ajv } from "ajv";
-import addFormats from "ajv-formats";
+import formats from "ajv-formats";
 
-const withFormats = addFormats as unknown as <T>(ajv: T) => T;
+const withFormats = formats.default;
 
 export function compileSchema(schema: Record<string, unknown>) {
   const options = { strict: false, logger: false } as const;

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createFakeProvider, run } from "../src/index.js";
 import type { ProviderAdapter } from "../src/index.js";
 
@@ -31,7 +31,23 @@ const failing = (
 };
 const http = (status: number) => Object.assign(new Error("x"), { status });
 
+afterEach(() => vi.useRealTimers());
 describe("model call retry", () => {
+  it("waits at least as long as Retry-After asks", async () => {
+    vi.useFakeTimers();
+    const error = Object.assign(new Error("x"), {
+      status: 429,
+      headers: new Headers({ "retry-after": "5" }),
+    });
+    const provider = failing([error]);
+    const pending = run({ ...input, provider });
+    await vi.advanceTimersByTimeAsync(4000);
+    expect(provider.attempts()).toBe(1);
+    await vi.advanceTimersByTimeAsync(1100);
+    expect(await pending).toEqual({ status: "completed", text: "done" });
+    expect(provider.attempts()).toBe(2);
+  });
+
   it("retries transient failures without extra rounds", async () => {
     const provider = failing([http(503), http(429)]);
     const rounds: number[] = [];
