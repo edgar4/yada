@@ -414,6 +414,20 @@ it("notifies and accrues cost only for the update that finalizes a run", async (
   }
 });
 
+it("rejects unsafe list cursors and maps only size limits to 413", async () => {
+  const onError = vi.fn();
+  const s = await setup({ onError });
+  for (const after of ["99999999999999999999999:x", "abc", "1e21:x"])
+    expect((await s.call(`/v1/conversations?after=${after}`)).status).toBe(400);
+  expect((await s.call("/v1/conversations?after=1:x")).status).toBe(200);
+  const unexpected = await setup({
+    onError,
+    authorizeProfile: () => Promise.reject(new RangeError("Invalid array")),
+  });
+  expect((await unexpected.submit("a")).status).toBe(503);
+  expect(onError).toHaveBeenCalledOnce();
+});
+
 it("applies node server defaults and drains on close", async () => {
   const onError = vi.fn();
   const server = createNodeServer(() => Promise.reject(new Error("boom")), {

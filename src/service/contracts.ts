@@ -109,7 +109,7 @@ export const awaitedApprovalId = (job: Pick<Job, "status" | "events">) =>
     : undefined;
 export class HttpError extends Error {
   constructor(
-    readonly status: 400 | 404 | 409 | 410 | 415,
+    readonly status: 400 | 404 | 409 | 410 | 413 | 415,
     message: string,
   ) {
     super(message);

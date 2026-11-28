@@ -46,7 +46,7 @@ export async function readJson(
       const part = await reader.read();
       if (part.done) break;
       length += part.value.byteLength;
-      if (length > maximum) throw new RangeError("Request too large");
+      if (length > maximum) throw new HttpError(413, "Request too large");
       chunks.push(part.value);
     }
   } finally {
@@ -218,7 +218,14 @@ export function createHandler(options: {
             return json({ error: "Method not allowed" }, 405);
           const query = parseRequest(
             z.object({
-              after: z.string().regex(/^\d+:/).optional(),
+              after: z
+                .string()
+                .refine(
+                  (value) =>
+                    /^\d+:/.test(value) &&
+                    Number.isSafeInteger(Number(value.split(":")[0])),
+                )
+                .optional(),
               limit: z.coerce.number().int().min(1).max(100).default(50),
             }),
             Object.fromEntries(url.searchParams),
@@ -584,8 +591,6 @@ export function createHandler(options: {
         return json({ error: error.message }, 409);
       if (error instanceof SyntaxError || error instanceof URIError)
         return json({ error: "Invalid request" }, 400);
-      if (error instanceof RangeError)
-        return json({ error: "Request too large" }, 413);
       report(error, request);
       return json({ error: "Request failed" }, 503);
     }
