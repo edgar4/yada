@@ -40,6 +40,8 @@ const storedSchema = z.object({
     .optional(),
 });
 const leasesSchema = z.object({ leases: z.record(z.string(), z.number()) });
+const leasesOf = (value: unknown) =>
+  leasesSchema.parse(value ?? { leases: {} }).leases;
 const current = (
   counter: z.infer<typeof counterSchema> | undefined,
   windowMs: number,
@@ -150,9 +152,9 @@ export function createQuotaStore(
       records.mutate(scopeKey, (value) => {
         const now = Date.now();
         const leases = Object.fromEntries(
-          Object.entries(
-            leasesSchema.catch({ leases: {} }).parse(value).leases,
-          ).filter(([, expiresAt]) => expiresAt > now),
+          Object.entries(leasesOf(value)).filter(
+            ([, expiresAt]) => expiresAt > now,
+          ),
         );
         const granted = id in leases || Object.keys(leases).length < limit;
         if (granted) leases[id] = now + ttlMs;
@@ -161,9 +163,7 @@ export function createQuotaStore(
     release: async (scopeKey, id) => {
       await records.mutate(scopeKey, (value) => {
         const leases = Object.fromEntries(
-          Object.entries(
-            leasesSchema.catch({ leases: {} }).parse(value).leases,
-          ).filter(([leaseId]) => leaseId !== id),
+          Object.entries(leasesOf(value)).filter(([leaseId]) => leaseId !== id),
         );
         return { value: { leases }, result: undefined };
       });

@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { openDatabase } from "../src/storage/database.js";
+import { recordStore } from "../src/storage/records.js";
 import { drivers, storageFixture } from "./helpers/storage.js";
 import { createHandler } from "../src/service/http.js";
 import { createWorker } from "../src/service/worker.js";
@@ -415,5 +417,21 @@ describe.each(drivers)("tenant quotas on %s", (driver) => {
     expect(await admitRun(quota, s.identity, options, "other", "p")).toBe(
       undefined,
     );
+  });
+  it("keeps a corrupt lease row instead of resetting it", async () => {
+    const s = await storageFixture(driver);
+    const key = JSON.stringify(["lease", "k"]);
+    const db = await openDatabase(s.config);
+    try {
+      const records = recordStore(db, s.config.encryptionKey);
+      await records.write(key, { leases: { a: "bad" } }, 0);
+      await expect(s.storage.quota.lease(key, "b", 5, 1000)).rejects.toThrow();
+      await expect(s.storage.quota.release(key, "a")).rejects.toThrow();
+      expect((await records.read(key))?.value).toEqual({
+        leases: { a: "bad" },
+      });
+    } finally {
+      await db.destroy();
+    }
   });
 });
