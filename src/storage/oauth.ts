@@ -5,6 +5,7 @@ import { abortable } from "../core/abort.js";
 import type { McpOAuthStore } from "../connectors/mcp/oauth.js";
 import type { Identity } from "../core/contracts.js";
 import { oauthSessionSchema } from "./oauth-schema.js";
+import { renewEvery } from "./renewal.js";
 import type { recordStore } from "./records.js";
 
 const recordSchema = oauthSessionSchema.extend({
@@ -140,29 +141,22 @@ export function createOAuthStore(
       const controller = new AbortController();
       const activeSignal = AbortSignal.any([signal, controller.signal]);
       let active = true;
-      let renewal: Promise<void> | undefined;
-      const timer = setInterval(
-        () => {
-          if (renewal) return;
-          renewal = records
-            .mutate(key(id), (value) => {
-              const current = owned(value, token);
-              return {
-                value: {
-                  ...current,
-                  lease: { token, expiresAt: Date.now() + leaseMs },
-                },
-                result: undefined,
-              };
-            })
-            .catch(() => {
-              controller.abort();
-            })
-            .finally(() => {
-              renewal = undefined;
-            });
-        },
+      const stopRenewing = renewEvery(
         Math.floor(leaseMs / 3),
+        () =>
+          records.mutate(key(id), (value) => {
+            const current = owned(value, token);
+            return {
+              value: {
+                ...current,
+                lease: { token, expiresAt: Date.now() + leaseMs },
+              },
+              result: undefined,
+            };
+          }),
+        () => {
+          controller.abort();
+        },
       );
       const scoped = sessionStore(token);
       const guarded: McpOAuthStore = {
@@ -189,8 +183,7 @@ export function createOAuthStore(
         return result;
       } finally {
         active = false;
-        clearInterval(timer);
-        await renewal;
+        await stopRenewing();
         await records
           .mutate(key(id), (value) => {
             const current = state(value);
