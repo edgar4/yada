@@ -97,6 +97,28 @@ describe("tracing hooks", () => {
     });
     expect(JSON.stringify(spans)).not.toMatch(/private/);
   });
+  it("keeps concurrent runs on one hooks object apart", async () => {
+    const { spans, tracer } = memoryTracer();
+    const hooks = tracingHooks(tracer);
+    const slow = (ms: number) =>
+      createFakeProvider(
+        () =>
+          new Promise<ProviderResult>((r) => setTimeout(() => r(answer), ms)),
+      );
+    await Promise.all([
+      run({ ...base, provider: slow(5), tools: [], hooks }),
+      run({ ...base, provider: slow(40), tools: [], hooks }),
+    ]);
+    await settle();
+    expect(spans.filter((span) => span.name === "yada.run")).toHaveLength(2);
+    expect(spans.filter((span) => span.name === "yada.model")).toHaveLength(2);
+    expect(spans.every((span) => span.ended)).toBe(true);
+    expect(
+      spans
+        .filter((span) => span.name === "yada.model")
+        .map((span) => span.status),
+    ).toEqual(["ok", "ok"]);
+  });
   it("marks failed tools with a category", async () => {
     const { spans, tracer } = memoryTracer();
     const results = [call, answer];

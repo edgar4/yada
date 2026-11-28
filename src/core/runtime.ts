@@ -124,7 +124,7 @@ export async function run(options: RunOptions): Promise<RunResult> {
   let queue: Promise<void> = Promise.resolve();
   const emit = (event: AgentEvent) => {
     queue = queue
-      .then(() => options.hooks?.onEvent?.(event))
+      .then(() => options.hooks?.onEvent?.(event, options))
       .catch(() => undefined);
   };
   try {
@@ -480,7 +480,7 @@ async function executeCall(loop: Loop, call: ToolCall): Promise<ToolOutcome> {
   const { executeWrite } = options;
   if (tool.effect === "write" && !executeWrite)
     return stop({ status: "failed", code: "unsupported" });
-  const verdict = await options.hooks?.beforeTool?.(call, tool);
+  const verdict = await options.hooks?.beforeTool?.(call, tool, options);
   if (verdict?.deny !== undefined)
     return { failed: true, content: toolError("denied", verdict.deny) };
   const timeoutMs =
@@ -761,7 +761,7 @@ async function modelCall(
 ): Promise<ProviderResult> {
   const { state, signal, options } = loop;
   const { hooks } = options;
-  const edited = await hooks?.beforeModel?.(request, call);
+  const edited = await hooks?.beforeModel?.(request, call, options);
   if (edited) request = { ...edited, signal };
   let result: ProviderResult;
   if (!call.purpose && provider.stream && hooks?.onEvent) {
@@ -782,7 +782,7 @@ async function modelCall(
   signal.throwIfAborted();
   addUsage(state, result.usage);
   if (!call.purpose) await loop.save();
-  await hooks?.afterModel?.(result, call);
+  await hooks?.afterModel?.(result, call, options);
   loop.emit({
     type: "model_finished",
     ...call,
