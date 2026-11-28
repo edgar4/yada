@@ -1145,21 +1145,18 @@ describe("theming guide", () => {
 });
 
 describe("streaming", () => {
-  const deltas = [
+  const deltas: NonNullable<Script["events"]> = [
     { version: 1, sequence: 1, type: "queued", at: 1 },
     { version: 1, sequence: 2, type: "text_delta", at: 1, text: "Hel" },
     { version: 1, sequence: 2, type: "text_delta", at: 1, text: "lo" },
-  ] as const;
+  ];
 
   it("hides the growing message from screen readers until it completes", async () => {
     const page = await open();
-    await page.evaluate(
-      (events) => make({}, { events }),
-      [
-        ...deltas,
-        { version: 1, sequence: 2, type: "completed", at: 1, text: "Hello" },
-      ],
-    );
+    await page.evaluate((events) => make({}, { events }), [
+      ...deltas,
+      { version: 1, sequence: 2, type: "completed", at: 1, text: "Hello" },
+    ] as NonNullable<Script["events"]>);
     const widget = await send(page);
     const message = widget.locator(".assistant");
     await expect.poll(() => message.count()).toBe(1);
@@ -1210,7 +1207,7 @@ describe("streaming", () => {
       [
         { version: 1, sequence: 1, type: "queued", at: 1 },
         { version: 1, sequence: 2, type: "completed", at: 1, text: "Done" },
-      ],
+      ] as NonNullable<Script["events"]>,
     );
     const widget = page.locator("yada-chat");
     await widget.locator(".assistant", { hasText: "Done" }).waitFor();
