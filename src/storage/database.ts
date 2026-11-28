@@ -15,6 +15,7 @@ const rowSchema = z.array(
     revision: z.number(),
     kind: z.string().nullable(),
     scope: z.string().nullable().optional(),
+    updated_at: z.coerce.number().nullable().optional(),
   }),
 );
 const retiredSchema = z.object({ key: z.string() });
@@ -72,7 +73,7 @@ export async function backfillRecords(db: Knex, config: StorageConfig) {
             kind === "grant"
               ? { scope: (key && scopeFor(key)) ?? "" }
               : {}),
-            ...(kind === "conversation"
+            ...(kind === "conversation" && row.updated_at == null
               ? { updated_at: state.data?.jobs.at(-1)?.updatedAt ?? 0 }
               : {}),
             active:

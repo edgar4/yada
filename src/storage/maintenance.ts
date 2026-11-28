@@ -11,6 +11,7 @@ const backupSchema = z.strictObject({
       value: z.string(),
       revision: z.number().int().positive(),
       kind: z.string().nullable(),
+      updated_at: z.coerce.number().nullable().optional(),
     }),
   ),
 });
@@ -29,7 +30,7 @@ async function* recordBatches(db: Knex) {
   for (let after = ""; ;) {
     const rows = rowsSchema.parse(
       await db("yada_records")
-        .select("id", "value", "revision", "kind")
+        .select("id", "value", "revision", "kind", "updated_at")
         .where("id", ">", after)
         .orderBy("id")
         .limit(batchSize),
@@ -41,9 +42,17 @@ async function* recordBatches(db: Knex) {
   }
 }
 export async function* streamBackup(config: StorageConfig) {
-  const db = await openDatabase(maintenanceConfig(config));
+  const settings = maintenanceConfig(config);
+  const db = await openDatabase(settings);
   try {
-    yield* recordBatches(db);
+    const snapshot = await db.transaction(
+      settings.driver === "sqlite" ? {} : { isolationLevel: "repeatable read" },
+    );
+    try {
+      yield* recordBatches(snapshot);
+    } finally {
+      await snapshot.commit();
+    }
   } finally {
     await db.destroy();
   }
