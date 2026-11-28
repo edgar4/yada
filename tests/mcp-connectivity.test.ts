@@ -19,6 +19,7 @@ async function local(extra: Record<string, unknown> = {}) {
   const connection: McpConnection = await connectMcp(
     {
       name: "local",
+      trustAnnotations: true,
       command: process.execPath,
       args: ["--import", tsx, `${process.cwd()}/tests/fixtures/mcp-server.ts`],
       ...extra,

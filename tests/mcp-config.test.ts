@@ -10,7 +10,12 @@ it("loads servers with automatic discovery", () => {
       YADA_MCP_SERVERS: '[{"name":"catalog","url":"https://example.test/mcp"}]',
     }),
   ).toEqual([
-    { name: "catalog", url: "https://example.test/mcp", timeoutMs: 30_000 },
+    {
+      name: "catalog",
+      url: "https://example.test/mcp",
+      timeoutMs: 30_000,
+      trustAnnotations: false,
+    },
   ]);
 });
 it.each([

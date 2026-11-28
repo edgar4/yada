@@ -149,7 +149,8 @@ export async function connectParsed(
           listed.includes(tool.name)
         )
           continue;
-        const readOnly = tool.annotations?.readOnlyHint === true;
+        const readOnly =
+          settings.trustAnnotations && tool.annotations?.readOnlyHint === true;
         if (
           settings.readTools ? settings.readTools.includes(tool.name) : readOnly
         ) {
@@ -163,7 +164,9 @@ export async function connectParsed(
             tool: tool.name,
             reason: settings.readTools
               ? "not listed in readTools"
-              : "not annotated readOnlyHint: true; add it to readTools or confirmTools",
+              : settings.trustAnnotations
+                ? "not annotated readOnlyHint: true; add it to readTools or confirmTools"
+                : "annotations are not trusted; add it to readTools or confirmTools, or set trustAnnotations",
           });
       }
       const missing = settings.readTools?.find((name) => !catalog.has(name));
