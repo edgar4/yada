@@ -68,6 +68,13 @@ export function recordStore(
   previousKeys: readonly string[] = [],
 ) {
   const cipher = storageCipher(encryptionKey, previousKeys);
+  const openOrUndefined = (id: string, value: string) => {
+    try {
+      return cipher.open(id, value);
+    } catch {
+      return undefined;
+    }
+  };
   const idFor = (key: string) => createHash("sha256").update(key).digest("hex");
   async function read(key: string) {
     const id = idFor(key);
@@ -236,7 +243,7 @@ export function recordStore(
         id: row.id,
         revision: row.revision,
         at: row.updated_at,
-        value: cipher.open(row.id, row.value),
+        value: openOrUndefined(row.id, row.value),
       }));
   }
   async function remove(key: string) {

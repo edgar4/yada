@@ -89,7 +89,7 @@ export function createRetention(records: ReturnType<typeof recordStore>) {
           for (const { at, id, revision, value } of rows) {
             cursor = { at, id };
             const state = listedSchema.safeParse(value).data;
-            if (!state && !Array.isArray(value)) {
+            if (!state) {
               await records.removeScope("quarantine", quarantineScope(id));
               await records.removeRow(id, revision);
             }
