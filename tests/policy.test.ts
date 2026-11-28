@@ -174,6 +174,7 @@ for (const driver of drivers)
         origins: [],
         authenticate: () => Promise.resolve(s.identity),
         authorizeProfile: () => Promise.resolve(true),
+        rememberApprovals: ["run"],
       });
       const decide = (body: unknown) =>
         handler(
@@ -265,7 +266,7 @@ for (const driver of drivers)
         ),
       ).toMatchObject({ status: "awaiting_approval" });
     });
-    it("omits remember from approvals unless configured", async () => {
+    it("reports no remember scopes and ignores remember unless configured", async () => {
       const s = await storageFixture(driver);
       const handler = createHandler({
         storage: s.storage,
@@ -297,7 +298,25 @@ for (const driver of drivers)
           `http://localhost/v1/conversations/chat/runs/a/approvals/${id}`,
         ),
       );
-      expect(await response.json()).not.toHaveProperty("remember");
+      expect(await response.json()).toMatchObject({ remember: [] });
+      await s.storage.jobs.update(s.identity, "chat", "a", {
+        type: "awaiting_approval",
+        approvalId: id,
+      });
+      const decided = await handler(
+        new Request(
+          `http://localhost/v1/conversations/chat/runs/a/approvals/${id}/decision`,
+          {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ approved: true, remember: "conversation" }),
+          },
+        ),
+      );
+      expect(decided.status).toBe(202);
+      expect(
+        await s.storage.actions.remembered(s.identity, runId, "write", "1", {}),
+      ).toBe(false);
     });
 
     it("restricts remembered scopes with rememberApprovals", async () => {

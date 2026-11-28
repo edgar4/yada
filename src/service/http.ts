@@ -112,7 +112,7 @@ export function createHandler(options: {
 }) {
   const pollMs = options.bus ? 500 : 100;
   const allowsRemember = (scope: RememberScope) =>
-    options.rememberApprovals?.includes(scope) ?? true;
+    options.rememberApprovals?.includes(scope) ?? false;
   const requestsPerMinute = options.limits?.requestsPerMinute ?? 600;
   const maxStreams = options.limits?.streamsPerActor ?? 8;
   const windows = new Map<string, { start: number; used: number }>();
@@ -335,9 +335,7 @@ export function createHandler(options: {
             preview: action.preview,
             status: action.status,
             expiresAt: action.expiresAt,
-            ...(options.rememberApprovals
-              ? { remember: options.rememberApprovals }
-              : {}),
+            remember: options.rememberApprovals ?? [],
           });
         if (request.method !== "POST" || !match[3].endsWith("/decision"))
           return json({ error: "Method not allowed" }, 405);
