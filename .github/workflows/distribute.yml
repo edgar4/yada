@@ -16,8 +16,8 @@ jobs:
     if: vars.HOMEBREW_TAP != ''
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           repository: ${{ vars.HOMEBREW_TAP }}
           ssh-key: ${{ secrets.HOMEBREW_TAP_KEY }}
@@ -39,7 +39,7 @@ jobs:
     if: vars.WINGET_IDENTIFIER != ''
     runs-on: windows-latest
     steps:
-      - uses: vedantmgoyal9/winget-releaser@v2
+      - uses: vedantmgoyal9/winget-releaser@b7370d4d152efdce803a26cc6ca9eee58cb2ad54 # v2
         with:
           identifier: ${{ vars.WINGET_IDENTIFIER }}
           release-tag: ${{ env.TAG }}
