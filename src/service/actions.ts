@@ -60,7 +60,8 @@ export function actionExecutor(
       JSON.stringify(state.args) !== JSON.stringify(call.args)
     )
       throw new Error("Action mismatch");
-    if (postExecutionStatuses.includes(state.status)) return state.receipt ?? "";
+    if (postExecutionStatuses.includes(state.status))
+      return state.receipt ?? "";
     const unresolved = async (): Promise<string | Suspension> => {
       if (tool.reconcile) return { status: "reconciling", approvalId: id };
       await store.unknown(identity, id);

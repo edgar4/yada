@@ -3,7 +3,7 @@ import { turnSchema } from "../core/checkpoint.js";
 import { run } from "../core/runtime.js";
 import { RunLeaseError, subRunId, type RunStore } from "./runs.js";
 import { scopedExecutor, type Suspension } from "../core/action.js";
-import type { ChildRun, RunResult } from "../core/contracts.js";
+import type { RunResult } from "../core/contracts.js";
 import { CheckpointError } from "../core/checkpoint.js";
 import { renewEvery } from "./renewal.js";
 import { sourcesOf } from "../core/content.js";
@@ -84,7 +84,7 @@ export async function runDurable(
             ?.checkpoint;
           return {
             result,
-            usage: checkpoint?.usage as ChildRun["usage"],
+            usage: checkpoint?.usage,
             sources: sourcesOf(checkpoint?.messages ?? []),
           };
         } catch (error) {
