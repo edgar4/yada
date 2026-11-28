@@ -15,6 +15,8 @@ import {
   type RememberScope,
 } from "../storage/actions.js";
 import { CheckpointError } from "../core/checkpoint.js";
+const checkpointFailure = (cause: unknown) =>
+  Object.assign(new CheckpointError(), { cause });
 export function actionExecutor(
   store: ActionStore,
   identity: Identity,
@@ -87,8 +89,8 @@ export function actionExecutor(
           id,
           leaseToken === undefined ? undefined : { runId, token: leaseToken },
         );
-      } catch {
-        throw new CheckpointError();
+      } catch (error) {
+        throw checkpointFailure(error);
       }
       if (began) {
         try {
@@ -173,8 +175,8 @@ export function actionExecutor(
             )
           )
             await store.receipt(identity, id, "answered");
-        } catch {
-          throw new CheckpointError();
+        } catch (error) {
+          throw checkpointFailure(error);
         }
         state = (await store.load(identity, id)) ?? state;
       }

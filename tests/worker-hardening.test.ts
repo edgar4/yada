@@ -146,3 +146,51 @@ it("stops within a grace period when a run ignores shutdown", async () => {
     vi.useRealTimers();
   }
 });
+
+it("rechecks an awaiting approval at most once per interval", async () => {
+  const s = await storageFixture("sqlite");
+  const runId = JSON.stringify(["chat", "one"]);
+  await s.storage.jobs.submit(s.identity, "chat", {
+    id: "one",
+    profileId: "v1",
+    input: "Hello",
+  });
+  await s.storage.actions.propose(s.identity, {
+    id: "approval",
+    runId,
+    callId: "call",
+    tool: "rename",
+    toolVersion: "1",
+    args: {},
+    preview: "Rename",
+    version: "1",
+    expiresAt: Date.now() + 600_000,
+    status: "pending",
+  });
+  await s.storage.jobs.update(s.identity, "chat", "one", {
+    type: "awaiting_approval",
+    approvalId: "approval",
+    expiresAt: Date.now() + 600_000,
+  });
+  const load = vi.spyOn(s.storage.actions, "load");
+  const worker = createWorker({
+    storage: s.storage,
+    profiles: {
+      v1: {
+        provider: createFakeProvider(() => ({
+          content: "Done",
+          toolCalls: [],
+          finishReason: "stop",
+        })),
+        tools: [],
+        system: "Help",
+      },
+    },
+  });
+  try {
+    for (let index = 0; index < 5; index++) await worker.tick();
+    expect(load).toHaveBeenCalledTimes(1);
+  } finally {
+    await worker.stop();
+  }
+});

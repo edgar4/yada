@@ -11,6 +11,7 @@ import {
 import { runDurable } from "../src/storage/durable-run.js";
 import { createFakeProvider } from "../src/providers/fake.js";
 import { createWorker } from "../src/service/worker.js";
+import { CheckpointError } from "../src/core/checkpoint.js";
 function toolFixture() {
   const execute = vi.fn(() => Promise.resolve("Receipt: done"));
   const prepare = vi.fn(() =>
@@ -359,6 +360,28 @@ it("fails a run whose reconciliation outlasts the window", async () => {
   );
   expect(t.execute).toHaveBeenCalledOnce();
   await resumed.stop();
+});
+it("keeps the storage error as the cause of a failed action start", async () => {
+  const s = await storageFixture("sqlite");
+  const t = toolFixture();
+  const failure = new Error("db down");
+  const invoke = actionExecutor(
+    { ...s.storage.actions, begin: () => Promise.reject(failure) },
+    s.identity,
+    "run",
+  );
+  await invoke(t.tool, call, AbortSignal.timeout(3000));
+  await s.storage.actions.decide(
+    s.identity,
+    operationId(s.identity, "run", call.id),
+    true,
+  );
+  const error = await invoke(t.tool, call, AbortSignal.timeout(3000)).catch(
+    (caught: unknown) => caught,
+  );
+  expect(error).toBeInstanceOf(CheckpointError);
+  expect((error as Error).cause).toBe(failure);
+  expect(t.execute).not.toHaveBeenCalled();
 });
 it("cancels a stuck preparation before any write begins", async () => {
   const s = await storageFixture("sqlite");

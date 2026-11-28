@@ -3,7 +3,11 @@ import { z } from "zod";
 import type { Identity, Turn } from "../core/contracts.js";
 import type { YadaStorage } from "../storage/index.js";
 import { elicitationTool, validElicitation } from "../core/action.js";
-import { ActionConflict, executedStatuses } from "../storage/actions.js";
+import {
+  ActionConflict,
+  executedStatuses,
+  type RememberScope,
+} from "../storage/actions.js";
 import { JobConflict } from "../storage/jobs.js";
 import { contentText, sourcesOf, type Source } from "../core/content.js";
 import type { ConversationMessage } from "../storage/conversations.js";
@@ -87,6 +91,7 @@ const visibleMessages = (messages: readonly ConversationMessage[]) => {
   });
 };
 const LEASE_TTL_MS = 30_000;
+const maxPollMs = 2000;
 const parseRequest = <T>(schema: z.ZodType<T>, value: unknown) => {
   const parsed = schema.safeParse(value);
   if (!parsed.success) throw new HttpError(400, "Invalid request");
@@ -96,7 +101,7 @@ export type HandlerLimits = Readonly<{
   requestsPerMinute?: number;
   streamsPerActor?: number;
 }>;
-export type RememberScope = "run" | "conversation";
+export type { RememberScope };
 
 export function createHandler(options: {
   storage: YadaStorage;
@@ -509,6 +514,7 @@ export function createHandler(options: {
         });
       let authenticatedAt = Date.now();
       let loadedAt = 0;
+      let waitMs = pollMs;
       headers.set("content-type", "application/x-ndjson; charset=utf-8");
       return new Response(
         new ReadableStream<Uint8Array>({
@@ -521,13 +527,13 @@ export function createHandler(options: {
                 signal.throwIfAborted();
                 const live = pending.splice(0);
                 if (
-                  Date.now() - loadedAt < pollMs &&
+                  Date.now() - loadedAt < waitMs &&
                   live.every((event) => event.sequence <= cursor)
                 ) {
                   for (const event of live) send(event);
                   if (live.length) return;
                   if (!pending.length)
-                    await idle(pollMs - (Date.now() - loadedAt));
+                    await idle(waitMs - (Date.now() - loadedAt));
                   continue;
                 }
                 if (Date.now() - authenticatedAt >= 5000) {
@@ -569,8 +575,12 @@ export function createHandler(options: {
                   controller.close();
                   return;
                 }
+                waitMs =
+                  events.length || live.length
+                    ? pollMs
+                    : Math.min(waitMs * 2, maxPollMs);
                 if (events.length || live.length) return;
-                if (!pending.length) await idle(pollMs);
+                if (!pending.length) await idle(waitMs);
               }
             } catch (error) {
               unsubscribe?.();

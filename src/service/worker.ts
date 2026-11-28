@@ -59,6 +59,7 @@ export type AgentProfile = Readonly<{
 const maxAdapters = 4096;
 const reconcileWindowMs = 3_600_000;
 const stopGraceMs = 30_000;
+const approvalRecheckMs = 10_000;
 const reconcilingSince = (job: Job) => {
   const marks = job.events.filter((event) => event.type === "reconciling");
   const last = marks.at(-1);
@@ -104,6 +105,7 @@ export function createWorker(options: {
   let loop: Promise<void> | undefined;
   const running = new Map<string, Promise<void>>();
   const adapters = new Map<string, ProviderAdapter>();
+  const rechecks = new Map<string, number>();
   const concurrency = Math.max(1, options.concurrency ?? 4);
   const trace = (event: Trace) => {
     void Promise.resolve()
@@ -156,7 +158,7 @@ export function createWorker(options: {
           accrueCost(
             identity,
             JSON.stringify([conversationId, runId]),
-            (quota ?? options.quota) as QuotaOptions | undefined,
+            quota ?? options.quota,
           ).catch(() => undefined),
         );
       }
@@ -165,23 +167,30 @@ export function createWorker(options: {
     for (const entry of page.jobs) {
       if (shutdown.signal.aborted) break;
       if (!Object.hasOwn(options.profiles, entry.job.profileId)) continue;
-      if (
-        entry.job.status === "awaiting_approval" &&
-        entry.job.availableAt > Date.now() &&
-        !(await resumeDecided(
-          options.storage,
-          entry.identity,
-          entry.conversationId,
-          entry.job,
-        ).catch(() => false))
-      )
-        continue;
       const key = JSON.stringify([
         entry.identity.tenantId,
         entry.identity.actorId,
         entry.conversationId,
         entry.job.id,
       ]);
+      if (
+        entry.job.status === "awaiting_approval" &&
+        entry.job.availableAt > Date.now()
+      ) {
+        const now = Date.now();
+        if (now < (rechecks.get(key) ?? 0)) continue;
+        if (rechecks.size > 10_000) rechecks.clear();
+        rechecks.set(key, now + approvalRecheckMs);
+        if (
+          !(await resumeDecided(
+            options.storage,
+            entry.identity,
+            entry.conversationId,
+            entry.job,
+          ).catch(() => false))
+        )
+          continue;
+      } else rechecks.delete(key);
       if (running.has(key)) continue;
       if (running.size >= concurrency) {
         consumed = false;
@@ -204,7 +213,7 @@ export function createWorker(options: {
   }: Awaited<ReturnType<YadaStorage["jobs"]["pending"]>>["jobs"][number]) {
     const profile = options.profiles[job.profileId];
     if (!profile) return;
-    const quota = (snapshot ?? options.quota) as QuotaOptions | undefined;
+    const quota = snapshot ?? options.quota;
     const started = Date.now();
     const cancellation = new AbortController();
     const runId = JSON.stringify([conversationId, job.id]);
@@ -355,7 +364,8 @@ export function createWorker(options: {
         summary,
       );
       adapters.delete(adapterKey);
-      if (fresh) await accrueCost(identity, runId, quota).catch(() => undefined);
+      if (fresh)
+        await accrueCost(identity, runId, quota).catch(() => undefined);
       await traceFinished(
         final.status,
         final.status === "failed" ? final.code : undefined,
@@ -409,15 +419,18 @@ export function createWorker(options: {
     };
     try {
       const current = await loadJob();
-      if (current?.status === "reconciling") {
-        const since = reconcilingSince(current);
-        if (current.cancelRequested)
-          return await abandonReconciling({ status: "cancelled" });
-        if (since !== undefined && Date.now() - since >= reconcileWindowMs)
-          return await abandonReconciling({
-            status: "failed",
-            code: "dependency_failed",
-          });
+      const since = current && reconcilingSince(current);
+      const abandoned: TerminalResult | undefined =
+        current?.status !== "reconciling"
+          ? undefined
+          : current.cancelRequested
+            ? { status: "cancelled" }
+            : since !== undefined && Date.now() - since >= reconcileWindowMs
+              ? { status: "failed", code: "dependency_failed" }
+              : undefined;
+      if (abandoned) {
+        await abandonReconciling(abandoned);
+        return;
       }
       await checkCancellation();
       const stored = await runs.load(identity, runId);
@@ -590,7 +603,11 @@ export function createWorker(options: {
       shutdown.abort();
       let timer: NodeJS.Timeout | undefined;
       await Promise.race([
-        Promise.all([scanning?.catch(() => undefined), loop, ...running.values()]),
+        Promise.all([
+          scanning?.catch(() => undefined),
+          loop,
+          ...running.values(),
+        ]),
         new Promise((resolve) => {
           timer = setTimeout(resolve, stopGraceMs);
         }),
