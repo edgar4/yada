@@ -95,6 +95,7 @@ export function agentTool(options: {
         return cited.length
           ? `${result.text}\n\nSources:\n${cited.map((source) => `- [${source.title.replace(/[[\]]/g, "") || new URL(source.url).hostname}](${source.url})`).join("\n")}`
           : result.text;
+      toolRun?.fail?.();
       return JSON.stringify({
         error: "agent_failed",
         message:

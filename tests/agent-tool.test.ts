@@ -63,6 +63,32 @@ describe("agentTool", () => {
     expect(toolContent(provider)).toContain("agent_failed");
     expect(toolContent(provider)).toContain("refused");
   });
+  it("reports a failed sub-agent as a failed tool call", async () => {
+    const sub = createFakeProvider(() => ({
+      ...say(""),
+      finishReason: "refusal",
+    }));
+    const tool = agentTool({ ...base, name: "sub", provider: sub, tools: [] });
+    const finished: boolean[] = [];
+    const provider = createFakeProvider(() => call("sub", { task: "go" }));
+    const result = await run({
+      provider,
+      tools: [tool],
+      identity,
+      input: "x",
+      system: "p",
+      signal: new AbortController().signal,
+      limits: { maxFailures: 2 },
+      hooks: {
+        onEvent(event) {
+          if (event.type === "tool_finished") finished.push(event.failed);
+          return undefined;
+        },
+      },
+    });
+    expect(finished).toEqual([true, true]);
+    expect(result).toEqual({ status: "failed", code: "dependency_failed" });
+  });
   it("applies the host authorization", async () => {
     const tool = agentTool({
       ...base,

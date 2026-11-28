@@ -484,6 +484,7 @@ async function executeCall(loop: Loop, call: ToolCall): Promise<ToolOutcome> {
     timeoutMs === Infinity ? undefined : AbortSignal.timeout(timeoutMs);
   const toolSignal = timeout ? AbortSignal.any([signal, timeout]) : signal;
   const sources: Source[] = [];
+  let failed = false;
   const toolRun: ToolRun = {
     addUsage: (usage) => {
       addUsage(loop.state, usage);
@@ -494,6 +495,9 @@ async function executeCall(loop: Loop, call: ToolCall): Promise<ToolOutcome> {
     maxOutput: loop.limits.maxToolOutput,
     limits: loop.limits,
     remainingCostMicros: remainingCost(loop),
+    fail: () => {
+      failed = true;
+    },
     ...(nest ? { runChild: (child) => nest(call, child) } : {}),
     ...(executeWrite?.ask ? { ask: executeWrite.ask(call) } : {}),
   };
@@ -513,7 +517,7 @@ async function executeCall(loop: Loop, call: ToolCall): Promise<ToolOutcome> {
       () => tool.execute(call.args, identity, toolSignal, toolRun),
       toolSignal,
     );
-    return { failed: false, content, ...withSources() };
+    return { failed, content, ...withSources() };
   } catch (error) {
     if (error instanceof Suspended) return { stop: error.suspension };
     if (error instanceof CheckpointError) throw error;
