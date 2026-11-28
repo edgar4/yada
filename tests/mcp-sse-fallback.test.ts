@@ -43,7 +43,10 @@ const access = { identity, authorize: () => Promise.resolve(true) };
 
 it("falls back to legacy SSE when Streamable HTTP is unsupported", async () => {
   const url = await legacyServer(405);
-  const c = await connectMcp({ name: "legacy", url }, access);
+  const c = await connectMcp(
+    { name: "legacy", url, trustAnnotations: true },
+    access,
+  );
   try {
     expect(
       await c.tools[0]?.execute(

@@ -73,7 +73,12 @@ function fixture() {
     const [client, remote] = InMemoryTransport.createLinkedPair();
     await server.connect(remote);
     const connection = await connectMcpTransport(
-      { name: "std", url: "https://x.test/mcp", ...config } as McpConfig,
+      {
+        name: "std",
+        url: "https://x.test/mcp",
+        trustAnnotations: true,
+        ...config,
+      } as McpConfig,
       { identity: owner, authorize: allow },
       client,
       signal(),
@@ -139,6 +144,15 @@ it("exposes listed tools as confirm tools and keeps the rest hidden", async () =
     ),
   ).toBe("sent bob");
   await expect(connection.close()).resolves.toBeUndefined();
+});
+it("star confirms annotated tools too unless annotations are trusted", async () => {
+  const connection = await fixture().connect({
+    confirmTools: "*",
+    trustAnnotations: false,
+  });
+  expect(
+    connection.tools.find((t) => t.spec.name === "std__lookup")?.effect,
+  ).toBe("write");
 });
 it("star confirms every unassigned tool not annotated read-only", async () => {
   const f = fixture();

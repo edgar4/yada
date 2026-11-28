@@ -33,6 +33,7 @@ async function setup(
     pages?: boolean;
     repeat?: boolean;
     autoDiscover?: boolean;
+    untrusted?: boolean;
     name?: string;
   } = {},
 ) {
@@ -66,7 +67,9 @@ async function setup(
       {
         name: options.name ?? "catalog",
         url: "https://example.test/mcp",
-        ...(options.autoDiscover ? {} : { readTools: ["lookup"] }),
+        ...(options.autoDiscover
+          ? { trustAnnotations: !options.untrusted }
+          : { readTools: ["lookup"] }),
       },
       { identity: owner, authorize },
       clientTransport,
@@ -278,6 +281,19 @@ it("automatically discovers read-only tools without a filter", async () => {
   const c = await s.connect();
   cleanups.push(c.close);
   expect(c.tools.map((t) => t.spec.name)).toEqual(["catalog__lookup"]);
+});
+it("does not trust read-only annotations by default", async () => {
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+  const s = await setup({
+    autoDiscover: true,
+    untrusted: true,
+    name: "untrusted",
+  });
+  const c = await s.connect();
+  cleanups.push(c.close);
+  expect(c.tools).toEqual([]);
+  expect(c.skipped?.[0]?.reason).toContain("trustAnnotations");
+  warn.mockRestore();
 });
 it("sanitizes and dedupes exposed names while calling the remote name", async () => {
   const s = await setup({

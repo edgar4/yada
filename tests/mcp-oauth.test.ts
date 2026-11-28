@@ -411,6 +411,49 @@ it("rejects discovery issuer mismatch", async () => {
     ),
   ).rejects.toThrow("issuer mismatch");
 });
+it.each([
+  "authorization_endpoint",
+  "token_endpoint",
+  "registration_endpoint",
+  "revocation_endpoint",
+])("rejects an unsafe discovered %s", async (field) => {
+  const s = setup();
+  const metadata = {
+    issuer: "https://auth.example",
+    authorization_endpoint: "https://auth.example/authorize",
+    token_endpoint: "https://auth.example/token",
+    response_types_supported: ["code"],
+  };
+  for (const bad of ["http://auth.example/x", "https://u:p@auth.example/x"])
+    await expect(
+      Promise.resolve().then(() =>
+        s.oauth.provider.saveDiscoveryState?.({
+          authorizationServerUrl: "https://auth.example",
+          authorizationServerMetadata: { ...metadata, [field]: bad },
+        }),
+      ),
+    ).rejects.toThrow("endpoint not allowed");
+});
+it("holds the lock until an aborted operation settles", async () => {
+  const s = setup();
+  let finish = () => {};
+  const gate = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  await expect(
+    s.oauth.coordinate(() => gate, AbortSignal.timeout(20)),
+  ).rejects.toThrow();
+  let started = false;
+  const next = s.oauth.coordinate(() => {
+    started = true;
+    return Promise.resolve();
+  });
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect(started).toBe(false);
+  finish();
+  await next;
+  expect(started).toBe(true);
+});
 it("sends configured headers only to the MCP origin", async () => {
   const s = setup();
   await s.seed();

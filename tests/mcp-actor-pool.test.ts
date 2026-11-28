@@ -46,6 +46,7 @@ function fakeServer() {
   const calls: { tool: string; bearer: string | null }[] = [];
   const sessions: string[] = [];
   const valid = new Set<string>();
+  const hold: { alice?: Promise<void> } = {};
   const tokenEndpoint: { refreshToken?: string; refreshError?: Response } = {};
   const json = (id: unknown, result: unknown) =>
     Response.json({ jsonrpc: "2.0", id, result });
@@ -133,14 +134,15 @@ function fakeServer() {
       );
     const tool = request.params?.name ?? "";
     calls.push({ tool, bearer });
-    return Promise.resolve(
-      json(request.id, {
-        content: [{ type: "text", text: `${tool}:${bearer ?? "anonymous"}` }],
-      }),
-    );
+    const reply = json(request.id, {
+      content: [{ type: "text", text: `${tool}:${bearer ?? "anonymous"}` }],
+    });
+    return bearer === "token-alice" && hold.alice
+      ? hold.alice.then(() => reply)
+      : Promise.resolve(reply);
   });
   vi.stubGlobal("fetch", fetchMock);
-  return { calls, sessions, valid, tokenEndpoint, fetchMock };
+  return { calls, sessions, valid, tokenEndpoint, fetchMock, hold };
 }
 
 async function setup(
@@ -398,6 +400,50 @@ describe("createMcpActorPool", () => {
         s.read("mine").execute({}, bob, signal()),
       ]),
     ).toEqual(["mine:token-alice", "mine:token-bob"]);
+  });
+
+  it("waits for a free slot instead of exceeding maxConnections", async () => {
+    const s = await setup({ maxConnections: 1 });
+    await s.connect(alice);
+    await s.connect(bob);
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    s.hold.alice = gate;
+    const first = s.read("mine").execute({}, alice, signal());
+    await vi.waitFor(() => {
+      expect(s.calls).toHaveLength(1);
+    });
+    const second = s.read("mine").execute({}, bob, signal());
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(s.sessions).not.toContain("token-bob");
+    release();
+    expect(await Promise.all([first, second])).toEqual([
+      "mine:token-alice",
+      "mine:token-bob",
+    ]);
+  });
+
+  it("stops waiting for a slot when aborted", async () => {
+    const s = await setup({ maxConnections: 1 });
+    await s.connect(alice);
+    await s.connect(bob);
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    s.hold.alice = gate;
+    const first = s.read("mine").execute({}, alice, signal());
+    await vi.waitFor(() => {
+      expect(s.calls).toHaveLength(1);
+    });
+    await expect(
+      s.read("mine").execute({}, bob, AbortSignal.timeout(50)),
+    ).rejects.toThrow();
+    expect(s.sessions).not.toContain("token-bob");
+    release();
+    await first;
   });
 
   it("requires the browser binding when one was given", async () => {

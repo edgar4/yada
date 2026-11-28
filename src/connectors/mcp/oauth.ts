@@ -133,11 +133,14 @@ export function createMcpOAuth(options: {
     });
     const pending = previous.then(() => waiting);
     queue.set(key, pending);
+    let running: Promise<unknown> = Promise.resolve();
     try {
       await abortable(() => previous, signal);
-      return await abortable(() => run(options.store, signal), signal);
+      const operation = run(options.store, signal);
+      running = operation;
+      return await abortable(() => operation, signal);
     } finally {
-      release();
+      void running.then(release, release);
       void pending.then(() => {
         if (queue.get(key) === pending) queue.delete(key);
       });
@@ -164,13 +167,12 @@ export function createMcpOAuth(options: {
       .parse(session.discovery?.authorizationServerMetadata ?? {});
     if (!endpoint || !allowedEndpoint(new URL(endpoint))) return;
     const clientId = options.clientId ?? session.client?.client_id;
-    const secret =
-      options.clientSecret ??
-      (session.client as { client_secret?: string } | undefined)?.client_secret;
+    const secret = options.clientSecret ?? session.client?.client_secret;
     const method = options.clientSecret
       ? options.clientAuthMethod
-      : (session.client as { token_endpoint_auth_method?: string } | undefined)
-          ?.token_endpoint_auth_method;
+      : session.client && "token_endpoint_auth_method" in session.client
+        ? session.client.token_endpoint_auth_method
+        : undefined;
     const post = method === "client_secret_post";
     for (const [hint, token] of [
       ["refresh_token", session.tokens?.refresh_token],
@@ -229,6 +231,17 @@ export function createMcpOAuth(options: {
           discovery.authorizationServerUrl
       )
         throw new Error("OAuth discovery issuer mismatch");
+      const endpoints = z
+        .object({
+          authorization_endpoint: z.string().optional(),
+          token_endpoint: z.string().optional(),
+          registration_endpoint: z.string().optional(),
+          revocation_endpoint: z.string().optional(),
+        })
+        .parse(discovery.authorizationServerMetadata ?? {});
+      for (const endpoint of Object.values(endpoints))
+        if (endpoint !== undefined && !allowedEndpoint(new URL(endpoint)))
+          throw new Error("OAuth discovery endpoint not allowed");
       return update({ discovery });
     },
     state: () =>

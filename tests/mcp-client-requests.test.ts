@@ -112,7 +112,12 @@ async function setup() {
       InMemoryTransport.createLinkedPair();
     await server.connect(serverTransport);
     const connection = await connectMcpTransport(
-      { name: "remote", url: "https://example.test/mcp", ...flags },
+      {
+        name: "remote",
+        url: "https://example.test/mcp",
+        trustAnnotations: true,
+        ...flags,
+      },
       {
         identity: s.identity,
         authorize: () => Promise.resolve(true),

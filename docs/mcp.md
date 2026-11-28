@@ -38,22 +38,23 @@ Import `connectMcp` and `run` from Yada's public entry point. `identity` must co
 
 ## Configuration
 
-| Field             | Purpose                                                                                                                                                                         |
-| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `name`            | Unique server namespace, such as `catalog`. Lowercase letters, digits, and underscores; starts with a letter, up to 32 characters.                                              |
-| `url`             | Remote MCP endpoint.                                                                                                                                                            |
-| `token`           | Optional bearer token issued for the MCP server, separate from your model API key.                                                                                              |
-| `readTools`       | Optional filter of tools your application has reviewed as read-only.                                                                                                            |
-| `confirmTools`    | Standard mutating tools (no prepare/receipt contract) to run after one human approval: a list of names, or `"*"`. See [Confirmed tools](#confirmed-tools).                      |
-| `resources`       | `true` adds the read tools `<server>__list_resources` and `<server>__read_resource`. See [Resources, prompts and catalog changes](#resources-prompts-and-catalog-changes).      |
-| `sampling`        | `true` lets the server call `sampling/createMessage`. See [Sampling and elicitation](#sampling-and-elicitation). Default `false`; the capability is only declared when enabled. |
-| `elicitation`     | `true` lets the server call `elicitation/create` (form mode). Default `false`.                                                                                                  |
-| `writeTools`      | Explicit mapping of reviewed mutations to a version, preparation helper and receipt helper.                                                                                     |
-| `headers`         | Optional extra HTTP headers. `authorization` is rejected when `token` or OAuth is used.                                                                                         |
-| `command`, `args` | Local server executable and arguments, instead of `url` and `token`.                                                                                                            |
-| `env`, `cwd`      | Optional stdio environment variables (merged over the SDK default environment) and working directory.                                                                           |
-| `stderr`          | Stdio only: `"ignore"` (default) or `"inherit"`.                                                                                                                                |
-| `timeoutMs`       | Optional per-server deadline for connection, discovery and calls, 1,000 to 600,000 ms; default 30,000.                                                                          |
+| Field              | Purpose                                                                                                                                                                         |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `name`             | Unique server namespace, such as `catalog`. Lowercase letters, digits, and underscores; starts with a letter, up to 32 characters.                                              |
+| `url`              | Remote MCP endpoint.                                                                                                                                                            |
+| `token`            | Optional bearer token issued for the MCP server, separate from your model API key.                                                                                              |
+| `readTools`        | Optional filter of tools your application has reviewed as read-only.                                                                                                            |
+| `trustAnnotations` | Default `false`. When `true` and `readTools` is unset, tools advertising `readOnlyHint: true` are exposed as reads.                                                             |
+| `confirmTools`     | Standard mutating tools (no prepare/receipt contract) to run after one human approval: a list of names, or `"*"`. See [Confirmed tools](#confirmed-tools).                      |
+| `resources`        | `true` adds the read tools `<server>__list_resources` and `<server>__read_resource`. See [Resources, prompts and catalog changes](#resources-prompts-and-catalog-changes).      |
+| `sampling`         | `true` lets the server call `sampling/createMessage`. See [Sampling and elicitation](#sampling-and-elicitation). Default `false`; the capability is only declared when enabled. |
+| `elicitation`      | `true` lets the server call `elicitation/create` (form mode). Default `false`.                                                                                                  |
+| `writeTools`       | Explicit mapping of reviewed mutations to a version, preparation helper and receipt helper.                                                                                     |
+| `headers`          | Optional extra HTTP headers. `authorization` is rejected when `token` or OAuth is used.                                                                                         |
+| `command`, `args`  | Local server executable and arguments, instead of `url` and `token`.                                                                                                            |
+| `env`, `cwd`       | Optional stdio environment variables (merged over the SDK default environment) and working directory.                                                                           |
+| `stderr`           | Stdio only: `"ignore"` (default) or `"inherit"`.                                                                                                                                |
+| `timeoutMs`        | Optional per-server deadline for connection, discovery and calls, 1,000 to 600,000 ms; default 30,000.                                                                          |
 
 For a local server:
 
@@ -91,7 +92,7 @@ Use trusted server configuration for URLs and commands. The stdio transport laun
 
 Remote tool names are prefixed: `lookup` becomes `catalog__lookup`. Use distinct connection names when combining tools from multiple servers. `run` rejects duplicate names.
 
-Tool catalogs are discovered automatically. Without `readTools`, only tools advertising `readOnlyHint: true` are exposed as reads. Every other tool is listed in `connection.skipped` (`{ tool, reason }`) and a `console.warn` names each one; set `readTools` or `confirmTools` to expose them.
+Tool catalogs are discovered automatically. Without `readTools`, no tool is exposed as a read: MCP annotations come from the remote server and are untrusted. Set `trustAnnotations: true` on a server you have reviewed to expose tools advertising `readOnlyHint: true` as reads. Every other tool is listed in `connection.skipped` (`{ tool, reason }`) and a `console.warn` names each one; set `readTools` or `confirmTools` to expose them.
 
 Remote tool names are exposed as `<server>__<name>` with characters outside `[a-zA-Z0-9_-]` replaced by `_` (duplicates get a numeric suffix); calls still use the remote name. HTTP servers that reject Streamable HTTP with a 4xx other than 401/403 are retried over the legacy SSE transport (not with OAuth). `yada qualify-mcp <servers.json> [--out file]` runs the [qualification checks](evals.md) from an installed package. Invalid `YADA_MCP_SERVERS` errors name the failing fields, never their values. With `readTools`, the host explicitly selects reviewed read tools, including tools without annotations. Tools explicitly marked as mutating are rejected from reads. Every tool still requires host authorization; annotations alone do not grant access. This does not sandbox or prevent side effects inside a remote server.
 
@@ -212,7 +213,7 @@ const connection = await connectMcp(
 );
 ```
 
-`"*"` confirms every discovered tool that has no other role and is not annotated `readOnlyHint: true`. Names in `confirmTools` cannot overlap `readTools`, `writeTools` or write helpers, and each must exist. The approved version covers the tool name and input schema; `reconnectingMcp` includes it in its contract check. A definitive remote `isError: true` response is returned to the model as `{"error":"tool_failed","message":...}`, as for reads.
+`"*"` confirms every discovered tool that has no other role, except tools annotated `readOnlyHint: true` when `trustAnnotations` is `true`. Names in `confirmTools` cannot overlap `readTools`, `writeTools` or write helpers, and each must exist. The approved version covers the tool name and input schema; `reconnectingMcp` includes it in its contract check. A definitive remote `isError: true` response is returned to the model as `{"error":"tool_failed","message":...}`, as for reads.
 
 ## Resources, prompts and catalog changes
 

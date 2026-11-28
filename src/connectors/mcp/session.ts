@@ -25,7 +25,7 @@ import { clientRequests } from "./client-requests.js";
 import { canonical, discoverMcpTools } from "./discovery.js";
 import { promptApi, resourceTools, type McpPrompt } from "./resources.js";
 import { mcpInvoker, readResult } from "./rpc.js";
-import { injectArguments, mcpWriteTool } from "./write.js";
+import { argumentRecord, injectArguments, mcpWriteTool } from "./write.js";
 export type McpAccess = Readonly<{
   identity: Identity;
   authorize: (identity: Identity, tool: string) => Promise<boolean>;
@@ -149,7 +149,8 @@ export async function connectParsed(
           listed.includes(tool.name)
         )
           continue;
-        const readOnly = tool.annotations?.readOnlyHint === true;
+        const readOnly =
+          settings.trustAnnotations && tool.annotations?.readOnlyHint === true;
         if (
           settings.readTools ? settings.readTools.includes(tool.name) : readOnly
         ) {
@@ -163,7 +164,9 @@ export async function connectParsed(
             tool: tool.name,
             reason: settings.readTools
               ? "not listed in readTools"
-              : "not annotated readOnlyHint: true; add it to readTools or confirmTools",
+              : settings.trustAnnotations
+                ? "not annotated readOnlyHint: true; add it to readTools or confirmTools"
+                : "annotations are not trusted; add it to readTools or confirmTools, or set trustAnnotations",
           });
       }
       const missing = settings.readTools?.find((name) => !catalog.has(name));
@@ -271,7 +274,7 @@ export async function connectParsed(
             prepare: (args: unknown, identity: Identity, signal: AbortSignal) =>
               tool.prepare(
                 Object.fromEntries(
-                  Object.entries(args as object).filter(
+                  Object.entries(argumentRecord(args)).filter(
                     ([key]) => !names.includes(key),
                   ),
                 ),
