@@ -2,7 +2,9 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
-import { createFakeProvider } from "../src/index.js";
+import { z } from "zod";
+import { createFakeProvider, readTool } from "../src/index.js";
+import type { Scenario } from "../src/evals/scenario.js";
 import { mkdtemp, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -156,3 +158,37 @@ it("refuses live providers in CI", async () => {
     }),
   ).rejects.toMatchObject({ code: 2 });
 }, 30_000);
+
+it("matches tool arguments regardless of key order", async () => {
+  const fake: Scenario["fake"] = (_request, n) =>
+    n === 1
+      ? {
+          content: "",
+          toolCalls: [{ id: "1", name: "t", args: { a: { x: 1, y: 2 } } }],
+          finishReason: "tool_calls",
+        }
+      : { content: "done", toolCalls: [], finishReason: "stop" };
+  const scenario: Scenario = {
+    name: "order",
+    input: "go",
+    build: () =>
+      Promise.resolve({
+        tools: [
+          readTool({
+            name: "t",
+            description: "t",
+            input: z.object({ a: z.object({ x: z.number(), y: z.number() }) }),
+            authorize: () => Promise.resolve(true),
+            execute: () => Promise.resolve("ok"),
+          }),
+        ],
+      }),
+    fake,
+    expect: {
+      status: "completed",
+      calls: [{ name: "t", args: { a: { y: 2, x: 1 } } }],
+    },
+  };
+  const result = await runScenario(scenario, createFakeProvider(fake));
+  expect(result.failures).toEqual([]);
+});
