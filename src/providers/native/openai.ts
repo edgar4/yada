@@ -7,7 +7,7 @@ import type {
 import type { ReasoningEffort } from "openai/resources/shared";
 import { z } from "zod";
 import { contentText } from "../../core/content.js";
-import { imageUrlParts, withTrailingImages } from "../shared.js";
+import { argumentsJson, imageUrlParts, withTrailingImages } from "../shared.js";
 import type {
   Content,
   ProviderAdapter,
@@ -55,7 +55,7 @@ function toMessage(turn: Turn, name: string): ChatCompletionMessageParam {
             type: "function" as const,
             function: {
               name: call.name,
-              arguments: JSON.stringify(call.args),
+              arguments: argumentsJson(call.args),
             },
           })),
         }),
@@ -110,12 +110,15 @@ const toolArgs = z.record(z.string(), z.unknown());
 export function toResult(completion: Completion): ProviderResult {
   const length = completion.finish === "length";
   const toolCalls = (length ? [] : completion.calls).map((call) => {
+    if (!call.id || !call.name) throw new Error("Invalid model tool calls");
     const args = toolArgs.safeParse(
       call.arguments.trim() ? safeJson(call.arguments) : {},
     );
-    if (!args.success || !call.id || !call.name)
-      throw new Error("Invalid model tool calls");
-    return { id: call.id, name: call.name, args: args.data };
+    return {
+      id: call.id,
+      name: call.name,
+      args: args.success ? args.data : call.arguments,
+    };
   });
   return {
     ...(completion.usage && {

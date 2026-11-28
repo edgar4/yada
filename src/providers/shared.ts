@@ -35,3 +35,6 @@ export const objectArgs = (args: unknown): Record<string, unknown> =>
   typeof args === "object" && args !== null && !Array.isArray(args)
     ? (args as Record<string, unknown>)
     : {};
+
+export const argumentsJson = (args: unknown) =>
+  typeof args === "string" ? args : JSON.stringify(args);

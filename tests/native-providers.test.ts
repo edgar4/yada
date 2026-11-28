@@ -1,5 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createProvider, providerConfigFromEnv } from "../src/index.js";
+import { z } from "zod";
+import {
+  createProvider,
+  providerConfigFromEnv,
+  readTool,
+  run,
+} from "../src/index.js";
 import type { ProviderRequest, Turn } from "../src/index.js";
 import { chatReply, claudeReply, json, stubFetch } from "./helpers/http.js";
 afterEach(() => vi.unstubAllGlobals());
@@ -636,23 +642,44 @@ describe("openai-compatible", () => {
     });
   });
 
-  it("throws on invalid tool call arguments", async () => {
-    stubFetch(() =>
-      chatReply(
-        {
-          content: null,
-          tool_calls: [
+  it("lets the model retry after invalid tool call arguments", async () => {
+    const calls = stubFetch((call) =>
+      call === 1
+        ? chatReply(
             {
-              id: "c",
-              type: "function",
-              function: { name: "lookup", arguments: "not-json" },
+              content: null,
+              tool_calls: [
+                {
+                  id: "c",
+                  type: "function",
+                  function: { name: "lookup", arguments: "not-json" },
+                },
+              ],
             },
-          ],
-        },
-        "tool_calls",
-      ),
+            "tool_calls",
+          )
+        : chatReply({ content: "done" }),
     );
-    await expect(openai().complete(request())).rejects.toThrow("Invalid model");
+    const result = await run({
+      provider: openai(),
+      tools: [
+        readTool({
+          name: "lookup",
+          description: "Lookup",
+          input: z.strictObject({ id: z.string() }),
+          authorize: () => Promise.resolve(true),
+          execute: () => Promise.resolve("found"),
+        }),
+      ],
+      identity: { actorId: "a", tenantId: "t" },
+      input: "Hi",
+      system: "Help",
+      signal: AbortSignal.timeout(5000),
+    });
+    expect(result).toEqual({ status: "completed", text: "done" });
+    expect(JSON.stringify(calls[1]?.body["messages"])).toContain(
+      "invalid_arguments",
+    );
   });
 
   it("sends the deepseek thinking switch and max_tokens to compatible servers", async () => {

@@ -121,19 +121,23 @@ function toResult(
   name: string,
   startedOutputTokens = 0,
 ): ProviderResult {
-  if (message.invalid_tool_calls?.length)
-    throw new Error("Invalid model tool calls");
   const reason: unknown =
     message.response_metadata["stop_reason"] ??
     message.response_metadata["finish_reason"] ??
     message.response_metadata["finishReason"];
   const normalizedReason =
     typeof reason === "string" ? reason.toLowerCase() : "";
-  const toolCalls = (message.tool_calls ?? []).map((call) => ({
-    id: z.string().min(1).parse(call.id),
-    name: call.name,
-    args: call.args,
-  }));
+  const toolCalls = [
+    ...(message.tool_calls ?? []).map((call) => ({
+      id: z.string().min(1).parse(call.id),
+      name: call.name,
+      args: call.args,
+    })),
+    ...(message.invalid_tool_calls ?? []).map((call) => {
+      if (!call.id || !call.name) throw new Error("Invalid model tool calls");
+      return { id: call.id, name: call.name, args: call.args ?? "" };
+    }),
+  ];
   const content = textOf(message.content);
   const thinkingBlocks = Array.isArray(message.content)
     ? message.content

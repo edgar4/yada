@@ -9,7 +9,7 @@ import type {
 import { z } from "zod";
 import { contentText } from "../../core/content.js";
 import { uniqueSources } from "../../core/content.js";
-import { withTrailingImages } from "../shared.js";
+import { argumentsJson, withTrailingImages } from "../shared.js";
 import type {
   Content,
   ProviderAdapter,
@@ -64,7 +64,7 @@ function toItems(turn: Turn, name: string): ResponseInputItem[] {
           type: "function_call" as const,
           call_id: call.id,
           name: call.name,
-          arguments: JSON.stringify(call.args),
+          arguments: argumentsJson(call.args),
         })),
       ];
     }
