@@ -11,9 +11,8 @@ import { composeHooks, type RunHooks } from "./hooks.js";
 import type { RunLimits } from "./limits.js";
 import { Suspended } from "./action.js";
 import { run } from "./runtime.js";
-import { readTool } from "./tool.js";
+import { readTool, toolDepths } from "./tool.js";
 const maxDepth = 2;
-const depths = new WeakMap<ReadTool, number>();
 export function agentTool(options: {
   name: string;
   description: string;
@@ -27,11 +26,7 @@ export function agentTool(options: {
   authorize?: (identity: Identity) => Promise<boolean>;
 }): ReadTool {
   const depth =
-    1 +
-    Math.max(
-      0,
-      ...options.tools.map((tool) => depths.get(tool as ReadTool) ?? 0),
-    );
+    1 + Math.max(0, ...options.tools.map((tool) => toolDepths.get(tool) ?? 0));
   if (depth > maxDepth) throw new Error("Sub-agents are nested too deeply");
   const tool = readTool({
     name: options.name,
@@ -109,6 +104,6 @@ export function agentTool(options: {
       });
     },
   });
-  depths.set(tool, depth);
+  toolDepths.set(tool, depth);
   return tool;
 }

@@ -1,7 +1,7 @@
 import type { WriteTool } from "./action.js";
 import type { ReadTool, Tool } from "./contracts.js";
 import { contentText } from "./content.js";
-import { InvalidArguments } from "./tool.js";
+import { InvalidArguments, toolDepths } from "./tool.js";
 export type ToolPolicy = Readonly<Record<string, "allow" | "ask" | "deny">>;
 export function confirmTool(
   tool: ReadTool,
@@ -10,7 +10,7 @@ export function confirmTool(
   let hash = 0x811c9dc5;
   for (const char of JSON.stringify(tool.spec.parameters))
     hash = Math.imul(hash ^ char.charCodeAt(0), 0x01000193) >>> 0;
-  return {
+  const wrapper: WriteTool = {
     effect: "write",
     version: `${tool.spec.name}:${hash.toString(16).padStart(8, "0")}`,
     spec: tool.spec,
@@ -26,7 +26,12 @@ export function confirmTool(
     execute: async (args, context) => {
       try {
         return contentText(
-          await tool.execute(args, context.identity, context.signal),
+          await tool.execute(
+            args,
+            context.identity,
+            context.signal,
+            context.run,
+          ),
         );
       } catch (error) {
         if (error instanceof InvalidArguments)
@@ -38,6 +43,9 @@ export function confirmTool(
       }
     },
   };
+  const depth = toolDepths.get(tool);
+  if (depth) toolDepths.set(wrapper, depth);
+  return wrapper;
 }
 const matches = (pattern: string, name: string) =>
   new RegExp(

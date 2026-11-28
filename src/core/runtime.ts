@@ -7,7 +7,7 @@ import {
 } from "./limits.js";
 import { Suspended, type ActionExecutor } from "./action.js";
 import type { AgentEvent, ModelCall, RunHooks } from "./hooks.js";
-import { abortable } from "./abort.js";
+import { abortable, Cancelled } from "./abort.js";
 import {
   contentText,
   hasImages,
@@ -38,6 +38,7 @@ import type {
   ProviderResult,
   Tool,
   ToolCall,
+  ToolRun,
   TerminalResult,
   RunResult,
   Turn,
@@ -470,55 +471,71 @@ async function executeCall(loop: Loop, call: ToolCall): Promise<ToolOutcome> {
   if (!(await abortable(() => tool.authorize(identity), signal)))
     return stop({ status: "failed", code: "tool_denied" });
   signal.throwIfAborted();
-  if (tool.effect === "write" && !options.executeWrite)
+  const { executeWrite } = options;
+  if (tool.effect === "write" && !executeWrite)
     return stop({ status: "failed", code: "unsupported" });
   const verdict = await options.hooks?.beforeTool?.(call, tool);
   if (verdict?.deny !== undefined)
     return { failed: true, content: toolError("denied", verdict.deny) };
-  if (tool.effect === "write") {
-    const content = await options.executeWrite?.(tool, call, signal);
-    if (content === undefined) return { failed: false, content: "" };
-    return typeof content === "string"
-      ? { failed: false, content }
-      : { stop: content };
-  }
-  const timeoutMs = tool.timeoutMs ?? loop.limits.toolTimeoutMs;
-  const toolSignal =
-    timeoutMs === Infinity
-      ? signal
-      : AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]);
+  const timeoutMs =
+    (tool.effect === "read" ? tool.timeoutMs : undefined) ??
+    loop.limits.toolTimeoutMs;
+  const timeout =
+    timeoutMs === Infinity ? undefined : AbortSignal.timeout(timeoutMs);
+  const toolSignal = timeout ? AbortSignal.any([signal, timeout]) : signal;
   const sources: Source[] = [];
+  const toolRun: ToolRun = {
+    addUsage: (usage) => {
+      addUsage(loop.state, usage);
+    },
+    addSources: (found) => {
+      sources.push(...found);
+    },
+    maxOutput: loop.limits.maxToolOutput,
+    limits: loop.limits,
+    remainingCostMicros: remainingCost(loop),
+    ...(nest ? { runChild: (child) => nest(call, child) } : {}),
+    ...(executeWrite?.ask ? { ask: executeWrite.ask(call) } : {}),
+  };
+  const withSources = () => (sources.length ? { sources } : {});
   try {
+    if (tool.effect === "write") {
+      const output = await abortable(
+        async () =>
+          (await executeWrite?.(tool, call, toolSignal, toolRun)) ?? "",
+        toolSignal,
+      );
+      return typeof output === "string"
+        ? { failed: false, content: output, ...withSources() }
+        : { stop: output };
+    }
     const content = await abortable(
-      () =>
-        tool.execute(call.args, identity, toolSignal, {
-          addUsage: (usage) => {
-            addUsage(loop.state, usage);
-          },
-          addSources: (found) => {
-            sources.push(...found);
-          },
-          maxOutput: loop.limits.maxToolOutput,
-          limits: loop.limits,
-          remainingCostMicros: remainingCost(loop),
-          ...(nest ? { runChild: (child) => nest(call, child) } : {}),
-          ...(options.executeWrite?.ask
-            ? { ask: options.executeWrite.ask(call) }
-            : {}),
-        }),
+      () => tool.execute(call.args, identity, toolSignal, toolRun),
       toolSignal,
     );
-    return { failed: false, content, ...(sources.length ? { sources } : {}) };
+    return { failed: false, content, ...withSources() };
   } catch (error) {
     if (error instanceof Suspended) return { stop: error.suspension };
     if (error instanceof CheckpointError) throw error;
     signal.throwIfAborted();
-    if (toolSignal.aborted)
+    if (
+      timeout?.aborted &&
+      (error instanceof Cancelled ||
+        (error instanceof Error &&
+          (error.name === "AbortError" || error.name === "TimeoutError")))
+    ) {
+      const unresolved =
+        tool.effect === "write"
+          ? await executeWrite?.unresolved?.(call)
+          : undefined;
+      if (unresolved) return { stop: unresolved };
       return {
         failed: true,
         content: toolError("timeout", "The tool timed out"),
         cause: "TimeoutError: The tool timed out",
       };
+    }
+    if (tool.effect === "write") throw error;
     const cause = causeText(error);
     return {
       failed: true,

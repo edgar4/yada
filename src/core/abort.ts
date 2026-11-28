@@ -1,10 +1,15 @@
+export class Cancelled extends Error {
+  constructor() {
+    super("Operation cancelled");
+  }
+}
 export function abortable<T>(
   operation: () => Promise<T>,
   signal: AbortSignal,
 ): Promise<T> {
   return new Promise((resolve, reject) => {
     const abort = () => {
-      reject(new Error("Operation cancelled"));
+      reject(new Cancelled());
     };
     if (signal.aborted) {
       abort();
