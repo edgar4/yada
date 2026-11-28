@@ -202,13 +202,7 @@ export function parseJob(value: unknown): Job {
 }
 
 export function parseApproval(value: unknown): Approval {
-  const record = obj(value, "approval", [
-    "id",
-    "preview",
-    "status",
-    "expiresAt",
-    "remember",
-  ]);
+  const record = obj(value, "approval");
   str(record["id"], "approval");
   str(record["preview"], "approval");
   check(approvalStatuses.includes(record["status"] as string), "approval");

@@ -157,8 +157,8 @@ describe("client validation", () => {
       { ...approval, status: "maybe" },
       { ...approval, remember: [1] },
       { ...approval, remember: "run" },
-      { ...approval, extra: true },
     ])
       expect(() => parseApproval(bad)).toThrow("Invalid approval");
+    expect(parseApproval({ ...approval, extra: true }).id).toBe("a");
   });
 });
