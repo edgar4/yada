@@ -25,6 +25,7 @@ declare global {
     configureTestWidget: (widget: YadaWidget) => void;
     createTestClient: (baseUrl: string) => BrowserClient;
     finishedOperations: number;
+    sanitizeModule: typeof import("../src/widget/sanitize.js");
   }
 }
 
@@ -79,7 +80,7 @@ body { background:#f4f5f8; } button { background:rgb(255,0,0)!important; } texta
 .console { --yada-accent:#be185d; --yada-radius:0px; --yada-font:16px/1.5 monospace; max-width:560px; }
 </style><script type="importmap">{"imports":{"zod":"/node_modules/zod/index.js"}}</script></head>
 <body><main><h1>Host application</h1><div class="retail"><yada-chat></yada-chat></div><div class="console"><yada-chat></yada-chat></div></main>
-<script type="module">import { BrowserClient } from '/src/client/index.js'; import { defineYadaWidget } from '/src/widget/index.js';
+<script type="module">import { BrowserClient } from '/src/client/index.js'; import { defineYadaWidget } from '/src/widget/index.js'; import * as sanitizeModule from '/src/widget/sanitize.js'; window.sanitizeModule = sanitizeModule;
 defineYadaWidget(); defineYadaWidget();
 window.finishedOperations = 0;
 window.createTestClient = baseUrl => {
@@ -1018,5 +1019,57 @@ describe("browser widget", () => {
     );
     expect(inputs).toHaveLength(0);
     await page.close();
+  });
+});
+
+describe("sanitize", () => {
+  it("accepts only safe URL schemes", async () => {
+    const page = await open();
+    const results = await page.evaluate(() => {
+      const { safeUrl } = window.sanitizeModule;
+      return [
+        "https://a.example/x",
+        "mailto:a@b.c",
+        "/relative",
+        "javascript:alert(1)",
+        " java\tscript:alert(1)",
+        "data:text/html;base64,AAAA",
+        "data:image/png;base64,AAAA",
+        "vbscript:x",
+      ].map((url) => safeUrl(url));
+    });
+    expect(results).toEqual([
+      true,
+      true,
+      true,
+      false,
+      false,
+      false,
+      true,
+      false,
+    ]);
+  });
+
+  it("keeps an allowlist of tags and attributes", async () => {
+    const page = await open();
+    const out = await page.evaluate(() => {
+      const { sanitize } = window.sanitizeModule;
+      const root = document.createElement("div");
+      root.innerHTML =
+        '<p style="position:fixed" class="k" onclick="x()" data-a="1">hi</p>' +
+        '<form action="/x"><input name="a"></form><button formaction="/y" type="submit" disabled>go</button>' +
+        '<svg><circle r="1"/></svg><a href="javascript:x()" target="_blank">l</a>' +
+        '<img src="https://a.example/i.png" srcset="x" alt="i"><textarea></textarea>';
+      const clean = sanitize(root);
+      return {
+        html: clean?.outerHTML,
+        script: sanitize(document.createElement("script")) ?? null,
+      };
+    });
+    expect(out.html).toBe(
+      '<div><p class="k" data-a="1">hi</p><button disabled="" type="button">go</button>' +
+        '<a target="_blank" rel="noopener noreferrer">l</a><img src="https://a.example/i.png" alt="i"></div>',
+    );
+    expect(out.script).toBeNull();
   });
 });
