@@ -10,6 +10,8 @@ import {
 } from "../src/index.js";
 import type { ProviderResult, ToolRun } from "../src/index.js";
 import type { ActionExecutor } from "../src/core/action.js";
+import { actionExecutor } from "../src/service/actions.js";
+import { storageFixture } from "./helpers/storage.js";
 const identity = { actorId: "a", tenantId: "t" };
 const say = (content: string): ProviderResult => ({
   content,
@@ -158,4 +160,30 @@ describe("remaining cost", () => {
     });
     expect(remaining).toBe(900);
   });
+});
+
+it("durable executor forwards the run context to approved tools", async () => {
+  const s = await storageFixture("sqlite");
+  let seen: ToolRun | undefined;
+  const tool = writeTool({
+    name: "send",
+    description: "d",
+    version: "1",
+    input: z.strictObject({}),
+    authorize: () => Promise.resolve(true),
+    prepare: () => Promise.resolve({ preview: "p", version: "1" }),
+    execute: (_args, context) => {
+      seen = context.run;
+      return Promise.resolve("sent");
+    },
+  });
+  const invoke = actionExecutor(s.storage.actions, s.identity, "run");
+  const toolCall = { id: "c1", name: "send", args: {} };
+  const signal = AbortSignal.timeout(3000);
+  const pending = await invoke(tool, toolCall, signal);
+  if (typeof pending === "string") throw new Error("expected approval");
+  await s.storage.actions.decide(s.identity, pending.approvalId, true);
+  const toolRun = { maxOutput: 5 } as ToolRun;
+  expect(await invoke(tool, toolCall, signal, toolRun)).toBe("sent");
+  expect(seen).toBe(toolRun);
 });

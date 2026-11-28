@@ -25,7 +25,7 @@ export function actionExecutor(
   leaseToken?: string,
   rememberScopes?: readonly RememberScope[],
 ): ActionExecutor {
-  const execute: ActionExecutor = async (tool, call, signal) => {
+  const execute: ActionExecutor = async (tool, call, signal, run) => {
     const id = operationId(identity, runId, call.id);
     let state = await store.load(identity, id);
     if (!state) {
@@ -101,6 +101,7 @@ export function actionExecutor(
                 signal,
                 operationId: id,
                 version: current.version,
+                ...(run && { run }),
               }),
             signal,
           );

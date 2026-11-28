@@ -150,7 +150,7 @@ export async function createCodingAgent(options: {
       messages: [],
     };
   }
-  const executeWrite: ActionExecutor = async (tool, call, signal) => {
+  const executeWrite: ActionExecutor = async (tool, call, signal, run) => {
     try {
       const { preview, version } = await tool.prepare(
         call.args,
@@ -188,6 +188,7 @@ export async function createCodingAgent(options: {
         signal,
         operationId: call.id,
         version,
+        ...(run && { run }),
       });
     } catch (error) {
       signal.throwIfAborted();
