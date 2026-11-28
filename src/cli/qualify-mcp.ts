@@ -1,4 +1,5 @@
 import { readFileSync, writeFileSync } from "node:fs";
+import { z } from "zod";
 import {
   connectMcp,
   type McpConnection,
@@ -7,11 +8,21 @@ import {
 } from "../index.js";
 import { exposedToolName } from "../connectors/mcp/session.js";
 
-type Entry = {
-  server: McpReadConfig;
-  call?: { tool: string; args?: unknown };
-  prompts?: boolean;
-};
+const entrySchema = z.array(
+  z.object({
+    server: z.custom<McpReadConfig>(
+      (server) =>
+        typeof server === "object" &&
+        server !== null &&
+        "name" in server &&
+        typeof server.name === "string",
+    ),
+    call: z
+      .object({ tool: z.string(), args: z.unknown().optional() })
+      .optional(),
+    prompts: z.boolean().optional(),
+  }),
+);
 type Step = { ok: boolean; ms: number; detail: unknown };
 
 export const qualifyUsage =
@@ -25,10 +36,10 @@ export async function qualifyMcp(args: string[]): Promise<number> {
   }
   const outAt = flags.indexOf("--out");
   const out = outAt === -1 ? undefined : flags[outAt + 1];
-  let entries: Entry[];
+  let entries: z.output<typeof entrySchema>;
   try {
-    entries = JSON.parse(readFileSync(file, "utf8")) as Entry[];
-    if (!Array.isArray(entries) || !entries.length) throw new Error();
+    entries = entrySchema.parse(JSON.parse(readFileSync(file, "utf8")));
+    if (!entries.length) throw new Error();
   } catch {
     console.error("Servers file must be a non-empty JSON array");
     return 2;
@@ -80,16 +91,24 @@ export async function qualifyMcp(args: string[]): Promise<number> {
       );
       if (!found) throw new Error(`Tool ${name} not found`);
       const signal = AbortSignal.timeout(timeout);
-      const result =
-        found.effect === "write"
-          ? await found.execute(toolArgs ?? {}, {
-              identity,
-              signal,
-              operationId: "qualify",
-              version: found.version,
-            })
-          : await found.execute(toolArgs ?? {}, identity, signal);
-      return text(result).slice(0, 200);
+      if (found.effect !== "write")
+        return text(
+          await found.execute(toolArgs ?? {}, identity, signal),
+        ).slice(0, 200);
+      const { preview, version } = await found.prepare(
+        toolArgs ?? {},
+        identity,
+        signal,
+      );
+      console.log(`Write preview for ${name}:\n${preview}`);
+      return text(
+        await found.execute(toolArgs ?? {}, {
+          identity,
+          signal,
+          operationId: "qualify",
+          version,
+        }),
+      ).slice(0, 200);
     };
     if (call)
       result.steps["call"] = await timed(() => invoke(call.tool, call.args));
@@ -121,6 +140,7 @@ export async function qualifyMcp(args: string[]): Promise<number> {
         .join("; "),
     })),
   );
-  if (out) writeFileSync(out, JSON.stringify(results, null, 2));
+  if (out)
+    writeFileSync(out, JSON.stringify(results, null, 2), { mode: 0o600 });
   return results.every(passed) ? 0 : 1;
 }
