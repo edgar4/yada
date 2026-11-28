@@ -154,6 +154,16 @@ export YADA_TEST_POSTGRES_URL=postgres://postgres:yada-test@127.0.0.1:55432/yada
 export YADA_TEST_MYSQL_URL=mysql://root:yada-test@127.0.0.1:53306/yada_test
 ```
 
+## Upgrading from 0.6
+
+- MCP tools annotated `readOnlyHint` are no longer exposed as reads unless listed in `readTools` or the server sets `trustAnnotations: true`. Annotations come from the remote server and are untrusted.
+- Webhooks send `x-yada-timestamp` and sign `${timestamp}.${rawBody}`. Recompute the signature with the timestamp and reject stale timestamps; signatures over the body alone no longer verify.
+- `createHandler({ rememberApprovals })` defaults to `[]`, so `remember` in a decision is ignored unless you enable a scope.
+- Deciding an expired approval returns 409 instead of 202. Cancelling a reconciling run ends it `cancelled` with the action `unknown`; a run reconciling for over an hour fails with `dependency_failed`. A malformed list cursor returns 400.
+- DeepSeek and local providers reject `effort`, `serverTools`, `promptCache`, `thinkingDisplay` and `webSearch` instead of ignoring them. Malformed tool-call JSON from a model becomes an `invalid_arguments` tool error instead of failing the run.
+- Custom widget renderer output is sanitized with an allowlist that removes SVG, forms, inputs and `style` attributes.
+- The terminal coding agent hides `YADA_*` variables from `bash`, asks before `auto-edit` writes under `.git` or `.husky`, ignores approval answers typed before the prompt, and skips invalid or duplicate skills with a warning.
+
 ## Upgrading from 0.5
 
 - Running `yada` with no arguments now starts the [terminal coding agent](docs/terminal.md) instead of printing help. Use `yada --help` for help; `yada init` and `yada qualify-mcp` are unchanged.
