@@ -31,11 +31,10 @@ describe.each(drivers)("maintenance integrity on %s", (driver) => {
         0,
       );
     const ids: string[] = [];
-    let last = "";
     for await (const batch of streamBackup(s.config)) {
       ids.push(...batch.map((row) => row.id));
       if (ids.length === batch.length) {
-        last = batch.at(-1)?.id ?? "";
+        const last = batch.at(-1)?.id ?? "";
         const db = await openDatabase(s.config);
         try {
           await db("yada_records").where("id", ">", last).delete();

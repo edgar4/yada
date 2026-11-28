@@ -77,7 +77,6 @@ export function parseTolerant<S extends z.ZodType>(
     throw first.error;
   const copy: unknown = structuredClone(value);
   for (const issue of first.error.issues) {
-    if (issue.code !== "unrecognized_keys") continue;
     let node = copy;
     for (const key of issue.path)
       node = (node as Record<PropertyKey, unknown>)[key];
