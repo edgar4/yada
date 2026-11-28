@@ -41,9 +41,12 @@ export const serverToolFields = {
     .optional(),
 };
 export type ServerToolSettings = z.infer<z.ZodObject<typeof serverToolFields>>;
-export const settingFields = {
+export const chatSettingFields = {
   fallbackModel: z.string().trim().min(1).optional(),
   vision: z.boolean().optional(),
+};
+export const settingFields = {
+  ...chatSettingFields,
   effort,
   thinkingDisplay,
   promptCache,

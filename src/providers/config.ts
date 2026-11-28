@@ -13,11 +13,27 @@ const factories = {
   gemini: createGeminiProvider,
   deepseek: createDeepSeekProvider,
 };
-const cloudConfig = z.strictObject({
-  provider: z.enum(["anthropic", "openai", "gemini", "deepseek"]),
-  ...modelFields,
-  ...settingFields,
-});
+const unsupportedByChat = [
+  "effort",
+  "thinkingDisplay",
+  "promptCache",
+  "serverTools",
+  "webSearch",
+] as const;
+const cloudConfig = z
+  .strictObject({
+    provider: z.enum(["anthropic", "openai", "gemini", "deepseek"]),
+    ...modelFields,
+    ...settingFields,
+  })
+  .superRefine((config, ctx) => {
+    if (config.provider !== "deepseek") return;
+    for (const key of unsupportedByChat) {
+      const value = config[key];
+      if (value !== undefined && !(Array.isArray(value) && !value.length))
+        ctx.addIssue({ code: "custom", path: [key], message: "unsupported" });
+    }
+  });
 export type ProviderConfig =
   z.input<typeof cloudConfig> | z.input<typeof localOptions>;
 const localProviders: readonly unknown[] = localOptions.shape.provider.options;
@@ -68,6 +84,8 @@ function invalid(config: Record<string, unknown>, error: z.ZodError) {
       );
     if (!key || value === undefined)
       return [`${name} is required for ${String(config["provider"])}`];
+    if (issue.code === "custom")
+      return [`${name} is not supported for ${String(config["provider"])}`];
     if (issue.code === "invalid_value")
       return [`${name} must be one of ${issue.values.join(", ")}`];
     return [`${name} is invalid`];

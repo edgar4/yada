@@ -3,7 +3,7 @@ import { nativeOpenAIAdapter } from "./native/openai.js";
 import {
   defaultMaxRetries,
   defaultTimeoutMs,
-  settingFields,
+  chatSettingFields,
   tuning,
 } from "./options.js";
 export const localOptions = z
@@ -12,7 +12,7 @@ export const localOptions = z
     model: z.string().trim().min(1),
     apiKey: z.string().trim().min(1).optional(),
     ...tuning,
-    ...settingFields,
+    ...chatSettingFields,
   })
   .refine((value) => value.provider !== "openai-compatible" || value.baseUrl);
 const defaultUrls: Record<

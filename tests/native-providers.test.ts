@@ -38,6 +38,17 @@ const openai = (extra: object = {}) =>
   });
 
 describe("anthropic", () => {
+  it("sends the configured temperature", async () => {
+    const calls = stubFetch(() => claudeReply());
+    await createProvider({
+      provider: "anthropic",
+      apiKey: "k",
+      model: "c",
+      temperature: 0.3,
+    }).complete(request());
+    expect(calls[0]?.body["temperature"]).toBe(0.3);
+  });
+
   it("completes with a large max_tokens through streaming", async () => {
     const calls = stubFetch(() => claudeReply());
     const provider = createProvider({
@@ -376,18 +387,32 @@ describe("anthropic", () => {
       expect(result.finishReason).toBe("tool_calls");
     });
 
-    it("ignores server tools where a provider has none", () => {
-      for (const config of [
-        { provider: "deepseek", apiKey: "k", serverTools: ["web_search"] },
-        { provider: "ollama", model: "m", serverTools: ["web_search"] },
-        {
+    it("rejects settings a chat provider cannot honor", () => {
+      expect(() =>
+        createProvider({
+          provider: "deepseek",
+          apiKey: "k",
+          serverTools: ["web_search"],
+        }),
+      ).toThrow("YADA_LLM_SERVER_TOOLS is not supported for deepseek");
+      expect(() =>
+        createProvider({ provider: "deepseek", apiKey: "k", effort: "high" }),
+      ).toThrow("YADA_LLM_EFFORT is not supported for deepseek");
+      expect(() =>
+        providerConfigFromEnv({
+          YADA_LLM_PROVIDER: "ollama",
+          YADA_LLM_MODEL: "m",
+          YADA_LLM_PROMPT_CACHE: "1h",
+        }),
+      ).toThrow("YADA_LLM_PROMPT_CACHE is not supported");
+      expect(() =>
+        createProvider({
           provider: "gemini",
           apiKey: "k",
           serverTools: ["web_search"],
           webSearch: { maxUses: 1 },
-        },
-      ] satisfies Parameters<typeof createProvider>[0][])
-        expect(() => createProvider(config)).not.toThrow();
+        }),
+      ).not.toThrow();
     });
 
     it("rejects unknown server tools", () => {

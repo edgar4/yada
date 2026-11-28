@@ -79,28 +79,38 @@ it.each([
     "Invalid provider configuration",
   );
 });
-it.each([
-  "anthropic",
-  "openai",
-  "gemini",
-  "deepseek",
-  "ollama",
-  "llamacpp",
-] as const)("accepts every generic setting for %s", (provider) => {
-  expect(() =>
-    createProvider(
+it.each(["anthropic", "openai", "gemini"] as const)(
+  "accepts every generic setting for %s",
+  (provider) => {
+    expect(() =>
+      createProvider(
+        providerConfigFromEnv({
+          YADA_LLM_PROVIDER: provider,
+          YADA_LLM_API_KEY: "k",
+          YADA_LLM_MODEL: "m",
+          YADA_LLM_TEMPERATURE: "0.5",
+          YADA_LLM_EFFORT: "high",
+          YADA_LLM_PROMPT_CACHE: "1h",
+          YADA_LLM_SERVER_TOOLS: "web_search",
+        }),
+      ),
+    ).not.toThrow();
+  },
+);
+it.each(["deepseek", "ollama", "llamacpp"] as const)(
+  "rejects settings %s cannot honor",
+  (provider) => {
+    expect(() =>
       providerConfigFromEnv({
         YADA_LLM_PROVIDER: provider,
         YADA_LLM_API_KEY: "k",
         YADA_LLM_MODEL: "m",
         YADA_LLM_TEMPERATURE: "0.5",
         YADA_LLM_EFFORT: "high",
-        YADA_LLM_PROMPT_CACHE: "1h",
-        YADA_LLM_SERVER_TOOLS: "web_search",
       }),
-    ),
-  ).not.toThrow();
-});
+    ).toThrow("YADA_LLM_EFFORT is not supported");
+  },
+);
 function lookupTool() {
   return readTool({
     name: "lookup",
