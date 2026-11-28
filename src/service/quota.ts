@@ -56,13 +56,22 @@ export async function admitRun(
     );
     if (denied) return denied;
   }
-  const denied = await store.consume(
-    quotaScopeKey(identity, quota),
-    quota,
-    reservation,
-  );
-  if (denied && global && reservation)
-    await store.settle(globalKey, global.windowMs, holdId(identity, runKey), 0);
+  const release = () =>
+    global && reservation
+      ? store.settle(globalKey, global.windowMs, reservation.id, 0)
+      : undefined;
+  let denied;
+  try {
+    denied = await store.consume(
+      quotaScopeKey(identity, quota),
+      quota,
+      reservation,
+    );
+  } catch (error) {
+    await Promise.resolve(release()).catch(() => undefined);
+    throw error;
+  }
+  if (denied) await release();
   return denied;
 }
 async function retried(operation: () => Promise<void>) {

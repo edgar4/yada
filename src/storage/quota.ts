@@ -27,7 +27,11 @@ export interface QuotaStore {
   ): Promise<boolean>;
   release(scopeKey: string, id: string): Promise<void>;
 }
-const counterSchema = z.object({ start: z.number(), used: z.number() });
+const counterSchema = z.object({
+  start: z.number(),
+  used: z.number(),
+  settled: z.array(z.string()).optional(),
+});
 const storedSchema = z.object({
   requests: counterSchema.optional(),
   cost: counterSchema.optional(),
@@ -57,11 +61,18 @@ export function createQuotaStore(
       const reserved = Object.fromEntries(
         Object.entries(stored.reserved ?? {}).filter(([key]) => key !== id),
       );
+      const charge = micros > 0 && !cost.settled?.includes(id);
       return {
         value: {
           ...stored,
           ...(stored.reserved ? { reserved } : {}),
-          cost: { ...cost, used: cost.used + micros },
+          cost: charge
+            ? {
+                ...cost,
+                used: cost.used + micros,
+                ...(id ? { settled: [...(cost.settled ?? []), id] } : {}),
+              }
+            : cost,
         },
         result: undefined,
       };
@@ -106,14 +117,20 @@ export function createQuotaStore(
         );
         if (retryAfterMs > 0)
           return {
-            value: { ...stored, requests, cost },
+            value: {
+              ...stored,
+              requests: requests ?? stored.requests,
+              cost: cost ?? stored.cost,
+            },
             result: { retryAfterMs },
           };
         return {
           value: {
             ...stored,
-            requests: requests && { ...requests, used: requests.used + 1 },
-            cost,
+            requests: requests
+              ? { ...requests, used: requests.used + 1 }
+              : stored.requests,
+            cost: cost ?? stored.cost,
             ...(reservation && cost
               ? {
                   reserved: {
