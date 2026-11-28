@@ -102,6 +102,7 @@ type Loop = {
   save: () => Promise<void>;
   finish: (result: TerminalResult) => Promise<RunResult>;
   emit: (event: AgentEvent) => void;
+  settle: () => Promise<void>;
 };
 type ToolOutcome =
   | {
@@ -120,15 +121,33 @@ const causeText = (error: unknown) =>
         .slice(0, 500)
     : undefined;
 const hookDrainMs = 5000;
+const maxEventBacklog = 256;
+async function drained(queue: Promise<void>) {
+  let timer: NodeJS.Timeout | undefined;
+  await Promise.race([
+    queue,
+    new Promise((resolve) => {
+      timer = setTimeout(resolve, hookDrainMs);
+    }),
+  ]);
+  clearTimeout(timer);
+}
 export async function run(options: RunOptions): Promise<RunResult> {
   let queue: Promise<void> = Promise.resolve();
+  let backlog = 0;
   const emit = (event: AgentEvent) => {
+    backlog++;
     queue = queue
       .then(() => options.hooks?.onEvent?.(event, options))
-      .catch(() => undefined);
+      .catch(() => undefined)
+      .finally(() => {
+        backlog--;
+      });
   };
+  const settle = () =>
+    backlog > maxEventBacklog ? drained(queue) : Promise.resolve();
   try {
-    const result = await runLoop(options, emit);
+    const result = await runLoop(options, emit, settle);
     if (
       result.status === "awaiting_approval" ||
       result.status === "reconciling"
@@ -136,19 +155,13 @@ export async function run(options: RunOptions): Promise<RunResult> {
       emit({ type: "run_suspended", result });
     return result;
   } finally {
-    let timer: NodeJS.Timeout | undefined;
-    await Promise.race([
-      queue,
-      new Promise((resolve) => {
-        timer = setTimeout(resolve, hookDrainMs);
-      }),
-    ]);
-    clearTimeout(timer);
+    await drained(queue);
   }
 }
 async function runLoop(
   options: RunOptions,
   emit: (event: AgentEvent) => void,
+  settle: () => Promise<void>,
 ): Promise<RunResult> {
   const { provider } = options;
   const parsedLimits = limitsSchema.safeParse(options.limits ?? {});
@@ -250,6 +263,7 @@ async function runLoop(
     save,
     finish,
     emit,
+    settle,
   };
   try {
     signal.throwIfAborted();
@@ -773,6 +787,7 @@ async function modelCall(
         break;
       }
       loop.emit({ type: "text_delta", delta: next.value.delta });
+      await loop.settle();
     }
   } else
     result = await abortable(
