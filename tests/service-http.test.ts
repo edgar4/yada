@@ -210,6 +210,60 @@ it("serves opaque approval previews and binds decisions to their run", async () 
     ).status,
   ).toBe(409);
 });
+it("rejects decisions on expired approvals and repeats applied ones", async () => {
+  const s = await setup();
+  await s.storage.jobs.submit(s.identity, "chat", {
+    id: "a",
+    input: "Hi",
+    profileId: "v1",
+  });
+  const propose = (id: string) =>
+    s.storage.actions.propose(s.identity, {
+      id,
+      runId: JSON.stringify(["chat", "a"]),
+      callId: id,
+      tool: "rename",
+      toolVersion: "v1",
+      args: {},
+      preview: "Rename record",
+      version: "1",
+      expiresAt: Date.now() + 60000,
+      status: "pending",
+    });
+  const decide = (id: string, approved = true) =>
+    s.request(`/a/approvals/${id}/decision`, {
+      method: "POST",
+      body: JSON.stringify({ approved }),
+    });
+  await propose("late");
+  await s.storage.jobs.update(s.identity, "chat", "a", {
+    type: "awaiting_approval",
+    approvalId: "late",
+  });
+  const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 61_000);
+  try {
+    const expired = await decide("late");
+    expect(expired.status).toBe(409);
+    expect(await expired.json()).toEqual({ error: "Approval expired" });
+  } finally {
+    clock.mockRestore();
+  }
+  expect((await s.storage.actions.load(s.identity, "late"))?.status).toBe(
+    "expired",
+  );
+  expect((await s.storage.jobs.load(s.identity, "chat", "a"))?.status).toBe(
+    "queued",
+  );
+  await propose("running");
+  await s.storage.jobs.update(s.identity, "chat", "a", {
+    type: "awaiting_approval",
+    approvalId: "running",
+  });
+  await s.storage.actions.decide(s.identity, "running", true);
+  await s.storage.actions.begin(s.identity, "running");
+  expect((await decide("running")).status).toBe(202);
+  expect((await decide("running", false)).status).toBe(409);
+});
 it("answers contradictory concurrent decisions with 409", async () => {
   const s = await setup();
   await s.storage.jobs.submit(s.identity, "chat", {

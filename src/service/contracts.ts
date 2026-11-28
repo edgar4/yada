@@ -73,12 +73,12 @@ const quotaWindowSchema = z.object({
   windowMs: z.number(),
 });
 export const quotaSnapshotSchema = z.object({
-  requests: quotaWindowSchema.optional(),
-  costMicros: quotaWindowSchema.optional(),
-  scope: z.enum(["tenant", "actor"]).optional(),
-  globalCostMicros: quotaWindowSchema.optional(),
-  reserveCostMicros: z.number().optional(),
-  reservationTtlMs: z.number().optional(),
+  requests: quotaWindowSchema.exactOptional(),
+  costMicros: quotaWindowSchema.exactOptional(),
+  scope: z.enum(["tenant", "actor"]).exactOptional(),
+  globalCostMicros: quotaWindowSchema.exactOptional(),
+  reserveCostMicros: z.number().exactOptional(),
+  reservationTtlMs: z.number().exactOptional(),
 });
 export type QuotaSnapshot = z.infer<typeof quotaSnapshotSchema>;
 export const jobSchema = jobInputSchema.extend({
@@ -109,7 +109,7 @@ export const awaitedApprovalId = (job: Pick<Job, "status" | "events">) =>
     : undefined;
 export class HttpError extends Error {
   constructor(
-    readonly status: 400 | 404 | 409 | 410 | 415,
+    readonly status: 400 | 404 | 409 | 410 | 413 | 415,
     message: string,
   ) {
     super(message);

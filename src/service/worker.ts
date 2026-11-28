@@ -25,7 +25,12 @@ import { runTurns, type SummarizeOptions } from "../core/runtime.js";
 import { RunLeaseError, type RunOwnership } from "../storage/runs.js";
 import type { YadaStorage } from "../storage/index.js";
 import type { JobStore } from "../storage/jobs.js";
-import { isTerminal, usageFieldsSchema, type RunEvent } from "./contracts.js";
+import {
+  isTerminal,
+  usageFieldsSchema,
+  type Job,
+  type RunEvent,
+} from "./contracts.js";
 import {
   resolveSetting,
   type ProfileSetting,
@@ -52,6 +57,14 @@ export type AgentProfile = Readonly<{
   summarize?: SummarizeOptions;
 }>;
 const maxAdapters = 4096;
+const reconcileWindowMs = 3_600_000;
+const stopGraceMs = 30_000;
+const approvalRecheckMs = 10_000;
+const reconcilingSince = (job: Job) => {
+  const marks = job.events.filter((event) => event.type === "reconciling");
+  const last = marks.at(-1);
+  return marks.find((event) => event.approvalId === last?.approvalId)?.at;
+};
 const usageEvent = (usage: unknown) => {
   const fields = usageFieldsSchema.safeParse(usage).data;
   return fields && { type: "usage" as const, ...fields };
@@ -92,6 +105,7 @@ export function createWorker(options: {
   let loop: Promise<void> | undefined;
   const running = new Map<string, Promise<void>>();
   const adapters = new Map<string, ProviderAdapter>();
+  const rechecks = new Map<string, number>();
   const concurrency = Math.max(1, options.concurrency ?? 4);
   const trace = (event: Trace) => {
     void Promise.resolve()
@@ -144,7 +158,7 @@ export function createWorker(options: {
           accrueCost(
             identity,
             JSON.stringify([conversationId, runId]),
-            (quota ?? options.quota) as QuotaOptions | undefined,
+            quota ?? options.quota,
           ).catch(() => undefined),
         );
       }
@@ -153,23 +167,30 @@ export function createWorker(options: {
     for (const entry of page.jobs) {
       if (shutdown.signal.aborted) break;
       if (!Object.hasOwn(options.profiles, entry.job.profileId)) continue;
-      if (
-        entry.job.status === "awaiting_approval" &&
-        entry.job.availableAt > Date.now() &&
-        !(await resumeDecided(
-          options.storage,
-          entry.identity,
-          entry.conversationId,
-          entry.job,
-        ).catch(() => false))
-      )
-        continue;
       const key = JSON.stringify([
         entry.identity.tenantId,
         entry.identity.actorId,
         entry.conversationId,
         entry.job.id,
       ]);
+      if (
+        entry.job.status === "awaiting_approval" &&
+        entry.job.availableAt > Date.now()
+      ) {
+        const now = Date.now();
+        if (now < (rechecks.get(key) ?? 0)) continue;
+        if (rechecks.size > 10_000) rechecks.clear();
+        rechecks.set(key, now + approvalRecheckMs);
+        if (
+          !(await resumeDecided(
+            options.storage,
+            entry.identity,
+            entry.conversationId,
+            entry.job,
+          ).catch(() => false))
+        )
+          continue;
+      } else rechecks.delete(key);
       if (running.has(key)) continue;
       if (running.size >= concurrency) {
         consumed = false;
@@ -192,7 +213,7 @@ export function createWorker(options: {
   }: Awaited<ReturnType<YadaStorage["jobs"]["pending"]>>["jobs"][number]) {
     const profile = options.profiles[job.profileId];
     if (!profile) return;
-    const quota = (snapshot ?? options.quota) as QuotaOptions | undefined;
+    const quota = snapshot ?? options.quota;
     const started = Date.now();
     const cancellation = new AbortController();
     const runId = JSON.stringify([conversationId, job.id]);
@@ -201,6 +222,7 @@ export function createWorker(options: {
     const runs = options.storage.runs;
     const loadJob = () =>
       options.storage.jobs.load(identity, conversationId, job.id);
+    let fresh = false;
     const updateJob = (
       ...args: [
         event: Parameters<JobStore["update"]>[3],
@@ -209,15 +231,15 @@ export function createWorker(options: {
         turns?: readonly Turn[],
         summary?: ConversationSummary,
       ]
-    ) =>
-      options.storage.jobs
+    ) => {
+      const since = Date.now();
+      return options.storage.jobs
         .update(identity, conversationId, job.id, ...args)
         .then((updated) => {
           const type = args[0].type;
-          if (
-            (isTerminal(type) || type === "awaiting_approval") &&
-            updated.events.at(-1)?.type === type
-          )
+          const last = updated.events.at(-1);
+          fresh = last?.type === type && last.at >= since;
+          if (fresh && (isTerminal(type) || type === "awaiting_approval"))
             notify?.({
               type,
               conversationId,
@@ -226,6 +248,7 @@ export function createWorker(options: {
             });
           return updated;
         });
+    };
     let token = "";
     const owned = (): RunOwnership | undefined =>
       token ? { runId, token } : undefined;
@@ -341,7 +364,8 @@ export function createWorker(options: {
         summary,
       );
       adapters.delete(adapterKey);
-      await accrueCost(identity, runId, quota).catch(() => undefined);
+      if (fresh)
+        await accrueCost(identity, runId, quota).catch(() => undefined);
       await traceFinished(
         final.status,
         final.status === "failed" ? final.code : undefined,
@@ -366,7 +390,8 @@ export function createWorker(options: {
           lease ? owned() : undefined,
         );
         adapters.delete(adapterKey);
-        await accrueCost(identity, runId, quota).catch(() => undefined);
+        if (fresh)
+          await accrueCost(identity, runId, quota).catch(() => undefined);
       } else
         await options.storage.jobs.retry(
           identity,
@@ -382,7 +407,31 @@ export function createWorker(options: {
         ...(exhausted ? { code: "retry_exhausted" } : {}),
       });
     };
+    const abandonReconciling = async (final: TerminalResult) => {
+      const tree = await runTree(runs, identity, runId, true);
+      for (const id of tree.actionIds)
+        if (
+          (await options.storage.actions.load(identity, id))?.status ===
+          "executing"
+        )
+          await options.storage.actions.unknown(identity, id);
+      await finalize(final);
+    };
     try {
+      const current = await loadJob();
+      const since = current && reconcilingSince(current);
+      const abandoned: TerminalResult | undefined =
+        current?.status !== "reconciling"
+          ? undefined
+          : current.cancelRequested
+            ? { status: "cancelled" }
+            : since !== undefined && Date.now() - since >= reconcileWindowMs
+              ? { status: "failed", code: "dependency_failed" }
+              : undefined;
+      if (abandoned) {
+        await abandonReconciling(abandoned);
+        return;
+      }
       await checkCancellation();
       const stored = await runs.load(identity, runId);
       const context: RunContext = {
@@ -552,9 +601,18 @@ export function createWorker(options: {
     },
     async stop() {
       shutdown.abort();
-      await scanning?.catch(() => undefined);
-      await loop;
-      await Promise.all(running.values());
+      let timer: NodeJS.Timeout | undefined;
+      await Promise.race([
+        Promise.all([
+          scanning?.catch(() => undefined),
+          loop,
+          ...running.values(),
+        ]),
+        new Promise((resolve) => {
+          timer = setTimeout(resolve, stopGraceMs);
+        }),
+      ]);
+      clearTimeout(timer);
     },
   };
 }

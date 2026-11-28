@@ -290,7 +290,11 @@ it("resumes a decided approval when the client only polls", async () => {
 
 it("posts signed webhooks for terminal and approval events without blocking", async () => {
   const s = await setup();
-  const received: { body: string; signature: string | undefined }[] = [];
+  const received: {
+    body: string;
+    signature: string | undefined;
+    timestamp: string | undefined;
+  }[] = [];
   const sink = createServer((req, res) => {
     let body = "";
     req.on("data", (chunk: Buffer) => (body += chunk.toString()));
@@ -298,6 +302,7 @@ it("posts signed webhooks for terminal and approval events without blocking", as
       received.push({
         body,
         signature: req.headers["x-yada-signature"] as string | undefined,
+        timestamp: req.headers["x-yada-timestamp"] as string | undefined,
       });
       res.end();
     });
@@ -336,14 +341,155 @@ it("posts signed webhooks for terminal and approval events without blocking", as
       runId: "a",
       status: "completed",
     });
+    expect(Math.abs(Number(hook?.timestamp) - Date.now() / 1000)).toBeLessThan(
+      60,
+    );
     expect(hook?.signature).toBe(
       `sha256=${createHmac("sha256", secret)
-        .update(hook?.body ?? "")
+        .update(`${hook?.timestamp ?? ""}.${hook?.body ?? ""}`)
         .digest("hex")}`,
     );
   } finally {
     await worker.stop();
     await closeNodeServer(sink, 0);
+  }
+});
+
+it("notifies and accrues cost only for the update that finalizes a run", async () => {
+  const s = await setup();
+  const hooks: string[] = [];
+  const sink = createServer((req, res) => {
+    hooks.push(req.url ?? "");
+    res.end();
+  });
+  sink.listen(0, "127.0.0.1");
+  await once(sink, "listening");
+  const address = sink.address();
+  if (!address || typeof address === "string")
+    throw new Error("Missing address");
+  const settle = vi.spyOn(s.storage.quota, "settle");
+  const worker = createWorker({
+    storage: s.storage,
+    quota: { costMicros: { limit: 1000, windowMs: 60_000 } },
+    profiles: {
+      v1: {
+        provider: createFakeProvider(async () => {
+          await s.storage.jobs.update(
+            s.identity,
+            "chat",
+            "a",
+            { type: "cancelled" },
+            { status: "cancelled" },
+          );
+          await new Promise((resolve) => setTimeout(resolve, 5));
+          return {
+            content: "Hi",
+            toolCalls: [],
+            finishReason: "stop" as const,
+            usage: { inputTokens: 1000, outputTokens: 0 },
+          };
+        }),
+        tools: [],
+        system: "Help",
+        limits: { pricing: { inputMicrosPer1k: 100, outputMicrosPer1k: 0 } },
+      },
+    },
+    webhooks: {
+      url: `http://127.0.0.1:${String(address.port)}/hook`,
+      secret: "s".repeat(32),
+    },
+  });
+  try {
+    await s.submit("a");
+    await worker.tick();
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect((await s.storage.jobs.load(s.identity, "chat", "a"))?.status).toBe(
+      "cancelled",
+    );
+    expect(hooks).toHaveLength(0);
+    expect(settle).not.toHaveBeenCalled();
+  } finally {
+    await worker.stop();
+    await closeNodeServer(sink, 0);
+  }
+});
+
+it("rejects unsafe list cursors and maps only size limits to 413", async () => {
+  const onError = vi.fn();
+  const s = await setup({ onError });
+  for (const after of ["99999999999999999999999:x", "abc", "1e21:x"])
+    expect((await s.call(`/v1/conversations?after=${after}`)).status).toBe(400);
+  expect((await s.call("/v1/conversations?after=1:x")).status).toBe(200);
+  const unexpected = await setup({
+    onError,
+    authorizeProfile: () => Promise.reject(new RangeError("Invalid array")),
+  });
+  expect((await unexpected.submit("a")).status).toBe(503);
+  expect(onError).toHaveBeenCalledOnce();
+});
+
+it("sweeps expired rate windows at most once a minute and releases streams on abort", async () => {
+  let actor = 0;
+  const s = await setup({
+    authenticate: () =>
+      Promise.resolve({ tenantId: "t", actorId: String(actor++) }),
+    limits: { streamsPerActor: 1 },
+  });
+  const ping = () => s.call("/v1/nothing");
+  for (let index = 0; index < 10_100; index++) await ping();
+  const original = Map.prototype[Symbol.iterator];
+  let sweeps = 0;
+  Map.prototype[Symbol.iterator] = function (this: Map<unknown, unknown>) {
+    if (this.size > 10_000) sweeps++;
+    return original.call(this);
+  };
+  try {
+    for (let index = 0; index < 20; index++) await ping();
+    expect(sweeps).toBeLessThanOrEqual(1);
+  } finally {
+    Map.prototype[Symbol.iterator] = original;
+  }
+
+  const fixed = await setup({ limits: { streamsPerActor: 1 } });
+  await fixed.submit("a");
+  const cleared = vi.spyOn(globalThis, "clearInterval");
+  try {
+    const controller = new AbortController();
+    const open = (signal?: AbortSignal) =>
+      fixed.handler(
+        new Request("http://localhost/v1/conversations/chat/runs/a/events", {
+          ...(signal ? { signal } : {}),
+        }),
+      );
+    const unread = await open(controller.signal);
+    expect(unread.status).toBe(200);
+    expect((await open()).status).toBe(429);
+    controller.abort();
+    expect(cleared).toHaveBeenCalled();
+    const reopened = await open();
+    expect(reopened.status).toBe(200);
+    await reopened.body?.cancel();
+  } finally {
+    cleared.mockRestore();
+  }
+});
+
+it("backs off event stream polling while a run is idle", async () => {
+  const s = await setup();
+  await s.submit("a");
+  const load = vi.spyOn(s.storage.jobs, "load");
+  const response = await s.call("/v1/conversations/chat/runs/a/events");
+  const reader = response.body?.getReader();
+  try {
+    await reader?.read();
+    load.mockClear();
+    const next = reader?.read();
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    expect(load.mock.calls.length).toBeLessThan(8);
+    await s.storage.jobs.update(s.identity, "chat", "a", { type: "running" });
+    expect((await next)?.done).toBe(false);
+  } finally {
+    await reader?.cancel();
   }
 });
 
