@@ -52,6 +52,16 @@ export const settingFields = {
   promptCache,
   ...serverToolFields,
 };
+export type Effort = NonNullable<z.infer<typeof effort>>;
+export type ThinkingDisplay = NonNullable<z.infer<typeof thinkingDisplay>>;
+export type PromptCache = NonNullable<z.infer<typeof promptCache>>;
+export type ClientSettings = Readonly<{
+  apiKey?: string | undefined;
+  maxRetries: number;
+  timeoutMs?: number | undefined;
+  baseUrl?: string | undefined;
+  headers?: Record<string, string> | undefined;
+}>;
 export const modelOptions = z
   .strictObject({
     ...modelFields,

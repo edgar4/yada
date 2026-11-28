@@ -10,9 +10,15 @@ import type {
 import { z } from "zod";
 import { abortable } from "../../core/abort.js";
 import { retryDelayMs } from "../../core/transient.js";
-import type { ServerToolSettings } from "../options.js";
+import type {
+  ClientSettings,
+  Effort,
+  PromptCache,
+  ServerToolSettings,
+  ThinkingDisplay,
+} from "../options.js";
 import { uniqueSources } from "../../core/content.js";
-import { objectArgs } from "../shared.js";
+import { clientOptions, objectArgs } from "../shared.js";
 import type {
   Content,
   ProviderAdapter,
@@ -23,17 +29,14 @@ import type {
 } from "../../core/contracts.js";
 
 export type AnthropicSettings = ServerToolSettings &
+  ClientSettings &
   Readonly<{
     apiKey: string;
     model: string;
     maxTokens: number;
-    maxRetries: number;
-    timeoutMs?: number | undefined;
-    baseUrl?: string | undefined;
-    headers?: Record<string, string> | undefined;
-    effort?: "low" | "medium" | "high" | "xhigh" | "max" | undefined;
-    thinkingDisplay?: "summarized" | "omitted" | undefined;
-    promptCache?: "off" | "5m" | "1h" | undefined;
+    effort?: Effort | undefined;
+    thinkingDisplay?: ThinkingDisplay | undefined;
+    promptCache?: PromptCache | undefined;
   }>;
 
 const blocksOf = (content: Content): ContentBlockParam[] =>
@@ -208,13 +211,7 @@ function toResult(message: {
 export function nativeAnthropicAdapter(
   settings: AnthropicSettings,
 ): ProviderAdapter {
-  const client = new Anthropic({
-    apiKey: settings.apiKey,
-    maxRetries: settings.maxRetries,
-    ...(settings.timeoutMs && { timeout: settings.timeoutMs }),
-    ...(settings.baseUrl && { baseURL: settings.baseUrl }),
-    ...(settings.headers && { defaultHeaders: settings.headers }),
-  });
+  const client = new Anthropic(clientOptions(settings));
   const params = (
     request: ProviderRequest,
   ): MessageCreateParamsNonStreaming => {

@@ -6,8 +6,14 @@ import type {
 } from "openai/resources/chat/completions";
 import type { ReasoningEffort } from "openai/resources/shared";
 import { z } from "zod";
+import type { ClientSettings } from "../options.js";
 import { contentText } from "../../core/content.js";
-import { argumentsJson, imageUrlParts, withTrailingImages } from "../shared.js";
+import {
+  argumentsJson,
+  clientOptions,
+  imageUrlParts,
+  withTrailingImages,
+} from "../shared.js";
 import type {
   Content,
   ProviderAdapter,
@@ -16,21 +22,17 @@ import type {
   Turn,
 } from "../../core/contracts.js";
 
-export type OpenAISettings = Readonly<{
-  name: string;
-  model: string;
-  apiKey?: string | undefined;
-  baseUrl?: string | undefined;
-  headers?: Record<string, string> | undefined;
-  maxTokens?: number | undefined;
-  temperature?: number | undefined;
-  maxRetries: number;
-  timeoutMs?: number | undefined;
-  vision?: boolean | undefined;
-  maxTokensParam?: "max_completion_tokens" | "max_tokens";
-  extraBody?: Record<string, unknown>;
-  effort?: ReasoningEffort | undefined;
-}>;
+export type OpenAISettings = ClientSettings &
+  Readonly<{
+    name: string;
+    model: string;
+    maxTokens?: number | undefined;
+    temperature?: number | undefined;
+    vision?: boolean | undefined;
+    maxTokensParam?: "max_completion_tokens" | "max_tokens";
+    extraBody?: Record<string, unknown>;
+    effort?: ReasoningEffort | undefined;
+  }>;
 
 const contentOf = (content: Content): string | ChatCompletionContentPart[] =>
   typeof content === "string" ? content : imageUrlParts(content);
@@ -150,13 +152,7 @@ function safeJson(text: string): unknown {
 }
 
 export function nativeOpenAIAdapter(settings: OpenAISettings): ProviderAdapter {
-  const client = new OpenAI({
-    apiKey: settings.apiKey ?? "unused",
-    maxRetries: settings.maxRetries,
-    ...(settings.timeoutMs && { timeout: settings.timeoutMs }),
-    ...(settings.baseUrl && { baseURL: settings.baseUrl }),
-    ...(settings.headers && { defaultHeaders: settings.headers }),
-  });
+  const client = new OpenAI(clientOptions(settings));
   const params = (
     request: ProviderRequest,
   ): ChatCompletionCreateParamsNonStreaming => {

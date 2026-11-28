@@ -9,7 +9,7 @@ import type {
 import { z } from "zod";
 import { contentText } from "../../core/content.js";
 import { uniqueSources } from "../../core/content.js";
-import { argumentsJson, withTrailingImages } from "../shared.js";
+import { argumentsJson, clientOptions, withTrailingImages } from "../shared.js";
 import type {
   Content,
   ProviderAdapter,
@@ -150,13 +150,7 @@ function toProviderResult(response: Response, name: string): ProviderResult {
 export function nativeOpenAIResponsesAdapter(
   settings: OpenAISettings & ServerToolSettings,
 ): ProviderAdapter {
-  const client = new OpenAI({
-    apiKey: settings.apiKey ?? "unused",
-    maxRetries: settings.maxRetries,
-    ...(settings.timeoutMs && { timeout: settings.timeoutMs }),
-    ...(settings.baseUrl && { baseURL: settings.baseUrl }),
-    ...(settings.headers && { defaultHeaders: settings.headers }),
-  });
+  const client = new OpenAI(clientOptions(settings));
   const params = (
     request: ProviderRequest,
   ): ResponseCreateParamsNonStreaming => {

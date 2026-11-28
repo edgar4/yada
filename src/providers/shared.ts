@@ -1,4 +1,13 @@
 import type { ContentPart, Turn } from "../core/contracts.js";
+import type { ClientSettings } from "./options.js";
+
+export const clientOptions = (settings: ClientSettings) => ({
+  apiKey: settings.apiKey ?? "unused",
+  maxRetries: settings.maxRetries,
+  ...(settings.timeoutMs && { timeout: settings.timeoutMs }),
+  ...(settings.baseUrl && { baseURL: settings.baseUrl }),
+  ...(settings.headers && { defaultHeaders: settings.headers }),
+});
 
 export const imageUrlParts = (parts: readonly ContentPart[]) =>
   parts.map((part) =>

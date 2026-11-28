@@ -13,7 +13,7 @@ import { contentText } from "../../core/content.js";
 import { optionalImport } from "../../optional.js";
 import { uniqueSources } from "../../core/content.js";
 import { objectArgs, withTrailingImages } from "../shared.js";
-import type { ServerToolSettings } from "../options.js";
+import type { ClientSettings, Effort, ServerToolSettings } from "../options.js";
 import type {
   Content,
   ProviderAdapter,
@@ -23,16 +23,13 @@ import type {
 } from "../../core/contracts.js";
 
 export type GeminiSettings = Pick<ServerToolSettings, "serverTools"> &
+  ClientSettings &
   Readonly<{
     apiKey: string;
     model: string;
     maxTokens: number;
-    maxRetries: number;
-    timeoutMs?: number | undefined;
-    baseUrl?: string | undefined;
-    headers?: Record<string, string> | undefined;
     temperature?: number | undefined;
-    effort?: "low" | "medium" | "high" | "xhigh" | "max" | undefined;
+    effort?: Effort | undefined;
   }>;
 
 const generatedPrefix = "gemini_call_";
