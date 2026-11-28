@@ -20,7 +20,8 @@ export function isRetryable(error: unknown) {
     errno === 1213 ||
     errno === 1205 ||
     code === "ER_LOCK_DEADLOCK" ||
-    code === "ER_LOCK_WAIT_TIMEOUT"
+    code === "ER_LOCK_WAIT_TIMEOUT" ||
+    (typeof code === "string" && code.startsWith("SQLITE_BUSY"))
   );
 }
 export const conversationOf = (runId: string) => {

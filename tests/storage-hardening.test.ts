@@ -37,6 +37,8 @@ it("treats lock and serialization errors as retryable conflicts", () => {
     { code: "40P01" },
     { errno: 1213 },
     { errno: 1205 },
+    { code: "SQLITE_BUSY" },
+    { code: "SQLITE_BUSY_SNAPSHOT" },
   ])
     expect(isRetryable(error)).toBe(true);
   expect(isRetryable(new Error("other"))).toBe(false);
