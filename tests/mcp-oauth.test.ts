@@ -434,6 +434,26 @@ it.each([
       ),
     ).rejects.toThrow("endpoint not allowed");
 });
+it("holds the lock until an aborted operation settles", async () => {
+  const s = setup();
+  let finish = () => {};
+  const gate = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  await expect(
+    s.oauth.coordinate(() => gate, AbortSignal.timeout(20)),
+  ).rejects.toThrow();
+  let started = false;
+  const next = s.oauth.coordinate(() => {
+    started = true;
+    return Promise.resolve();
+  });
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect(started).toBe(false);
+  finish();
+  await next;
+  expect(started).toBe(true);
+});
 it("sends configured headers only to the MCP origin", async () => {
   const s = setup();
   await s.seed();
