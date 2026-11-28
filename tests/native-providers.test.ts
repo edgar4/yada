@@ -58,17 +58,6 @@ describe("anthropic", () => {
     expect(calls).toHaveLength(1);
   });
 
-  it("sends the configured temperature", async () => {
-    const calls = stubFetch(() => claudeReply());
-    await createProvider({
-      provider: "anthropic",
-      apiKey: "k",
-      model: "c",
-      temperature: 0.3,
-    }).complete(request());
-    expect(calls[0]?.body["temperature"]).toBe(0.3);
-  });
-
   it("completes with a large max_tokens through streaming", async () => {
     const calls = stubFetch(() => claudeReply());
     const provider = createProvider({

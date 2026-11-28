@@ -29,7 +29,6 @@ export type AnthropicSettings = ServerToolSettings &
     maxTokens: number;
     maxRetries: number;
     timeoutMs?: number | undefined;
-    temperature?: number | undefined;
     baseUrl?: string | undefined;
     headers?: Record<string, string> | undefined;
     effort?: "low" | "medium" | "high" | "xhigh" | "max" | undefined;
@@ -265,9 +264,6 @@ export function nativeAnthropicAdapter(
       ...(cacheControl && { cache_control: cacheControl }),
       messages: toMessages(request.messages),
       ...(tools.length && { tools }),
-      ...(settings.temperature !== undefined && {
-        temperature: settings.temperature,
-      }),
       ...(settings.effort && { output_config: { effort: settings.effort } }),
       ...(settings.thinkingDisplay && {
         thinking: { type: "adaptive", display: settings.thinkingDisplay },
