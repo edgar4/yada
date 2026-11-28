@@ -203,7 +203,14 @@ export function createActionStore(
                 : "declined";
           advance(state, next);
           if (next === "approved" && content) state.content = content;
-        } else if (state.status !== (approved ? "approved" : "declined"))
+        } else if (
+          state.status !== (approved ? "approved" : "declined") &&
+          !(
+            approved &&
+            (state.status === "executing" ||
+              executedStatuses.includes(state.status))
+          )
+        )
           throw new ActionConflict();
         return { value: state, result: state };
       }),

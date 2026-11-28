@@ -395,6 +395,8 @@ export function createHandler(options: {
           id,
           approvalId,
         );
+        if (decided.status === "expired")
+          throw new HttpError(409, "Approval expired");
         return json({ accepted: true }, 202);
       }
       if (match[3] === "messages") {
