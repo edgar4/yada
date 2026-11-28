@@ -58,6 +58,7 @@ export type AgentProfile = Readonly<{
 }>;
 const maxAdapters = 4096;
 const reconcileWindowMs = 3_600_000;
+const stopGraceMs = 30_000;
 const reconcilingSince = (job: Job) => {
   const marks = job.events.filter((event) => event.type === "reconciling");
   const last = marks.at(-1);
@@ -587,9 +588,14 @@ export function createWorker(options: {
     },
     async stop() {
       shutdown.abort();
-      await scanning?.catch(() => undefined);
-      await loop;
-      await Promise.all(running.values());
+      let timer: NodeJS.Timeout | undefined;
+      await Promise.race([
+        Promise.all([scanning?.catch(() => undefined), loop, ...running.values()]),
+        new Promise((resolve) => {
+          timer = setTimeout(resolve, stopGraceMs);
+        }),
+      ]);
+      clearTimeout(timer);
     },
   };
 }

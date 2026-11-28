@@ -111,3 +111,38 @@ it("reports rounds, tool calls and usage in the trace", async () => {
     await worker.stop();
   }
 });
+
+it("stops within a grace period when a run ignores shutdown", async () => {
+  const s = await storageFixture("sqlite");
+  await s.storage.jobs.submit(s.identity, "chat", {
+    id: "one",
+    profileId: "v1",
+    input: "Hello",
+  });
+  const entered = vi.fn();
+  const worker = createWorker({
+    storage: s.storage,
+    profiles: {
+      v1: {
+        provider: () => {
+          entered();
+          return new Promise<never>(() => {});
+        },
+        tools: [],
+        system: "Help",
+      },
+    },
+  });
+  void worker.tick();
+  await vi.waitFor(() => {
+    expect(entered).toHaveBeenCalled();
+  });
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    const stopped = worker.stop();
+    await vi.advanceTimersByTimeAsync(30_000);
+    await stopped;
+  } finally {
+    vi.useRealTimers();
+  }
+});
