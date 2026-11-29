@@ -1,12 +1,14 @@
 import OpenAI from "openai";
 import type {
   Response,
+  ResponseComputerToolCall,
   ResponseCreateParamsNonStreaming,
   ResponseInputContent,
   ResponseInputItem,
   Tool,
 } from "openai/resources/responses/responses";
 import { z } from "zod";
+import { computerDenied } from "../../core/computer.js";
 import { contentText } from "../../core/content.js";
 import { uniqueSources } from "../../core/content.js";
 import { argumentsJson, clientOptions, withTrailingImages } from "../shared.js";
@@ -15,6 +17,7 @@ import type {
   ProviderAdapter,
   ProviderRequest,
   ProviderResult,
+  ToolSpec,
   Turn,
 } from "../../core/contracts.js";
 import type { ServerToolSettings } from "../options.js";
@@ -38,7 +41,188 @@ const serverItems = z.array(
   z.looseObject({ type: z.enum(["web_search_call", "code_interpreter_call"]) }),
 );
 
-function toItems(turn: Turn, name: string): ResponseInputItem[] {
+const computerItems = z.array(
+  z.looseObject({
+    type: z.literal("computer_call"),
+    call_id: z.string(),
+    pending_safety_checks: z
+      .array(z.looseObject({ id: z.string() }))
+      .optional(),
+  }),
+);
+type ComputerItem = z.infer<typeof computerItems>[number];
+const computerSpec = (model: string, tools: readonly ToolSpec[]) =>
+  /^gpt-6/.test(model)
+    ? tools.find((tool) => tool.native === "computer")
+    : undefined;
+const blank =
+  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
+const keyNames: Record<string, string> = {
+  CTRL: "ctrl",
+  CONTROL: "ctrl",
+  SHIFT: "shift",
+  ALT: "alt",
+  OPTION: "alt",
+  CMD: "super",
+  COMMAND: "super",
+  META: "super",
+  ENTER: "Return",
+  RETURN: "Return",
+  ESC: "Escape",
+  ESCAPE: "Escape",
+  TAB: "Tab",
+  SPACE: "space",
+  BACKSPACE: "BackSpace",
+  DEL: "Delete",
+  DELETE: "Delete",
+  HOME: "Home",
+  END: "End",
+  PAGEUP: "Page_Up",
+  PAGEDOWN: "Page_Down",
+  UP: "Up",
+  DOWN: "Down",
+  LEFT: "Left",
+  RIGHT: "Right",
+  ARROWUP: "Up",
+  ARROWDOWN: "Down",
+  ARROWLEFT: "Left",
+  ARROWRIGHT: "Right",
+};
+const keys = (list: readonly string[] | null | undefined) =>
+  list?.length
+    ? list
+        .map(
+          (key) =>
+            keyNames[key.toUpperCase()] ??
+            (key.length === 1 ? key.toLowerCase() : key),
+        )
+        .join("+")
+    : undefined;
+const at = (x: number, y: number) =>
+  [Math.max(0, Math.round(x)), Math.max(0, Math.round(y))] as const;
+const modifiers = (list: readonly string[] | null | undefined) => {
+  const text = keys(list);
+  return text ? { text } : {};
+};
+function computerActions(item: ResponseComputerToolCall) {
+  const list = item.actions ?? (item.action ? [item.action] : []);
+  return list.flatMap((action): Record<string, unknown>[] => {
+    switch (action.type) {
+      case "click":
+        return action.button === "back" || action.button === "forward"
+          ? [
+              {
+                action: "key",
+                text: `alt+${action.button === "back" ? "Left" : "Right"}`,
+              },
+            ]
+          : [
+              {
+                action: {
+                  left: "left_click",
+                  right: "right_click",
+                  wheel: "middle_click",
+                }[action.button],
+                coordinate: at(action.x, action.y),
+                ...modifiers(action.keys),
+              },
+            ];
+      case "double_click":
+        return [
+          {
+            action: "double_click",
+            coordinate: at(action.x, action.y),
+            ...modifiers(action.keys),
+          },
+        ];
+      case "drag": {
+        const first = action.path[0];
+        const last = action.path.at(-1);
+        return first && last
+          ? [
+              {
+                action: "left_click_drag",
+                start_coordinate: at(first.x, first.y),
+                coordinate: at(last.x, last.y),
+              },
+            ]
+          : [];
+      }
+      case "move":
+        return [{ action: "mouse_move", coordinate: at(action.x, action.y) }];
+      case "scroll": {
+        const vertical = Math.abs(action.scroll_y) >= Math.abs(action.scroll_x);
+        const delta = vertical ? action.scroll_y : action.scroll_x;
+        return delta
+          ? [
+              {
+                action: "scroll",
+                coordinate: at(action.x, action.y),
+                scroll_direction: vertical
+                  ? delta > 0
+                    ? "down"
+                    : "up"
+                  : delta > 0
+                    ? "right"
+                    : "left",
+                scroll_amount: Math.min(
+                  100,
+                  Math.max(1, Math.round(Math.abs(delta) / 100)),
+                ),
+                ...modifiers(action.keys),
+              },
+            ]
+          : [];
+      }
+      case "keypress":
+        return [{ action: "key", text: keys(action.keys) }];
+      case "type":
+        return [{ action: "type", text: action.text }];
+      case "wait":
+        return [{ action: "wait", duration: 1 }];
+      case "screenshot":
+        return [];
+    }
+  });
+}
+
+function computerOutput(
+  turn: Extract<Turn, { role: "tool" }>,
+  item: ComputerItem,
+): ResponseInputItem[] {
+  const parts = typeof turn.content === "string" ? [] : turn.content;
+  const image = parts.filter((part) => part.type === "image").at(-1);
+  const text = contentText(
+    typeof turn.content === "string"
+      ? turn.content
+      : parts.filter((part) => part.type === "text"),
+  );
+  const acknowledged =
+    image && !computerDenied(turn.content)
+      ? item.pending_safety_checks
+      : undefined;
+  return [
+    {
+      type: "computer_call_output",
+      call_id: turn.toolCallId,
+      output: {
+        type: "computer_screenshot",
+        image_url: image
+          ? `data:${image.mimeType};base64,${image.data}`
+          : blank,
+      },
+      ...(acknowledged?.length && { acknowledged_safety_checks: acknowledged }),
+    },
+    ...(text ? [{ role: "user" as const, content: text }] : []),
+  ];
+}
+
+function toItems(
+  turn: Turn,
+  name: string,
+  computer: string | undefined,
+  calls: Map<string, ComputerItem>,
+): ResponseInputItem[] {
   switch (turn.role) {
     case "user":
       return [{ role: "user", content: inputOf(turn.content) }];
@@ -50,6 +234,10 @@ function toItems(turn: Turn, name: string): ResponseInputItem[] {
           providerMetadata.data["api"] !== "responses")
       )
         throw new Error("Provider metadata mismatch");
+      const stored = computerItems.parse(
+        providerMetadata?.data["computerCalls"] ?? [],
+      );
+      let next = 0;
       return [
         ...(reasoningItems.parse(
           providerMetadata?.data["reasoning"] ?? [],
@@ -60,15 +248,23 @@ function toItems(turn: Turn, name: string): ResponseInputItem[] {
         ...(turn.content
           ? [{ role: "assistant" as const, content: turn.content }]
           : []),
-        ...turn.toolCalls.map((call) => ({
-          type: "function_call" as const,
-          call_id: call.id,
-          name: call.name,
-          arguments: argumentsJson(call.args),
-        })),
+        ...turn.toolCalls.map((call): ResponseInputItem => {
+          const item = call.name === computer ? stored[next++] : undefined;
+          if (!item)
+            return {
+              type: "function_call",
+              call_id: call.id,
+              name: call.name,
+              arguments: argumentsJson(call.args),
+            };
+          calls.set(call.id, item);
+          return { ...item, call_id: call.id } as unknown as ResponseInputItem;
+        }),
       ];
     }
-    case "tool":
+    case "tool": {
+      const item = calls.get(turn.toolCallId);
+      if (item) return computerOutput(turn, item);
       return [
         {
           type: "function_call_output",
@@ -76,10 +272,15 @@ function toItems(turn: Turn, name: string): ResponseInputItem[] {
           output: contentText(turn.content),
         },
       ];
+    }
   }
 }
 
-function toProviderResult(response: Response, name: string): ProviderResult {
+function toProviderResult(
+  response: Response,
+  name: string,
+  computer?: string,
+): ProviderResult {
   if (response.status === "failed" || response.status === "cancelled")
     throw new Error(response.error?.message ?? "Model response failed");
   const reasoning = response.output.filter((item) => item.type === "reasoning");
@@ -101,6 +302,9 @@ function toProviderResult(response: Response, name: string): ProviderResult {
         : [],
     ),
   );
+  const computerCalls = computer
+    ? response.output.filter((item) => item.type === "computer_call")
+    : [];
   const reason = response.incomplete_details?.reason;
   const { usage } = response;
   const result = toResult({
@@ -110,7 +314,22 @@ function toProviderResult(response: Response, name: string): ProviderResult {
     calls: response.output.flatMap((item) =>
       item.type === "function_call"
         ? [{ id: item.call_id, name: item.name, arguments: item.arguments }]
-        : [],
+        : computer && item.type === "computer_call"
+          ? [
+              {
+                id: item.call_id,
+                name: computer,
+                arguments: JSON.stringify({
+                  actions: computerActions(item),
+                  ...(item.pending_safety_checks.length && {
+                    confirm: item.pending_safety_checks
+                      .map((check) => check.message ?? check.code ?? check.id)
+                      .join("; "),
+                  }),
+                }),
+              },
+            ]
+          : [],
     ),
     finish:
       response.status === "incomplete"
@@ -133,13 +352,14 @@ function toProviderResult(response: Response, name: string): ProviderResult {
       result.usage && {
         usage: { ...result.usage, serverToolCalls: serverCalls.length },
       }),
-    ...((reasoning.length || serverCalls.length) && {
+    ...((reasoning.length || serverCalls.length || computerCalls.length) && {
       providerMetadata: {
         provider: name,
         data: {
           api: "responses",
           ...(reasoning.length && { reasoning }),
           ...(serverCalls.length && { serverItems: serverCalls }),
+          ...(computerCalls.length && { computerCalls }),
           ...(sources.length && { sources }),
         },
       },
@@ -155,14 +375,19 @@ export function nativeOpenAIResponsesAdapter(
     request: ProviderRequest,
   ): ResponseCreateParamsNonStreaming => {
     request.signal.throwIfAborted();
+    const computer = computerSpec(settings.model, request.tools);
+    const calls = new Map<string, ComputerItem>();
     const tools: Tool[] = [
-      ...request.tools.map((tool) => ({
-        type: "function" as const,
-        name: tool.name,
-        description: tool.description,
-        parameters: tool.parameters,
-        strict: false,
-      })),
+      ...(computer ? [{ type: "computer" as const }] : []),
+      ...request.tools
+        .filter((tool) => tool !== computer)
+        .map((tool) => ({
+          type: "function" as const,
+          name: tool.name,
+          description: tool.description,
+          parameters: tool.parameters,
+          strict: false,
+        })),
       ...(settings.serverTools ?? []).map((name): Tool =>
         name === "web_search"
           ? {
@@ -184,8 +409,9 @@ export function nativeOpenAIResponsesAdapter(
       instructions: request.system,
       input: withTrailingImages<ResponseInputItem[]>(
         request.messages,
-        (turn) => toItems(turn, settings.name),
+        (turn) => toItems(turn, settings.name, computer?.name, calls),
         (images) => [{ role: "user", content: inputOf(images) }],
+        (turn) => turn.role === "tool" && calls.has(turn.toolCallId),
       ).flat(),
       store: false,
       include: [
@@ -219,7 +445,11 @@ export function nativeOpenAIResponsesAdapter(
         signal: request.signal,
       });
       request.signal.throwIfAborted();
-      return toProviderResult(response, settings.name);
+      return toProviderResult(
+        response,
+        settings.name,
+        computerSpec(settings.model, request.tools)?.name,
+      );
     },
     async *stream(request) {
       const events = await client.responses.create(
@@ -239,7 +469,11 @@ export function nativeOpenAIResponsesAdapter(
       }
       request.signal.throwIfAborted();
       if (!final) throw new Error("Empty model stream");
-      return toProviderResult(final, settings.name);
+      return toProviderResult(
+        final,
+        settings.name,
+        computerSpec(settings.model, request.tools)?.name,
+      );
     },
   };
 }

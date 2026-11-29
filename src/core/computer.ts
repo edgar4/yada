@@ -116,10 +116,31 @@ const fit = (size: Size, maxLongEdge: number): Size => {
 const toolError = (error: string, message: string) =>
   JSON.stringify({ error, message });
 
-async function approve(action: ComputerAction, run: ToolRun | undefined) {
+const batchSchema = z.object({
+  actions: z.array(z.unknown()).min(1),
+  confirm: z.string().optional(),
+});
+export const computerDenied = (content: Content) =>
+  typeof content !== "string" &&
+  content.some(
+    (part) => part.type === "text" && part.text.startsWith('{"error":"denied"'),
+  );
+
+function parse(args: unknown) {
+  const parsed = actionSchema.safeParse(args);
+  if (!parsed.success)
+    throw new InvalidArguments(
+      parsed.error.issues
+        .map((issue) => `${issue.path.join(".") || "(root)"}: ${issue.message}`)
+        .join("; "),
+    );
+  return parsed.data;
+}
+
+async function approve(message: string, run: ToolRun | undefined) {
   if (!run?.ask) return "Approval is not available in this run.";
   const answer = await run.ask({
-    message: `Allow the computer action ${JSON.stringify(action)}?`,
+    message,
     requestedSchema: { type: "object", properties: {} },
   });
   if ("approvalId" in answer) throw new Suspended(answer);
@@ -180,97 +201,133 @@ export function computerTool(options: {
     },
     authorize: options.authorize,
     async execute(args, _identity, signal, run): Promise<Content> {
-      const parsed = actionSchema.safeParse(args);
-      if (!parsed.success)
-        throw new InvalidArguments(
-          parsed.error.issues
-            .map(
-              (issue) =>
-                `${issue.path.join(".") || "(root)"}: ${issue.message}`,
+      const batch = batchSchema.safeParse(args);
+      if (!batch.success) return perform(parse(args), signal, run, false);
+      const { actions: list, confirm } = batch.data;
+      let error: string | undefined;
+      try {
+        const asking = mode === "ask" || confirm !== undefined;
+        const refused = asking
+          ? await approve(
+              `Allow the computer actions ${JSON.stringify(list)}?${confirm ? ` ${confirm}` : ""}`,
+              run,
             )
-            .join("; "),
-        );
-      const action = parsed.data;
-      if (!available.includes(action.action))
-        throw new InvalidArguments(
-          `action: "${action.action}" is not available`,
-        );
-      const screen = await computer.size(signal);
-      const image = fit(screen, maxLongEdge);
-      const scale = (value: number, from: number, to: number) =>
-        Math.round((value * to) / from);
-      const toScreen = ([x, y]: Point): Point => {
-        if (x >= image.width || y >= image.height)
-          throw new InvalidArguments(
-            `[${String(x)}, ${String(y)}] is outside the ${String(image.width)}x${String(image.height)} screenshot`,
-          );
-        return [
-          Math.min(screen.width - 1, scale(x, image.width, screen.width)),
-          Math.min(screen.height - 1, scale(y, image.height, screen.height)),
-        ];
-      };
-      switch (action.action) {
-        case "screenshot":
-          return [await computer.screenshot(image, signal)];
-        case "zoom": {
-          const [x0, y0, x1, y1] = action.region;
-          if (x1 <= x0 || y1 <= y0 || x1 > image.width || y1 > image.height)
-            throw new InvalidArguments(
-              `region: must lie inside the ${String(image.width)}x${String(image.height)} screenshot with x1 > x0 and y1 > y0`,
-            );
-          const area: Region = [
-            scale(x0, image.width, screen.width),
-            scale(y0, image.height, screen.height),
-            scale(x1, image.width, screen.width),
-            scale(y1, image.height, screen.height),
-          ];
-          const size = fit(
-            { width: area[2] - area[0], height: area[3] - area[1] },
-            maxLongEdge,
-          );
-          return [
-            await (computer.zoom?.(area, size, signal) as Promise<Screenshot>),
-          ];
-        }
-        case "cursor_position": {
-          const [x, y] = await (computer.cursorPosition?.(
-            signal,
-          ) as Promise<Point>);
-          return JSON.stringify([
-            scale(x, screen.width, image.width),
-            scale(y, screen.height, image.height),
-          ]);
-        }
-        case "wait":
-          await abortable(
-            () =>
-              new Promise((resolve) =>
-                setTimeout(resolve, action.duration * 1000),
-              ),
-            signal,
-          );
-          return "OK";
-        default: {
-          const mapped = {
-            ...action,
-            ...("coordinate" in action && action.coordinate
-              ? { coordinate: toScreen(action.coordinate) }
-              : {}),
-            ...("start_coordinate" in action
-              ? { start_coordinate: toScreen(action.start_coordinate) }
-              : {}),
-          } as ScreenAction;
-          if (mode === "ask") {
-            const refused = await approve(action, run);
-            if (refused) {
-              run?.fail?.();
-              return toolError("denied", refused);
-            }
+          : undefined;
+        if (refused) error = toolError("denied", refused);
+        for (const item of refused ? [] : list) {
+          const result = await perform(parse(item), signal, run, true);
+          if (typeof result === "string" && result.startsWith('{"error"')) {
+            error = result;
+            break;
           }
-          await computer.act(mapped, signal);
-          return "OK";
         }
+      } catch (failure) {
+        if (failure instanceof Suspended) throw failure;
+        signal.throwIfAborted();
+        error =
+          failure instanceof InvalidArguments
+            ? toolError("invalid_arguments", failure.message)
+            : toolError("tool_failed", "The action failed");
       }
+      if (error) run?.fail?.();
+      const shot = (await perform(
+        { action: "screenshot" },
+        signal,
+        run,
+        true,
+      )) as ContentPart[];
+      return [
+        ...(error ? [{ type: "text" as const, text: error }] : []),
+        ...shot,
+      ];
     },
   };
+  async function perform(
+    action: ComputerAction,
+    signal: AbortSignal,
+    run: ToolRun | undefined,
+    approved: boolean,
+  ): Promise<Content> {
+    if (!available.includes(action.action))
+      throw new InvalidArguments(`action: "${action.action}" is not available`);
+    const screen = await computer.size(signal);
+    const image = fit(screen, maxLongEdge);
+    const scale = (value: number, from: number, to: number) =>
+      Math.round((value * to) / from);
+    const toScreen = ([x, y]: Point): Point => {
+      if (x >= image.width || y >= image.height)
+        throw new InvalidArguments(
+          `[${String(x)}, ${String(y)}] is outside the ${String(image.width)}x${String(image.height)} screenshot`,
+        );
+      return [
+        Math.min(screen.width - 1, scale(x, image.width, screen.width)),
+        Math.min(screen.height - 1, scale(y, image.height, screen.height)),
+      ];
+    };
+    switch (action.action) {
+      case "screenshot":
+        return [await computer.screenshot(image, signal)];
+      case "zoom": {
+        const [x0, y0, x1, y1] = action.region;
+        if (x1 <= x0 || y1 <= y0 || x1 > image.width || y1 > image.height)
+          throw new InvalidArguments(
+            `region: must lie inside the ${String(image.width)}x${String(image.height)} screenshot with x1 > x0 and y1 > y0`,
+          );
+        const area: Region = [
+          scale(x0, image.width, screen.width),
+          scale(y0, image.height, screen.height),
+          scale(x1, image.width, screen.width),
+          scale(y1, image.height, screen.height),
+        ];
+        const size = fit(
+          { width: area[2] - area[0], height: area[3] - area[1] },
+          maxLongEdge,
+        );
+        return [
+          await (computer.zoom?.(area, size, signal) as Promise<Screenshot>),
+        ];
+      }
+      case "cursor_position": {
+        const [x, y] = await (computer.cursorPosition?.(
+          signal,
+        ) as Promise<Point>);
+        return JSON.stringify([
+          scale(x, screen.width, image.width),
+          scale(y, screen.height, image.height),
+        ]);
+      }
+      case "wait":
+        await abortable(
+          () =>
+            new Promise((resolve) =>
+              setTimeout(resolve, action.duration * 1000),
+            ),
+          signal,
+        );
+        return "OK";
+      default: {
+        const mapped = {
+          ...action,
+          ...("coordinate" in action && action.coordinate
+            ? { coordinate: toScreen(action.coordinate) }
+            : {}),
+          ...("start_coordinate" in action
+            ? { start_coordinate: toScreen(action.start_coordinate) }
+            : {}),
+        } as ScreenAction;
+        if (mode === "ask" && !approved) {
+          const refused = await approve(
+            `Allow the computer action ${JSON.stringify(action)}?`,
+            run,
+          );
+          if (refused) {
+            run?.fail?.();
+            return toolError("denied", refused);
+          }
+        }
+        await computer.act(mapped, signal);
+        return "OK";
+      }
+    }
+  }
 }

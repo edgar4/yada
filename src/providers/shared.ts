@@ -23,6 +23,7 @@ export function withTrailingImages<M>(
   turns: readonly Turn[],
   convert: (turn: Turn) => M,
   imageMessage: (images: ContentPart[]) => M,
+  skip?: (turn: Turn) => boolean,
 ): M[] {
   const messages: M[] = [];
   let images: ContentPart[] = [];
@@ -33,7 +34,11 @@ export function withTrailingImages<M>(
   for (const turn of turns) {
     if (turn.role !== "tool") flush();
     messages.push(convert(turn));
-    if (turn.role === "tool" && typeof turn.content !== "string")
+    if (
+      turn.role === "tool" &&
+      typeof turn.content !== "string" &&
+      !skip?.(turn)
+    )
       images.push(...turn.content.filter((part) => part.type === "image"));
   }
   flush();
