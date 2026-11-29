@@ -8,9 +8,10 @@ import {
   parseTolerant,
   quarantineScope,
 } from "./jobs.js";
-import { conversationKey, retiredKey } from "./conversations.js";
+import { conversationKey, eventKey, retiredKey } from "./conversations.js";
 import { actionSchema, eraseGrants, runTree } from "./actions.js";
 import { isRetryable, type recordStore } from "./records.js";
+import { outboxKey } from "./outbox.js";
 import { memoryKey } from "./memory.js";
 import { createRunStore } from "./runs.js";
 import { createOAuthStore } from "./oauth.js";
@@ -147,6 +148,15 @@ export function createRetention(records: ReturnType<typeof recordStore>) {
         planned?.revision ?? 0,
       );
       for (const runId of runIds) {
+        await records.removeScope(
+          "event",
+          eventKey(
+            identity,
+            id,
+            z.array(z.string()).parse(JSON.parse(runId)).at(-1) ?? "",
+            0,
+          ),
+        );
         const tree = await resolvedActions(identity, runId);
         for (const actionKey of tree.keys) await records.remove(actionKey);
         for (const id of tree.runIds)
@@ -154,6 +164,10 @@ export function createRetention(records: ReturnType<typeof recordStore>) {
       }
       for (const tombstone of tombstones) await records.remove(tombstone);
       await eraseGrants(records, identity, id);
+      await records.removeScope(
+        "outbox",
+        outboxKey({ identity, conversationId: id, runId: "", type: "" }),
+      );
       await records.removeScope(
         "quarantine",
         quarantineScope(records.rowId(key)),

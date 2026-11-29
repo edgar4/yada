@@ -99,6 +99,10 @@ export type WidgetEventMap = {
   "yada-approval-decided": WidgetApprovalDecidedDetail;
   "yada-error": WidgetErrorDetail;
 };
+export type Emit = <K extends keyof WidgetEventMap>(
+  type: K,
+  detail: WidgetEventMap[K],
+) => void;
 export interface YadaWidget extends HTMLElement {
   configure(options: WidgetOptions): void;
   resume(runId: string): Promise<void>;

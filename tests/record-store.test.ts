@@ -2,7 +2,10 @@ import { describe, expect, it } from "vitest";
 import { drivers, storageFixture } from "./helpers/storage.js";
 import { openDatabase } from "../src/storage/database.js";
 import { recordStore } from "../src/storage/records.js";
-import { conversationKey } from "../src/storage/conversations.js";
+import {
+  conversationKey,
+  eventKey as eventKeyOf,
+} from "../src/storage/conversations.js";
 
 const input = (id: string) => ({ id, profileId: "p", input: `Hi ${id}` });
 
@@ -84,13 +87,14 @@ describe.each(drivers)("job integrity on %s", (driver) => {
     const key = conversationKey(s.identity, "chat");
     await raw(s, async (records) => {
       const row = await records.read(key);
-      const state = row?.value as {
-        jobs: { events: Record<string, unknown>[] }[];
-      };
+      const state = row?.value as { jobs: object[] };
       Object.assign(state, { newer: true });
       Object.assign(state.jobs[0] as object, { traceId: "t" });
-      Object.assign(state.jobs[0]?.events[0] as object, { shard: 3 });
       await records.write(key, state, row?.revision ?? 0, true);
+      const eventKey = eventKeyOf(s.identity, "chat", "a", 1);
+      const event = await records.read(eventKey);
+      Object.assign((event?.value as { event: object }).event, { shard: 3 });
+      await records.write(eventKey, event?.value, event?.revision ?? 0);
     });
     expect((await jobs.load(s.identity, "chat", "a"))?.status).toBe("queued");
     const pending = await jobs.pending();

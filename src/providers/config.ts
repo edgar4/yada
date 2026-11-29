@@ -63,6 +63,7 @@ const envNames: Record<string, string> = {
   temperature: "YADA_LLM_TEMPERATURE",
   maxRetries: "YADA_LLM_MAX_RETRIES",
   timeoutMs: "YADA_LLM_TIMEOUT_MS",
+  webSearch: "YADA_LLM_WEB_SEARCH_MAX_USES or YADA_LLM_WEB_SEARCH_DOMAINS",
   "webSearch.maxUses": "YADA_LLM_WEB_SEARCH_MAX_USES",
   "webSearch.allowedDomains": "YADA_LLM_WEB_SEARCH_DOMAINS",
 };

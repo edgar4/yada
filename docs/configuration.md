@@ -102,7 +102,7 @@ All providers accept these optional settings. `baseUrl` must be an `http(s)` URL
 
 ## Model settings
 
-Every provider accepts the same settings. Yada maps each one to the provider's own parameter and ignores it where the provider has no equivalent, so switching providers never needs a config change.
+Yada maps each setting to the provider's own parameter and ignores it where the provider has no equivalent. DeepSeek is the exception: it rejects `effort`, `thinkingDisplay`, `promptCache`, `serverTools` and `webSearch` with an error naming the env var.
 
 | Setting (code / env)                    | Values                               | Default                                            | Anthropic              | OpenAI             | Gemini                       | DeepSeek, local, compatible |
 | --------------------------------------- | ------------------------------------ | -------------------------------------------------- | ---------------------- | ------------------ | ---------------------------- | --------------------------- |

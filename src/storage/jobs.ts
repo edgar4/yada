@@ -18,6 +18,7 @@ import {
 } from "../service/contracts.js";
 import {
   conversationKey,
+  eventKey,
   retiredKey,
   identitySchema,
   messageSchema,
@@ -25,14 +26,17 @@ import {
   withSummary,
   type ConversationSummary,
 } from "./conversations.js";
+import { enqueue, type OutboxInput } from "./outbox.js";
 import type { recordStore } from "./records.js";
 import { withRunLease, RunLeaseError, type RunOwnership } from "./runs.js";
-const storedJobSchema = jobSchema.omit({ history: true }).extend({
+const storedJobSchema = jobSchema.omit({ history: true, events: true }).extend({
+  events: z.array(eventSchema).default([]),
   history: jobSchema.shape.history.optional(),
   historyLength: z.number().int().nonnegative().optional(),
   quota: quotaSnapshotSchema.optional(),
 });
 type StoredJob = z.infer<typeof storedJobSchema>;
+const eventRecordSchema = z.object({ key: z.string(), event: eventSchema });
 const keptTerminalJobs = 20;
 const maxLoaded = 256;
 export const conversationStateSchema = z.object({
@@ -221,22 +225,21 @@ export function createJobStore(
         ? { identity, id, messages: value ?? [], jobs: [] }
         : value,
     );
-  const jobIn = (
-    value: unknown,
-    identity: Identity,
-    conversationId: string,
-    id: string,
-  ) => {
-    const state = stateFrom(value, identity, conversationId);
+  const jobIn = (state: ConversationState, id: string) => {
     const job = state.jobs.find((item) => item.id === id);
     if (!job) throw new HttpError(404, "Run not found");
-    return { state, job };
+    return job;
   };
-  const view = (state: ConversationState, job: StoredJob): Job => {
+  const view = (
+    state: ConversationState,
+    job: StoredJob,
+    events: RunEvent[],
+  ): Job => {
     const { historyLength = 0, ...rest } = job;
     delete rest.quota;
     return {
       ...rest,
+      events,
       history: job.history ?? state.messages.slice(0, historyLength),
     };
   };
@@ -245,32 +248,130 @@ export function createJobStore(
     result: T,
     retired: readonly string[] = [],
     unchanged = false,
+    outbox?: OutboxInput,
   ) => ({
     value: state,
     result,
     active: state.jobs.some((job) => !isTerminal(job.status)),
     retired,
     unchanged,
+    outbox,
   });
   const retire = (state: ConversationState, removed: readonly StoredJob[]) => {
-    if (!removed.length) return [];
-    const ids = [...state.retiredRuns, ...removed.map((job) => job.id)];
-    state.retiredRuns = [];
     state.jobs = state.jobs.filter((job) => !removed.includes(job));
-    return ids;
+    return removed.map((job) => job.id);
+  };
+  const eventCache = new Map<string, RunEvent[]>();
+  const eventsOf = async (
+    reader: ReturnType<typeof recordStore>,
+    identity: Identity,
+    conversationId: string,
+    runId: string,
+    embedded: readonly RunEvent[],
+  ) => {
+    const scope = eventKey(identity, conversationId, runId, 0);
+    const events = embedded.length
+      ? [...embedded]
+      : [...(eventCache.get(scope) ?? [])];
+    const parse = (value: unknown) => {
+      try {
+        return parseTolerant(eventRecordSchema, value).event;
+      } catch (error) {
+        if (error instanceof z.ZodError) return undefined;
+        throw error;
+      }
+    };
+    if (!events.length) {
+      const found = new Map<number, RunEvent>();
+      for (let after = ""; ;) {
+        const rows = await reader.scan("event", after, 500, undefined, scope);
+        for (const row of rows) {
+          const event = parse(row.value);
+          if (event) found.set(event.sequence, event);
+        }
+        if (rows.length < 500) break;
+        after = rows.at(-1)?.id ?? "";
+      }
+      for (let next = found.get(1); next; next = found.get(next.sequence + 1))
+        events.push(next);
+    }
+    for (;;) {
+      const record = await reader.read(
+        eventKey(identity, conversationId, runId, events.length + 1),
+      );
+      if (!record) break;
+      events.push(
+        parse(record.value) ?? {
+          version: 1,
+          sequence: events.length + 1,
+          type: "progress",
+          at: 0,
+        },
+      );
+    }
+    if (!embedded.length) {
+      eventCache.delete(scope);
+      eventCache.set(scope, [...events]);
+      for (const oldest of eventCache.keys()) {
+        if (eventCache.size <= maxLoaded) break;
+        eventCache.delete(oldest);
+      }
+    }
+    return events;
+  };
+  const persistEvents = async (
+    tx: ReturnType<typeof recordStore>,
+    identity: Identity,
+    conversationId: string,
+    runId: string,
+    events: readonly RunEvent[],
+  ) => {
+    for (const event of events) {
+      const key = eventKey(identity, conversationId, runId, event.sequence);
+      await tx.write(key, { key, event }, 0);
+    }
+  };
+  const commit = async (
+    tx: ReturnType<typeof recordStore>,
+    identity: Identity,
+    conversationId: string,
+    state: ConversationState,
+    retired: readonly string[],
+  ) => {
+    for (const job of state.jobs)
+      for (const event of job.events) {
+        const key = eventKey(identity, conversationId, job.id, event.sequence);
+        if (!(await tx.read(key))) await tx.write(key, { key, event }, 0);
+      }
+    for (const runId of [...retired, ...state.retiredRuns]) {
+      const tombstone = retiredKey(identity, conversationId, runId);
+      if (!(await tx.read(tombstone)))
+        await tx.write(tombstone, { key: tombstone }, 0);
+    }
+    for (const runId of retired)
+      await tx.removeScope(
+        "event",
+        eventKey(identity, conversationId, runId, 0),
+      );
+    return {
+      ...state,
+      retiredRuns: [],
+      jobs: state.jobs.map((job) => ({ ...job, events: [] })),
+    };
   };
   const append = (
     job: StoredJob,
+    events: RunEvent[],
     event: Omit<RunEvent, "version" | "sequence" | "at">,
   ) => {
-    const previous = job.events.at(-1);
+    const previous = events.at(-1);
     const status = isJobStatus(event.type) ? event.type : undefined;
     const now = Date.now();
     const stamp = () =>
       `${job.status}:${String(Math.max(job.availableAt, now))}`;
     const before = stamp();
-    job.updatedAt = now;
     if (status) {
+      job.updatedAt = now;
       job.status = status;
       job.availableAt =
         event.type === "awaiting_approval"
@@ -286,24 +387,24 @@ export function createJobStore(
     )
       return before !== stamp();
     if (
-      job.events.length >= 1000 &&
+      events.length >= 1000 &&
       !isTerminal(event.type) &&
       event.type !== "awaiting_approval" &&
       !(
         event.approvalId &&
-        !job.events.some((item) => item.approvalId === event.approvalId)
+        !events.some((item) => item.approvalId === event.approvalId)
       )
     )
       return before !== stamp();
-    job.events.push(
+    events.push(
       eventSchema.parse({
         ...event,
         version: 1,
-        sequence: job.events.length + 1,
-        at: job.updatedAt,
+        sequence: events.length + 1,
+        at: now,
       }),
     );
-    return true;
+    return status !== undefined;
   };
   const loaded = new Map<string, { stamp: string; job: Job | undefined }>();
   const unreported: { error: Error; report: QuarantineReport }[] = [];
@@ -364,7 +465,6 @@ export function createJobStore(
     for (const job of state.jobs) {
       if (isTerminal(job.status)) continue;
       job.cancelRequested = true;
-      append(job, { type: "failed", code: "corrupt_record" });
       job.outcome = { status: "failed", code: "corrupt_record" };
       state.messages.push(
         { role: "user", content: job.input },
@@ -387,12 +487,26 @@ export function createJobStore(
       }
       await keepCopy(tx, tx.rowId(key), record.revision, record.value, error);
       const { state, failed } = salvage(record.value, identity, id);
+      for (const job of failed) {
+        const events = await eventsOf(tx, identity, id, job.id, job.events);
+        const initial = events.length;
+        append(job, events, { type: "failed", code: "corrupt_record" });
+        await persistEvents(tx, identity, id, job.id, events.slice(initial));
+      }
       await tx.write(
         key,
-        state,
+        await commit(tx, identity, id, state, []),
         record.revision,
         state.jobs.some((job) => !isTerminal(job.status)),
       );
+      for (const job of failed)
+        await enqueue(tx, {
+          identity,
+          conversationId: id,
+          runId: job.id,
+          type: "failed",
+          ...(job.quota ? { quota: job.quota } : {}),
+        });
       return {
         identity,
         conversationId: id,
@@ -437,7 +551,10 @@ export function createJobStore(
     conversationId: string,
     id: string,
     lease: RunOwnership | undefined,
-    change: (value: unknown) => ReturnType<typeof finish<T>>,
+    change: (
+      state: ConversationState,
+      events: RunEvent[],
+    ) => ReturnType<typeof finish<T>>,
   ) => {
     const key = conversationKey(identity, conversationId);
     const run = async (
@@ -445,14 +562,27 @@ export function createJobStore(
       assertOwned = () => {},
     ) => {
       const conversation = await tx.read(key);
-      const next = change(conversation?.value);
+      const state = stateFrom(conversation?.value, identity, conversationId);
+      const job = state.jobs.find((item) => item.id === id);
+      const events = job
+        ? await eventsOf(tx, identity, conversationId, id, job.events)
+        : [];
+      const initial = events.length;
+      const next = change(state, events);
       assertOwned();
-      if (next.unchanged) return next.result;
-      await tx.write(key, next.value, conversation?.revision ?? 0, next.active);
-      for (const runId of next.retired) {
-        const tombstone = retiredKey(identity, conversationId, runId);
-        await tx.write(tombstone, { key: tombstone }, 0);
-      }
+      const value = next.unchanged
+        ? undefined
+        : await commit(tx, identity, conversationId, state, next.retired);
+      await persistEvents(
+        tx,
+        identity,
+        conversationId,
+        id,
+        events.slice(initial),
+      );
+      if (value)
+        await tx.write(key, value, conversation?.revision ?? 0, next.active);
+      if (next.outbox) await enqueue(tx, next.outbox);
       return next.result;
     };
     if (!lease) return records.transact((tx) => run(tx));
@@ -470,12 +600,12 @@ export function createJobStore(
     turns,
     summary,
   ) =>
-    mutateJob(identity, conversationId, id, lease, (value) => {
-      const { state, job } = jobIn(value, identity, conversationId, id);
-      if (isTerminal(job.status))
-        return finish(state, view(state, job), [], true);
+    mutateJob(identity, conversationId, id, lease, (state, events) => {
+      const job = jobIn(state, id);
+      if (isTerminal(job.status) || isTerminal(events.at(-1)?.type ?? ""))
+        return finish(state, view(state, job, events), [], true);
       let retired: string[] = [];
-      const changed = append(job, event);
+      const changed = append(job, events, event);
       if (outcome) {
         if (outcome.status !== event.type)
           throw new Error("Outcome status mismatch");
@@ -507,7 +637,23 @@ export function createJobStore(
             .slice(0, -keptTerminalJobs),
         );
       }
-      return finish(state, view(state, job), retired, !changed && !outcome);
+      return finish(
+        state,
+        view(state, job, events),
+        retired,
+        !changed && !outcome,
+        changed &&
+          (isTerminal(event.type) || event.type === "awaiting_approval")
+          ? {
+              identity,
+              conversationId,
+              runId: id,
+              type: event.type,
+              ...(event.approvalId ? { approvalId: event.approvalId } : {}),
+              ...(job.quota ? { quota: job.quota } : {}),
+            }
+          : undefined,
+      );
     });
   return {
     submit: async (identity, conversationId, input, settings) => {
@@ -530,7 +676,17 @@ export function createJobStore(
               existing.profileId !== parsed.profileId
             )
               throw new JobConflict();
-            return view(state, existing);
+            return view(
+              state,
+              existing,
+              await eventsOf(
+                tx,
+                identity,
+                conversationId,
+                existing.id,
+                existing.events,
+              ),
+            );
           }
           if (state.jobs.some((job) => !isTerminal(job.status)))
             throw new JobConflict();
@@ -547,10 +703,13 @@ export function createJobStore(
             events: [],
             ...(settings?.quota ? { quota: settings.quota } : {}),
           };
-          append(job, { type: "queued" });
+          const events: RunEvent[] = [];
+          append(job, events, { type: "queued" });
           state.jobs.push(job);
-          await tx.write(key, state, record?.revision ?? 0, true);
-          return view(state, job);
+          const value = await commit(tx, identity, conversationId, state, []);
+          await persistEvents(tx, identity, conversationId, job.id, events);
+          await tx.write(key, value, record?.revision ?? 0, true);
+          return view(state, job, events);
         });
       return attempt().catch(async (error: unknown) => {
         if (!(error instanceof z.ZodError)) throw error;
@@ -565,7 +724,7 @@ export function createJobStore(
         if (!record) return undefined;
         const state = stateFrom(record.value, identity, conversationId);
         const job = state.jobs.find((item) => item.id === id);
-        return job && view(state, job);
+        return job && view(state, job, job.events);
       };
       const cacheKey = JSON.stringify([key, id]);
       const stamp = await records.stamp(key);
@@ -574,24 +733,38 @@ export function createJobStore(
         return undefined;
       }
       const hit = loaded.get(cacheKey);
-      if (hit?.stamp === stamp) return hit.job && structuredClone(hit.job);
-      const job = await read().catch(async (error: unknown) => {
-        if (!(error instanceof z.ZodError)) throw error;
-        await repairAndReport(identity, conversationId, error);
-        return read();
-      });
-      loaded.delete(cacheKey);
-      loaded.set(cacheKey, { stamp, job: job && structuredClone(job) });
-      for (const oldest of loaded.keys()) {
-        if (loaded.size <= maxLoaded) break;
-        loaded.delete(oldest);
+      let job: Job | undefined;
+      if (hit?.stamp === stamp) job = hit.job;
+      else {
+        job = await read().catch(async (error: unknown) => {
+          if (!(error instanceof z.ZodError)) throw error;
+          await repairAndReport(identity, conversationId, error);
+          return read();
+        });
+        loaded.delete(cacheKey);
+        loaded.set(cacheKey, { stamp, job: job && structuredClone(job) });
+        for (const oldest of loaded.keys()) {
+          if (loaded.size <= maxLoaded) break;
+          loaded.delete(oldest);
+        }
       }
-      return job;
+      return (
+        job && {
+          ...structuredClone(job),
+          events: await eventsOf(
+            records,
+            identity,
+            conversationId,
+            id,
+            job.events,
+          ),
+        }
+      );
     },
     update: apply,
     steer: (identity, conversationId, id, message) =>
-      records.mutate(conversationKey(identity, conversationId), (value) => {
-        const { state, job } = jobIn(value, identity, conversationId, id);
+      mutateJob(identity, conversationId, id, undefined, (state, events) => {
+        const job = jobIn(state, id);
         const existing = job.steering.find((item) => item.id === message.id);
         if (existing) {
           if (JSON.stringify(existing.input) !== JSON.stringify(message.input))
@@ -600,24 +773,24 @@ export function createJobStore(
           if (isTerminal(job.status) || job.steering.length >= maxSteering)
             throw new JobConflict();
           job.steering.push({ ...message, consumed: false });
-          append(job, { type: "steering_received" });
+          append(job, events, { type: "steering_received" });
         }
-        return finish(state, view(state, job));
+        return finish(state, view(state, job, events));
       }),
     consumeSteering: (identity, conversationId, id, ids, lease) =>
-      mutateJob(identity, conversationId, id, lease, (value) => {
-        const { state, job } = jobIn(value, identity, conversationId, id);
+      mutateJob(identity, conversationId, id, lease, (state, events) => {
+        const job = jobIn(state, id);
         let changed = false;
         for (const item of job.steering)
           if (ids.includes(item.id) && !item.consumed) {
             item.consumed = true;
             changed = true;
           }
-        return finish(state, view(state, job), [], !changed);
+        return finish(state, view(state, job, events), [], !changed);
       }),
     retry: (identity, conversationId, id, lease) =>
-      mutateJob(identity, conversationId, id, lease, (value) => {
-        const { state, job } = jobIn(value, identity, conversationId, id);
+      mutateJob(identity, conversationId, id, lease, (state, events) => {
+        const job = jobIn(state, id);
         if (!isTerminal(job.status)) {
           job.attempts += 1;
           job.availableAt =
@@ -625,24 +798,22 @@ export function createJobStore(
             Math.min(2 ** job.attempts * 1000, 60_000) *
               (0.5 + Math.random() / 2);
         }
-        return finish(state, view(state, job));
+        return finish(state, view(state, job, events));
       }),
     resume: (identity, conversationId, id, approvalId) =>
-      records.mutate(conversationKey(identity, conversationId), (value) => {
-        const { state, job } = jobIn(value, identity, conversationId, id);
-        const waiting = awaitedApprovalId(job) === approvalId;
-        if (waiting) append(job, { type: "queued" });
+      mutateJob(identity, conversationId, id, undefined, (state, events) => {
+        const job = jobIn(state, id);
+        const waiting =
+          awaitedApprovalId({ status: job.status, events }) === approvalId;
+        if (waiting) append(job, events, { type: "queued" });
         return finish(state, waiting);
       }),
     async cancel(identity, conversationId, id) {
-      await records.mutate(
-        conversationKey(identity, conversationId),
-        (value) => {
-          const { state, job } = jobIn(value, identity, conversationId, id);
-          if (!isTerminal(job.status)) job.cancelRequested = true;
-          return finish(state, undefined);
-        },
-      );
+      await mutateJob(identity, conversationId, id, undefined, (state) => {
+        const job = jobIn(state, id);
+        if (!isTerminal(job.status)) job.cancelRequested = true;
+        return finish(state, undefined);
+      });
     },
     async pending(after = "", onCorrupt) {
       const rows = await records.scanReadable("conversation", after, 100, true);
@@ -680,7 +851,17 @@ export function createJobStore(
             jobs.push({
               identity: state.identity,
               conversationId: state.id,
-              job: view(state, job),
+              job: view(
+                state,
+                job,
+                await eventsOf(
+                  records,
+                  state.identity,
+                  state.id,
+                  job.id,
+                  job.events,
+                ),
+              ),
               ...(job.quota ? { quota: job.quota } : {}),
             });
       }
@@ -705,8 +886,7 @@ export function createJobStore(
       (await records.stamp(conversationKey(identity, conversationId))) ===
       undefined
         ? []
-        : mutateJob(identity, conversationId, "", undefined, (value) => {
-            const state = stateFrom(value, identity, conversationId);
+        : mutateJob(identity, conversationId, "", undefined, (state) => {
             const removed = state.jobs.filter(
               (job) => isTerminal(job.status) && job.updatedAt < before,
             );

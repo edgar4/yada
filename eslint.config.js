@@ -1,7 +1,15 @@
 import js from "@eslint/js";
 import ts from "typescript-eslint";
 export default ts.config(
-  { ignores: ["dist/**", "coverage/**", "work/**", "yada-branding/**"] },
+  {
+    ignores: [
+      "dist/**",
+      "coverage/**",
+      "work/**",
+      "yada-branding/**",
+      "scripts/bun.d.ts",
+    ],
+  },
   js.configs.recommended,
   ...ts.configs.strictTypeChecked,
   {

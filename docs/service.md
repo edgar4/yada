@@ -100,7 +100,7 @@ Quota is consumed only when a submission creates a new run; resends and 409 conf
 | ------ | ------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | GET    | `/v1/conversations?after&limit` | The caller's own conversations as `{ conversations: [{ id, updatedAt, status? }], next? }`, most recently updated first. Pass `next` as `after`; `limit` is 1 to 100 (default 50)                                     |
 | GET    | `/v1/conversations/{id}`        | `{ id, messages }` with user and assistant text (assistant entries carry `sources` when the answer cited any) and `{ role: "failure", code }` entries; summaries and tool turns are omitted. 404 if unknown or erased |
-| DELETE | `/v1/conversations/{id}`        | Erase via `eraseConversation`, including remembered approvals; 204. 404 if unknown; 409 while a run is unfinished                                                                                                     |
+| DELETE | `/v1/conversations/{id}`        | Erase via `storage.retention.eraseConversation(identity, id)`, including remembered approvals; 204. 404 if unknown; 409 while a run is unfinished                                                                     |
 
 Listing scans stored conversations, so it suits modest volumes per deployment.
 
@@ -108,7 +108,50 @@ Listing scans stored conversations, so it suits modest volumes per deployment.
 
 `GET /healthz` returns 200 and `GET /readyz` checks storage (503 when unavailable); both are served without authentication. Pass `onError(error, request)` to `createHandler` and `createNodeServer` to log unexpected failures (clients still receive a sanitized 503). `createNodeServer(handler, options)` sets `requestTimeoutMs` (30 s), `headersTimeoutMs` (15 s) and `keepAliveTimeoutMs` (65 s) and accepts `maxConnections`. `closeNodeServer(server, graceMs = 10000)` stops accepting connections, closes idle ones, lets in-flight requests finish, then closes the rest after the grace period.
 
-Pass `webhooks: { url, secret }` (secret at least 16 characters) to `createWorker` to receive `POST` JSON `{ type, conversationId, runId, status }` on `completed`, `failed`, `cancelled` and `awaiting_approval`. The `x-yada-timestamp` header is the send time in Unix seconds. The `x-yada-signature` header is `sha256=` plus the hex HMAC-SHA256 of `{timestamp}.{raw body}`. Receivers must recompute it and reject requests whose timestamp is older than a few minutes, which prevents replays. Each terminal or approval transition is announced once by the worker that performs it. Delivery is best effort and at least once: three attempts with backoff, a 5 s timeout, no redirects, never blocking the worker. Fetch run details through the API.
+Pass `webhooks: { url, secret }` (secret at least 16 characters) to `createWorker` to receive a `POST` with a JSON body `{ type, conversationId, runId, status }` on `completed`, `failed`, `cancelled` and `awaiting_approval`; `status` equals `type`. Each request carries these headers:
+
+- `x-yada-timestamp`: send time in Unix seconds.
+- `x-yada-signature`: `sha256=` plus the hex HMAC-SHA256, keyed with your secret, of `${x-yada-timestamp}.${rawBody}`.
+- `x-yada-delivery`: a stable ID per event, the same across retries.
+
+Verify the signature over the raw body before parsing it, and reject timestamps older than about 5 minutes to prevent replays. Dedupe on `x-yada-delivery`, since delivery is at least once.
+
+```ts
+import { createServer } from "node:http";
+import { createHmac, timingSafeEqual } from "node:crypto";
+
+const seen = new Set<string>();
+createServer(async (req, res) => {
+  const chunks: Buffer[] = [];
+  for await (const chunk of req) chunks.push(chunk as Buffer);
+  const body = Buffer.concat(chunks).toString("utf8");
+  const timestamp = String(req.headers["x-yada-timestamp"]);
+  const expected = createHmac("sha256", process.env.WEBHOOK_SECRET!)
+    .update(`${timestamp}.${body}`)
+    .digest();
+  const given = Buffer.from(
+    String(req.headers["x-yada-signature"]).replace(/^sha256=/, ""),
+    "hex",
+  );
+  const fresh = Math.abs(Date.now() / 1000 - Number(timestamp)) < 300;
+  if (
+    !fresh ||
+    given.length !== expected.length ||
+    !timingSafeEqual(given, expected)
+  ) {
+    res.writeHead(401).end();
+    return;
+  }
+  const delivery = String(req.headers["x-yada-delivery"]);
+  if (!seen.has(delivery)) {
+    seen.add(delivery);
+    const event = JSON.parse(body);
+  }
+  res.writeHead(204).end();
+}).listen(3000);
+```
+
+Each terminal or approval transition writes an outbox entry in the same transaction, so a crash cannot lose it. Any worker claims entries with a lease, charges the run's cost exactly once, then delivers the webhook. Delivery counts as done for any response status below 500 except 429, so other 4xx and 3xx responses are not retried and redirects are not followed. Requests time out after 5 s. Failures (5xx, 429, timeouts, network errors) retry after `min(1000 * 2^tries ms, 1 h)`, up to 10 attempts (about 17 minutes). Then the event is dropped and the worker `trace` gets a `webhook_failed` event with `status` set to the run status and `attempt` 10. Fetch run details through the API.
 
 If a crash occurs between recording an approval decision and resuming the run, `GET /{id}` or the event stream resumes it.
 

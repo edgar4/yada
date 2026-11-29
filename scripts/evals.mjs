@@ -30,7 +30,7 @@ if (!Number.isInteger(runs) || runs < 1) {
   process.exit(2);
 }
 const pricingArg = option("--pricing");
-const [inputMicrosPer1k, outputMicrosPer1k] = (pricingArg ?? "")
+const [inputMicrosPer1k = NaN, outputMicrosPer1k = NaN] = (pricingArg ?? "")
   .split(",")
   .map(Number);
 if (

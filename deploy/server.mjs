@@ -49,7 +49,7 @@ async function stop() {
   if (stopping) return;
   stopping = true;
   const closed = new Promise((resolve, reject) =>
-    server.close((error) => (error ? reject(error) : resolve())),
+    server.close((error) => (error ? reject(error) : resolve(undefined))),
   );
   server.closeAllConnections();
   const results = await Promise.allSettled([closed, worker.stop()]);

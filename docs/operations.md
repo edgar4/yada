@@ -87,7 +87,7 @@ A conversation record that can't be read as valid state no longer blocks the que
 
 1. Stores an exact copy in quarantine, with the validation issues.
 2. Repairs the record, keeping what is valid.
-3. Fails its unfinished run with the code `corrupt_record`, which the widget shows as a readable message. This also releases any held quota and sends the run's `failed` webhook if a worker did the repair.
+3. Fails its unfinished run with the code `corrupt_record`, which the widget shows as a readable message. This also releases any held quota and queues the run's `failed` webhook.
 4. Traces `record_quarantined` and `run_finished` once.
 
 The run is never retried. Other jobs carry on.
@@ -106,7 +106,7 @@ If a record is repaired while one of its write actions is executing, that action
 
 ## Telemetry and recovery
 
-Worker `trace` callbacks report lifecycle outcomes, attempt number, failure code, elapsed milliseconds, rounds, tool call count and reported input/output token totals without prompts, actor IDs, or arguments.
+Worker `trace` callbacks report lifecycle outcomes, attempt number, failure code, elapsed milliseconds, rounds, tool call count and reported input/output token totals without prompts, actor IDs, or arguments. Events are `run_finished`, `run_retry`, `record_quarantined` and `webhook_failed`.
 
 For per-run tracing, pass `hooks: tracingHooks(tracer, { provider, model })` to `run` (or a profile). `tracer` is any object with `startSpan(name, attributes?, parent?)` returning `{ setAttribute, setStatus, end }`, so any tracing backend can be adapted.
 
