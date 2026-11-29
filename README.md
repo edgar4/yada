@@ -139,24 +139,7 @@ YADA_LLM_API_KEY=your-anthropic-api-key
 
 That is all Yada needs. `.env.example` also lists the optional settings (effort, temperature, prompt caching, provider-hosted web search and code execution) with their allowed values; see [configuration](docs/configuration.md#model-settings). Live requests use your provider account and may incur charges; keep `.env` private. For the full starter, run `npm run starter:init`, add credentials to `.env`, then `npm run starter`.
 
-Before opening a pull request:
-
-```sh
-npx playwright install chromium
-npm run check
-npm run test:package
-```
-
-Automated tests require no provider credentials.
-
-Storage tests also run against Postgres and MySQL when these URLs are set. Keep the databases in memory, since tests create and migrate a database each and that is many times slower on disk:
-
-```bash
-docker run -d --rm --name yada-test-pg --tmpfs /var/lib/postgresql/data -e POSTGRES_PASSWORD=yada-test -e POSTGRES_DB=yada_test -p 55432:5432 postgres:17
-docker run -d --rm --name yada-test-my --tmpfs /var/lib/mysql -e MYSQL_ROOT_PASSWORD=yada-test -e MYSQL_DATABASE=yada_test -p 53306:3306 mysql:8.4
-export YADA_TEST_POSTGRES_URL=postgres://postgres:yada-test@127.0.0.1:55432/yada_test
-export YADA_TEST_MYSQL_URL=mysql://root:yada-test@127.0.0.1:53306/yada_test
-```
+Before opening a pull request, read [CONTRIBUTING.md](CONTRIBUTING.md). Report security issues as described in [SECURITY.md](SECURITY.md).
 
 ## License
 
