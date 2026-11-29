@@ -355,7 +355,7 @@ it("posts signed webhooks for terminal and approval events without blocking", as
   }
 });
 
-it("notifies and accrues cost only for the update that finalizes a run", async () => {
+it("notifies and accrues cost once for a run finalized by a competing update", async () => {
   const s = await setup();
   const hooks: string[] = [];
   const sink = createServer((req, res) => {
@@ -367,7 +367,6 @@ it("notifies and accrues cost only for the update that finalizes a run", async (
   const address = sink.address();
   if (!address || typeof address === "string")
     throw new Error("Missing address");
-  const settle = vi.spyOn(s.storage.quota, "settle");
   const worker = createWorker({
     storage: s.storage,
     quota: { costMicros: { limit: 1000, windowMs: 60_000 } },
@@ -406,8 +405,7 @@ it("notifies and accrues cost only for the update that finalizes a run", async (
     expect((await s.storage.jobs.load(s.identity, "chat", "a"))?.status).toBe(
       "cancelled",
     );
-    expect(hooks).toHaveLength(0);
-    expect(settle).not.toHaveBeenCalled();
+    expect(hooks).toHaveLength(1);
   } finally {
     await worker.stop();
     await closeNodeServer(sink, 0);

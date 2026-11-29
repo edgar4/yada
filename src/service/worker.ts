@@ -12,7 +12,6 @@ import { runTree, type RememberScope } from "../storage/actions.js";
 import { actionExecutor } from "./actions.js";
 import { setTimeout as delay } from "node:timers/promises";
 import type {
-  Identity,
   ProviderAdapter,
   TerminalResult,
   Tool,
@@ -38,6 +37,8 @@ import {
 } from "./settings.js";
 import { resumeDecided } from "./recovery.js";
 import { settleRun, type QuotaOptions } from "./quota.js";
+import type { QuotaStore } from "../storage/quota.js";
+import type { OutboxClaim, OutboxEntry } from "../storage/outbox.js";
 import { eventKey, type EventBus } from "./events.js";
 import { webhookSender, type WebhookOptions } from "./webhooks.js";
 import { composeHooks, type AgentEvent, type RunHooks } from "../core/hooks.js";
@@ -60,6 +61,8 @@ const maxAdapters = 4096;
 const reconcileWindowMs = 3_600_000;
 const stopGraceMs = 30_000;
 const approvalRecheckMs = 10_000;
+const outboxLeaseMs = 60_000;
+const maxDeliveries = 10;
 const reconcilingSince = (job: Job) => {
   const marks = job.events.filter((event) => event.type === "reconciling");
   const last = marks.at(-1);
@@ -99,10 +102,11 @@ export function createWorker(options: {
   trace?: (event: Trace) => void | Promise<void>;
 }) {
   const shutdown = new AbortController();
-  const notify = options.webhooks && webhookSender(options.webhooks);
+  const deliver = options.webhooks && webhookSender(options.webhooks);
   let cursor = "";
   let scanning: Promise<{ done: Promise<unknown> }> | undefined;
   let loop: Promise<void> | undefined;
+  let outboxDrain: Promise<void> | undefined;
   const running = new Map<string, Promise<void>>();
   const adapters = new Map<string, ProviderAdapter>();
   const rechecks = new Map<string, number>();
@@ -112,24 +116,58 @@ export function createWorker(options: {
       .then(() => options.trace?.(event))
       .catch(() => undefined);
   };
-  const accrueCost = async (
-    identity: Identity,
-    runId: string,
-    quota: QuotaOptions | undefined,
-  ) => {
-    if (!quota) return;
-    const run = await options.storage.runs.load(identity, runId);
+  const settleFor = async (entry: OutboxEntry) => {
+    const quota = entry.quota ?? options.quota;
+    if (!quota) return undefined;
+    const runKey = JSON.stringify([entry.conversationId, entry.runId]);
+    const run = await options.storage.runs.load(entry.identity, runKey);
     const pricing = run?.request.limits.pricing;
     const usage = run?.checkpoint?.usage;
-    if ((!pricing || !usage) && quota.reserveCostMicros === undefined) return;
-    await settleRun(
-      options.storage.quota,
-      identity,
-      quota,
-      runId,
-      pricing && usage ? Math.ceil(usageCostMicros(pricing, usage)) : 0,
-    );
+    if ((!pricing || !usage) && quota.reserveCostMicros === undefined)
+      return undefined;
+    const micros =
+      pricing && usage ? Math.ceil(usageCostMicros(pricing, usage)) : 0;
+    return (store: QuotaStore) =>
+      settleRun(store, entry.identity, quota, runKey, micros);
   };
+  const dispatch = async (first: OutboxClaim) => {
+    const { outbox } = options.storage;
+    let claim = first;
+    const tries = claim.entry.tries + 1;
+    const retry = () =>
+      outbox.retry(
+        claim,
+        tries,
+        Date.now() + Math.min(1000 * 2 ** tries, 3_600_000),
+      );
+    if (!claim.entry.accrued) {
+      try {
+        claim = await outbox.accrue(claim, await settleFor(claim.entry));
+      } catch {
+        return retry();
+      }
+    }
+    const { type, conversationId, runId } = claim.entry;
+    const delivered =
+      !deliver ||
+      (await deliver({ type, conversationId, runId, status: type }, claim.id));
+    if (delivered || tries >= maxDeliveries) await outbox.complete(claim);
+    else await retry();
+  };
+  async function drain() {
+    while (!shutdown.signal.aborted) {
+      const claim = await options.storage.outbox.claim(
+        Date.now(),
+        outboxLeaseMs,
+      );
+      if (!claim) return;
+      await dispatch(claim).catch(() => undefined);
+    }
+  }
+  const draining = () =>
+    (outboxDrain ??= drain().finally(() => {
+      outboxDrain = undefined;
+    }));
   async function schedule() {
     if (running.size >= concurrency) return { done: Promise.resolve() };
     const started: Promise<unknown>[] = [];
@@ -139,29 +177,14 @@ export function createWorker(options: {
         status: "corrupt_record",
         elapsedMs: 0,
       });
-      const { identity, conversationId } = report;
-      if (!identity || !conversationId) return;
-      for (const { runId, quota } of report.failed) {
-        notify?.({
-          type: "failed",
-          conversationId,
-          runId,
-          status: "failed",
-        });
+      report.failed.forEach(() => {
         trace({
           event: "run_finished",
           status: "failed",
           code: "corrupt_record",
           elapsedMs: 0,
         });
-        started.push(
-          accrueCost(
-            identity,
-            JSON.stringify([conversationId, runId]),
-            quota ?? options.quota,
-          ).catch(() => undefined),
-        );
-      }
+      });
     });
     let consumed = true;
     for (const entry of page.jobs) {
@@ -209,11 +232,9 @@ export function createWorker(options: {
     identity,
     conversationId,
     job,
-    quota: snapshot,
   }: Awaited<ReturnType<YadaStorage["jobs"]["pending"]>>["jobs"][number]) {
     const profile = options.profiles[job.profileId];
     if (!profile) return;
-    const quota = snapshot ?? options.quota;
     const started = Date.now();
     const cancellation = new AbortController();
     const runId = JSON.stringify([conversationId, job.id]);
@@ -222,7 +243,6 @@ export function createWorker(options: {
     const runs = options.storage.runs;
     const loadJob = () =>
       options.storage.jobs.load(identity, conversationId, job.id);
-    let fresh = false;
     const updateJob = (
       ...args: [
         event: Parameters<JobStore["update"]>[3],
@@ -231,24 +251,7 @@ export function createWorker(options: {
         turns?: readonly Turn[],
         summary?: ConversationSummary,
       ]
-    ) => {
-      const since = Date.now();
-      return options.storage.jobs
-        .update(identity, conversationId, job.id, ...args)
-        .then((updated) => {
-          const type = args[0].type;
-          const last = updated.events.at(-1);
-          fresh = last?.type === type && last.at >= since;
-          if (fresh && (isTerminal(type) || type === "awaiting_approval"))
-            notify?.({
-              type,
-              conversationId,
-              runId: job.id,
-              status: updated.status,
-            });
-          return updated;
-        });
-    };
+    ) => options.storage.jobs.update(identity, conversationId, job.id, ...args);
     let token = "";
     const owned = (): RunOwnership | undefined =>
       token ? { runId, token } : undefined;
@@ -364,8 +367,6 @@ export function createWorker(options: {
         summary,
       );
       adapters.delete(adapterKey);
-      if (fresh)
-        await accrueCost(identity, runId, quota).catch(() => undefined);
       await traceFinished(
         final.status,
         final.status === "failed" ? final.code : undefined,
@@ -390,8 +391,6 @@ export function createWorker(options: {
           lease ? owned() : undefined,
         );
         adapters.delete(adapterKey);
-        if (fresh)
-          await accrueCost(identity, runId, quota).catch(() => undefined);
       } else
         await options.storage.jobs.retry(
           identity,
@@ -573,6 +572,7 @@ export function createWorker(options: {
     await (
       await scan()
     ).done;
+    await draining();
   }
   return {
     tick,
@@ -581,7 +581,7 @@ export function createWorker(options: {
       loop = (async () => {
         while (!shutdown.signal.aborted) {
           try {
-            await scan();
+            await Promise.all([scan(), draining()]);
           } catch {
             trace({
               event: "run_retry",
@@ -605,6 +605,7 @@ export function createWorker(options: {
       await Promise.race([
         Promise.all([
           scanning?.catch(() => undefined),
+          outboxDrain?.catch(() => undefined),
           loop,
           ...running.values(),
         ]),
