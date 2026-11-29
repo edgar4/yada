@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 
 const [version, sumsPath] = process.argv.slice(2);
+if (!sumsPath) throw new Error("Usage: homebrew-formula.mjs <version> <sums>");
 const sums = Object.fromEntries(
   readFileSync(sumsPath, "utf8")
     .trim()

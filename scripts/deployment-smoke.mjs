@@ -121,6 +121,7 @@ try {
   `,
   );
   const live = await request("/waiting/events");
+  assert(live.body);
   const reader = live.body.getReader();
   assert.equal(
     JSON.parse(new TextDecoder().decode((await reader.read()).value)).type,

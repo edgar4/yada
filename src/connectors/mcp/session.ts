@@ -59,7 +59,7 @@ export const clientVersion = (() => {
 })();
 export const exposedToolName = (server: string, tool: string) =>
   `${server}__${tool.replace(/[^a-zA-Z0-9_-]/g, "_")}`;
-const warnedServers = new Set<string>();
+const warnedServers = new WeakMap<McpAccess["authorize"], Set<string>>();
 export function connectMcpTransport(
   config: McpReadConfig,
   access: McpAccess,
@@ -357,9 +357,12 @@ export async function connectParsed(
     if (
       !settings.readTools &&
       skipped.length &&
-      !warnedServers.has(settings.name)
+      !warnedServers.get(access.authorize)?.has(settings.name)
     ) {
-      warnedServers.add(settings.name);
+      warnedServers.set(
+        access.authorize,
+        (warnedServers.get(access.authorize) ?? new Set()).add(settings.name),
+      );
       console.warn(
         `MCP server "${settings.name}" did not expose ${String(skipped.length)} tool(s); set readTools or confirmTools to expose them:\n${skipped.map((item) => `  ${item.tool}: ${item.reason}`).join("\n")}`,
       );

@@ -15,7 +15,7 @@ const baseurl = /^baseurl:[ \t]*(?:"([^"]*)"|'([^']*)'|([^\s#]*))[ \t]*$/m.exec(
   config,
 );
 assert(baseurl, "Set an explicit baseurl in site/_config.yml");
-const mount = baseurl[1] ?? baseurl[2] ?? baseurl[3];
+const mount = baseurl[1] ?? baseurl[2] ?? baseurl[3] ?? "";
 const files = (await readdir(output)).filter((name) => name.endsWith(".html"));
 assert(files.includes("index.html"));
 const siteUrl = /^url:[ \t]*(?:"([^"]*)"|'([^']*)'|([^\s#]*))[ \t]*$/m.exec(
@@ -23,7 +23,7 @@ const siteUrl = /^url:[ \t]*(?:"([^"]*)"|'([^']*)'|([^\s#]*))[ \t]*$/m.exec(
 );
 assert(siteUrl, "Set an explicit url in site/_config.yml");
 const checkSeo = createSeoCheck({
-  siteUrl: (siteUrl[1] ?? siteUrl[2] ?? siteUrl[3]).replace(/\/$/, ""),
+  siteUrl: (siteUrl[1] ?? siteUrl[2] ?? siteUrl[3] ?? "").replace(/\/$/, ""),
   mount,
   output,
   files,
@@ -47,7 +47,7 @@ const mime = {
   ".txt": "text/plain",
 };
 const server = createServer((request, response) => {
-  const pathname = new URL(request.url, "http://localhost").pathname;
+  const pathname = new URL(request.url ?? "/", "http://localhost").pathname;
   if (!pathname.startsWith(`${mount}/`)) {
     response.writeHead(404).end();
     return;
@@ -73,7 +73,9 @@ const server = createServer((request, response) => {
 });
 server.listen(0, "127.0.0.1");
 await once(server, "listening");
-const base = `http://127.0.0.1:${server.address().port}`;
+const address = server.address();
+assert(address && typeof address === "object");
+const base = `http://127.0.0.1:${String(address.port)}`;
 const browser = await chromium.launch({ headless: true });
 const failures = [];
 const links = new Set();
@@ -91,6 +93,7 @@ try {
     page.on("pageerror", (error) => failures.push(error.message));
     for (const name of files) {
       const response = await page.goto(`${base}${mount}/${name}`);
+      assert(response);
       assert.equal(response.status(), 200, name);
       assert.deepEqual(failures, [], `${name}: browser errors`);
       if (viewport.width === 1440) await checkSeo(page, name);
@@ -118,20 +121,29 @@ try {
       );
       for (const href of await page
         .locator("a[href]")
-        .evaluateAll((anchors) => anchors.map((anchor) => anchor.href))) {
+        .evaluateAll((anchors) =>
+          anchors.map(
+            (anchor) => /** @type {HTMLAnchorElement} */ (anchor).href,
+          ),
+        )) {
         const url = new URL(href);
         if (url.origin === base) links.add(url.href);
       }
       for (const src of await page
         .locator("script[src],link[href],img[src]")
-        .evaluateAll((nodes) => nodes.map((node) => node.src ?? node.href))) {
+        .evaluateAll((nodes) =>
+          nodes.map((node) => {
+            const { src, href } = /** @type {any} */ (node);
+            return src ?? href;
+          }),
+        )) {
         if (new URL(src).origin === base)
           assert.equal((await context.request.get(src)).status(), 200, src);
       }
       const brokenImages = await page
         .locator("img")
-        .evaluateAll((images) =>
-          images
+        .evaluateAll((nodes) =>
+          /** @type {HTMLImageElement[]} */ (nodes)
             .filter((image) => !image.complete || image.naturalWidth === 0)
             .map((image) => image.src),
         );
@@ -150,7 +162,7 @@ try {
           .click();
         await page.waitForFunction(
           () =>
-            globalThis.document.querySelector(".copy-status").textContent ===
+            globalThis.document.querySelector(".copy-status")?.textContent ===
             "Code copied to clipboard.",
         );
         assert.match(

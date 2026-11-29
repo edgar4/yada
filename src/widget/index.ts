@@ -5,6 +5,7 @@ import {
   type RunEvent,
 } from "../client/index.js";
 import { contentText, ValidationError } from "../client/validate.js";
+import { ApprovalPanel } from "./approval.js";
 import {
   createFace,
   growPrompt,
@@ -12,21 +13,17 @@ import {
   sendIconSlot,
   sheetFor,
   slot,
-  sourceList,
 } from "./dom.js";
+import { MessageLog } from "./messages.js";
 import { errorLabels, resolveLabels, statusLabels } from "./labels.js";
-import { markdown } from "./markdown.js";
-import { safeUrl, sanitize } from "./sanitize.js";
+import { safeUrl } from "./sanitize.js";
 import { unreadSteering } from "./steering.js";
 import { baseStyles, defaultStyles } from "./styles.js";
-import type { Approval } from "../client/index.js";
 import type { Source } from "../core/content.js";
 import type {
   WidgetErrorDetail,
   WidgetEventMap,
   WidgetOptions,
-  WidgetRenderHelpers,
-  WidgetRendered,
   WidgetRunEndDetail,
   WidgetState,
   YadaWidget,
@@ -73,12 +70,9 @@ export function defineYadaWidget(name = "yada-chat"): void {
     private readonly avatarSlot = slot("avatar");
     private readonly titleEl = part("h2", "title");
     private readonly subtitle = part("p", "subtitle", "subtitle");
-    private readonly log = part("div", "log", "log");
-    private readonly empty = part("div", "empty", "empty");
     private readonly emptyAvatar = part("span", "empty-avatar", "empty-avatar");
     private readonly emptyText = part("p", "empty-text", "empty-text");
     private readonly suggestions = part("div", "suggestions", "suggestions");
-    private readonly activity = part("div", "activity", "activity");
     private readonly typing = part("div", "typing", "typing");
     private readonly typingAvatar = part(
       "span",
@@ -92,27 +86,41 @@ export function defineYadaWidget(name = "yada-chat"): void {
     private readonly send = part("button", "send");
     private readonly cancel = part("button", "stop");
     private readonly retry = part("button", "retry");
-    private readonly approval = part("div", "approval");
-    private readonly preview = part("pre", "approval-preview");
-    private readonly approvalTitle = part("h3", "approval-title");
-    private readonly remember = part("input", "remember-input");
-    private readonly rememberLabel = part("label", "remember", "remember");
-    private readonly approve = part("button", "approve", "approve");
-    private readonly decline = part("button", "decline", "decline");
     private readonly aboveComposer = part("div", "above-composer");
     private readonly footer = part("div", "footer");
     private readonly sendIcon = sendIconSlot();
     private readonly styleElements: HTMLStyleElement[] = [];
-    private approvalId: string | undefined;
     private readonly steered = new Map<string, string>();
     private unconfirmedSteer: { id: string; text: string } | undefined;
-    private live: HTMLElement | undefined;
-    private liveText = "";
-    private liveFrame = 0;
-    private liveBroken = false;
-    private renderErrors = 0;
-    private pinned = true;
-    private approvalTimer: ReturnType<typeof setTimeout> | undefined;
+    private readonly messages = new MessageLog({
+      options: () => this.options,
+      labels: () => this.labels,
+      emit: (type, detail) => {
+        this.emit(type, detail);
+      },
+      update: () => {
+        this.update();
+      },
+    });
+    private readonly approvals = new ApprovalPanel({
+      options: () => this.options,
+      input: () => this.input,
+      controller: () => this.controller,
+      isCurrent: (controller) => this.isCurrent(controller),
+      awaiting: () => this.phase === "awaiting-approval",
+      enter: () => {
+        this.phase = "awaiting-approval";
+        this.update();
+      },
+      decide: (approved) => {
+        void this.decide(approved);
+      },
+      rendered: (build) => this.messages.rendered(build),
+      helpers: this.messages.helpers,
+      emit: (type, detail) => {
+        this.emit(type, detail);
+      },
+    });
     private labels: WidgetLabels = resolveLabels(undefined);
     private disconnected = false;
     private readyFor: WidgetOptions | undefined;
@@ -134,17 +142,9 @@ export function defineYadaWidget(name = "yada-chat"): void {
       heading.append(this.titleEl, this.subtitle);
       headerSlot.append(this.avatar, heading);
       this.header.append(headerSlot);
-      this.log.setAttribute("role", "log");
-      this.log.setAttribute("aria-live", "polite");
-      this.log.setAttribute("aria-relevant", "additions");
-      this.log.addEventListener("scroll", () => {
-        this.pinned = this.atBottom();
-      });
       this.emptyAvatar.setAttribute("aria-hidden", "true");
       emptySlot.append(this.emptyAvatar, this.emptyText);
-      this.empty.append(emptySlot, this.suggestions);
-      this.log.append(this.empty);
-      this.activity.hidden = true;
+      this.messages.empty.append(emptySlot, this.suggestions);
       this.typing.setAttribute("aria-hidden", "true");
       this.typing.append(
         this.typingAvatar,
@@ -165,11 +165,6 @@ export function defineYadaWidget(name = "yada-chat"): void {
       this.cancel.hidden = true;
       this.retry.type = "button";
       this.retry.hidden = true;
-      this.approval.setAttribute("role", "group");
-      this.remember.type = "checkbox";
-      this.rememberLabel.append(this.remember, document.createTextNode(""));
-      this.approve.type = this.decline.type = "button";
-      this.restoreApprovalCard();
       form.append(
         this.promptLabel,
         this.prompt,
@@ -181,12 +176,12 @@ export function defineYadaWidget(name = "yada-chat"): void {
       this.footer.append(footerSlot);
       this.section.append(
         this.header,
-        this.log,
-        this.activity,
+        this.messages.log,
+        this.messages.activity,
         this.typing,
         this.status,
         this.error,
-        this.approval,
+        this.approvals.element,
         this.aboveComposer,
         form,
         this.footer,
@@ -223,12 +218,6 @@ export function defineYadaWidget(name = "yada-chat"): void {
       });
       this.cancel.addEventListener("click", () => {
         void this.cancelRun();
-      });
-      this.approve.addEventListener("click", () => {
-        void this.decide(true);
-      });
-      this.decline.addEventListener("click", () => {
-        void this.decide(false);
       });
     }
 
@@ -294,50 +283,6 @@ export function defineYadaWidget(name = "yada-chat"): void {
       }
     }
 
-    private helpers: WidgetRenderHelpers = {
-      markdown,
-      text: (text) => document.createTextNode(text),
-      sources: (sources) => this.sourceList(sources),
-    };
-
-    private sourceList(sources: readonly Source[]): Node {
-      return sourceList(sources, this.labels.sources);
-    }
-
-    private rendered(build: () => WidgetRendered): Node | undefined {
-      try {
-        const output = build();
-        if (output === null || output === undefined) return undefined;
-        return typeof output === "string"
-          ? document.createTextNode(output)
-          : sanitize(output);
-      } catch (error) {
-        this.renderErrors++;
-        if (this.options)
-          this.emit("yada-error", {
-            conversationId: this.options.conversationId,
-            kind: "render",
-            message: error instanceof Error ? error.message : String(error),
-          });
-        return undefined;
-      }
-    }
-
-    private messageContent(
-      text: string,
-      role: "user" | "assistant",
-      streaming: boolean,
-      sources: readonly Source[] = [],
-    ): Node | undefined {
-      const render = this.options?.renderMessage;
-      return (
-        render &&
-        this.rendered(() =>
-          render({ role, text, streaming, sources }, this.helpers),
-        )
-      );
-    }
-
     private revealSlots(): void {
       this.avatar.hidden =
         !this.avatarFallback.childNodes.length &&
@@ -348,16 +293,6 @@ export function defineYadaWidget(name = "yada-chat"): void {
         wrapper.hidden = !wrapper.querySelector("slot")?.assignedNodes().length;
     }
 
-    private restoreApprovalCard(): void {
-      this.approval.replaceChildren(
-        this.approvalTitle,
-        this.preview,
-        this.rememberLabel,
-        this.approve,
-        this.decline,
-      );
-    }
-
     private sendText(text: string): void {
       if (!this.options || this.phase === "settling" || !text.trim()) return;
       if (this.active) {
@@ -366,7 +301,7 @@ export function defineYadaWidget(name = "yada-chat"): void {
         return;
       }
       if (this.submit(text)) {
-        this.appendMessage(text, "user");
+        this.messages.append(text, "user");
         this.setPrompt("");
       }
     }
@@ -412,7 +347,7 @@ export function defineYadaWidget(name = "yada-chat"): void {
       const text = this.labels;
       this.titleEl.textContent = text.title;
       this.promptLabel.textContent = text.message;
-      this.log.setAttribute("aria-label", text.conversation);
+      this.messages.log.setAttribute("aria-label", text.conversation);
       this.emptyText.textContent = text.empty;
       this.prompt.placeholder = text.placeholder;
       if (this.options?.composer?.send !== "text") {
@@ -424,13 +359,7 @@ export function defineYadaWidget(name = "yada-chat"): void {
       }
       this.cancel.textContent = text.cancel;
       this.retry.textContent = text.reconnect;
-      this.approval.setAttribute("aria-label", text.approvalGroup);
-      this.approvalTitle.textContent = text.approvalTitle;
-      this.approve.textContent = text.approve;
-      this.decline.textContent = text.decline;
-      this.rememberLabel.lastChild?.replaceWith(
-        document.createTextNode(text.remember),
-      );
+      this.approvals.applyLabels(text);
       if (this.options?.header === false)
         this.section.setAttribute("aria-label", text.title);
       else this.section.removeAttribute("aria-label");
@@ -502,14 +431,8 @@ export function defineYadaWidget(name = "yada-chat"): void {
       this.phase = "idle";
       this.disconnected = false;
       this.cancel.disabled = false;
-      this.log.replaceChildren(this.empty);
-      this.cancelLiveFrame();
-      this.live = undefined;
-      this.liveText = "";
-      this.liveBroken = false;
-      this.pinned = true;
-      this.clearApprovalTimer();
-      this.clearActivity();
+      this.messages.reset();
+      this.approvals.clearTimer();
       this.error.textContent = "";
       this.status.textContent = this.labels.ready;
       this.cancel.hidden = this.retry.hidden = true;
@@ -547,14 +470,14 @@ export function defineYadaWidget(name = "yada-chat"): void {
         this.input = { id: job.id, profileId: job.profileId, input: job.input };
         for (const turn of job.history)
           if (turn.role === "user" || turn.role === "assistant")
-            this.appendMessage(
+            this.messages.append(
               contentText(turn.content),
               turn.role,
               sourcesOf(turn),
             );
-        this.appendMessage(contentText(job.input), "user");
+        this.messages.append(contentText(job.input), "user");
         for (const message of job.steering)
-          this.appendMessage(contentText(message.input), "user");
+          this.messages.append(contentText(message.input), "user");
         this.phase = "running";
         this.update();
         void this.start(false, job);
@@ -588,8 +511,8 @@ export function defineYadaWidget(name = "yada-chat"): void {
 
     disconnectedCallback(): void {
       this.controller?.abort();
-      this.cancelLiveFrame();
-      this.clearApprovalTimer();
+      this.messages.cancelFrame();
+      this.approvals.clearTimer();
     }
 
     private get active(): boolean {
@@ -602,9 +525,9 @@ export function defineYadaWidget(name = "yada-chat"): void {
         this.phase === "settling" ||
         (this.active && !this.input);
       this.cancel.hidden = !this.active || !this.input;
-      this.approval.hidden = this.phase !== "awaiting-approval";
+      this.approvals.element.hidden = this.phase !== "awaiting-approval";
       this.typing.hidden =
-        this.phase !== "running" || this.disconnected || !!this.live;
+        this.phase !== "running" || this.disconnected || !!this.messages.live;
       const state: WidgetState = this.disconnected
         ? "error"
         : this.phase === "awaiting-approval"
@@ -620,7 +543,7 @@ export function defineYadaWidget(name = "yada-chat"): void {
           ? "thinking"
           : state === "awaiting-approval"
             ? "wink"
-            : state === "idle" && !this.empty.isConnected
+            : state === "idle" && !this.messages.empty.isConnected
               ? "smile"
               : "neutral";
       this.dataset["connection"] = this.disconnected
@@ -634,83 +557,8 @@ export function defineYadaWidget(name = "yada-chat"): void {
       this.update();
     }
 
-    private clearActivity(): void {
-      this.activity.replaceChildren();
-      this.activity.hidden = true;
-    }
-
-    private cancelLiveFrame(): void {
-      cancelAnimationFrame(this.liveFrame);
-      this.liveFrame = 0;
-    }
-
-    private clearApprovalTimer(): void {
-      clearTimeout(this.approvalTimer);
-      this.approvalTimer = undefined;
-    }
-
-    private atBottom(): boolean {
-      const { log } = this;
-      return log.scrollHeight - log.scrollTop - log.clientHeight <= 24;
-    }
-
-    private scrollToEnd(): void {
-      if (this.pinned) this.log.scrollTop = this.log.scrollHeight;
-    }
-
-    private renderLive(): void {
-      this.liveFrame = 0;
-      if (!this.live) return;
-      const errors = this.renderErrors;
-      const custom = this.liveBroken
-        ? undefined
-        : this.messageContent(this.liveText, "assistant", true);
-      if (this.renderErrors !== errors) this.liveBroken = true;
-      this.live.replaceChildren(custom ?? markdown(this.liveText));
-      this.scrollToEnd();
-    }
-
-    private clearLive(): void {
-      this.cancelLiveFrame();
-      this.live?.remove();
-      this.live = undefined;
-      this.liveText = "";
-      if (!this.log.children.length) this.log.append(this.empty);
-    }
-
     private isCurrent(controller: AbortController): boolean {
       return this.controller === controller && !controller.signal.aborted;
-    }
-
-    private appendMessage(
-      text: string,
-      role: "user" | "assistant",
-      sources?: readonly Source[],
-    ): void {
-      this.empty.remove();
-      const custom =
-        role === "assistant" && this.liveBroken
-          ? undefined
-          : this.messageContent(text, role, false, sources);
-      if (role === "assistant") this.liveBroken = false;
-      const bubble = part(
-        role === "user" && !custom ? "p" : "div",
-        `message ${role}`,
-        role,
-      );
-      if (role === "user") {
-        const speaker = document.createElement("span");
-        speaker.className = "speaker visually-hidden";
-        speaker.textContent = this.labels.you;
-        bubble.append(speaker, custom ?? text);
-      } else
-        bubble.append(
-          custom ?? markdown(text),
-          ...(custom ? [] : [this.sourceList(sources ?? [])]),
-        );
-      this.log.append(bubble);
-      if (role === "user") this.pinned = true;
-      this.scrollToEnd();
     }
 
     private async start(create: boolean, snapshot?: Job): Promise<void> {
@@ -725,7 +573,7 @@ export function defineYadaWidget(name = "yada-chat"): void {
       this.cancel.disabled = false;
       this.error.textContent = "";
       this.retry.hidden = true;
-      this.clearLive();
+      this.messages.clearLive();
       this.status.textContent = this.labels.connecting;
       this.update();
       try {
@@ -785,50 +633,37 @@ export function defineYadaWidget(name = "yada-chat"): void {
     ): Promise<void> {
       signal.throwIfAborted();
       if (event.type === "text_delta") {
-        this.liveText += event.text ?? "";
-        this.clearActivity();
-        if (!this.live) {
-          this.empty.remove();
-          this.liveBroken = false;
-          this.live = part("div", "message assistant", "assistant");
-          this.live.setAttribute("aria-hidden", "true");
-          this.log.append(this.live);
-          this.update();
-        }
-        this.liveFrame ||= requestAnimationFrame(() => {
-          this.renderLive();
-        });
+        this.messages.addDelta(event.text ?? "");
         return;
       }
       if (event.type === "usage") return;
       if (event.type === "tool_started" || event.type === "tool_finished") {
-        this.clearLive();
+        this.messages.clearLive();
         this.status.textContent = this.labels[
           event.type === "tool_started" ? "toolRunning" : "toolFinished"
         ].replace("{tool}", () => event.tool ?? this.labels.tool);
         const render = this.options?.renderActivity;
         const activity =
           render &&
-          this.rendered(() =>
+          this.messages.rendered(() =>
             render(
               {
                 tool: event.tool ?? this.labels.tool,
                 phase: event.type === "tool_started" ? "started" : "finished",
                 failed: event.failed ?? false,
               },
-              this.helpers,
+              this.messages.helpers,
             ),
           );
-        this.activity.replaceChildren(...(activity ? [activity] : []));
-        this.activity.hidden = !activity;
+        this.messages.showActivity(activity || undefined);
         this.update();
         return;
       }
-      this.clearActivity();
+      this.messages.clearActivity();
       const statusLabel = statusLabels[event.type];
       if (statusLabel) this.status.textContent = this.labels[statusLabel];
       if (event.text || ["failed", "cancelled"].includes(event.type))
-        this.clearLive();
+        this.messages.clearLive();
       if (event.type === "failed" || event.type === "cancelled")
         this.setError(
           this.labels[
@@ -839,7 +674,7 @@ export function defineYadaWidget(name = "yada-chat"): void {
           event.code,
         );
       if (event.text && mode !== "restore")
-        this.appendMessage(event.text, "assistant", event.sources);
+        this.messages.append(event.text, "assistant", event.sources);
       if (this.phase === "awaiting-approval") this.phase = "running";
       this.update();
       if (
@@ -855,7 +690,7 @@ export function defineYadaWidget(name = "yada-chat"): void {
           signal,
         );
         signal.throwIfAborted();
-        this.showApproval(approval, mode === "replay");
+        this.approvals.show(approval, mode === "replay");
       }
       if (isFinished(event.type)) {
         this.phase = this.steered.size > 0 ? "settling" : "idle";
@@ -869,104 +704,6 @@ export function defineYadaWidget(name = "yada-chat"): void {
             status: event.type as WidgetRunEndDetail["status"],
           });
       }
-    }
-
-    private watchExpiry(approval: Approval, controller: AbortController): void {
-      this.clearApprovalTimer();
-      if (approval.status !== "pending") return;
-      this.approvalTimer = setTimeout(
-        () => {
-          void this.recheckApproval(approval.id, controller);
-        },
-        Math.max(approval.expiresAt - Date.now(), 0),
-      );
-    }
-
-    private async recheckApproval(
-      approvalId: string,
-      controller: AbortController,
-    ): Promise<void> {
-      const { options, input } = this;
-      if (!options || !input || !this.isCurrent(controller)) return;
-      try {
-        const approval = await options.client.getApproval(
-          options.conversationId,
-          input.id,
-          approvalId,
-          controller.signal,
-        );
-        if (
-          this.isCurrent(controller) &&
-          this.approvalId === approvalId &&
-          this.phase === "awaiting-approval" &&
-          approval.status !== "pending"
-        )
-          this.showApproval(approval, true);
-      } catch {
-        return;
-      }
-    }
-
-    private showApproval(approval: Approval, quiet = false): void {
-      this.approvalId = approval.id;
-      this.remember.checked = false;
-      const canRemember = (approval.remember ?? ["run"]).includes("run");
-      this.rememberLabel.hidden = !canRemember;
-      const disabled = approval.status !== "pending";
-      if (this.controller) this.watchExpiry(approval, this.controller);
-      this.approve.disabled = this.decline.disabled = disabled;
-      const { renderApproval, formatApprovalPreview } = this.options ?? {};
-      const card =
-        renderApproval &&
-        this.rendered(() =>
-          renderApproval(
-            approval,
-            {
-              disabled,
-              canRemember,
-              approve: (options) => {
-                if (this.approve.disabled) return;
-                this.remember.checked = options?.remember ?? false;
-                void this.decide(true);
-              },
-              decline: () => {
-                if (!this.decline.disabled) void this.decide(false);
-              },
-            },
-            this.helpers,
-          ),
-        );
-      if (card) this.approval.replaceChildren(card);
-      else {
-        this.restoreApprovalCard();
-        this.preview.replaceChildren(
-          (formatApprovalPreview &&
-            this.rendered(() =>
-              formatApprovalPreview(approval.preview, approval, this.helpers),
-            )) ??
-            approval.preview,
-        );
-      }
-      this.phase = "awaiting-approval";
-      this.update();
-      if (quiet) return;
-      if (card) {
-        const focusable = this.approval.querySelector<HTMLElement>(
-          "button:not(:disabled), a[href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]",
-        );
-        if (focusable) focusable.focus();
-        else {
-          this.approval.tabIndex = -1;
-          this.approval.focus();
-        }
-      } else this.approve.focus();
-      if (this.options && this.input)
-        this.emit("yada-approval", {
-          conversationId: this.options.conversationId,
-          runId: this.input.id,
-          approvalId: approval.id,
-          preview: approval.preview,
-        });
     }
 
     private async cancelRun(): Promise<void> {
@@ -1012,7 +749,7 @@ export function defineYadaWidget(name = "yada-chat"): void {
         if (!this.isCurrent(controller)) return;
         this.unconfirmedSteer = undefined;
         this.steered.set(id, text);
-        this.appendMessage(text, "user");
+        this.messages.append(text, "user");
         this.setPrompt("");
         this.setError("");
         this.emit("yada-message", {
@@ -1081,7 +818,7 @@ export function defineYadaWidget(name = "yada-chat"): void {
       const text = [...unread, ...(followUp ? [followUp] : [])].join("\n\n");
       if (job?.status === "completed" && text && this.submit(text)) {
         if (followUp) {
-          this.appendMessage(followUp, "user");
+          this.messages.append(followUp, "user");
           this.setPrompt("");
         }
       } else if (unread.length)
@@ -1092,7 +829,8 @@ export function defineYadaWidget(name = "yada-chat"): void {
     }
 
     private async decide(approved: boolean): Promise<void> {
-      const { options, input, approvalId, controller, cursor } = this;
+      const { options, input, controller, cursor } = this;
+      const approvalId = this.approvals.id;
       if (
         !options ||
         !input ||
@@ -1101,9 +839,9 @@ export function defineYadaWidget(name = "yada-chat"): void {
         !this.isCurrent(controller)
       )
         return;
-      this.approve.disabled = this.decline.disabled = true;
-      this.clearApprovalTimer();
-      const remember = approved && this.remember.checked;
+      this.approvals.disable();
+      this.approvals.clearTimer();
+      const remember = approved && this.approvals.remembered;
       try {
         await options.client.decide(
           options.conversationId,
@@ -1124,7 +862,7 @@ export function defineYadaWidget(name = "yada-chat"): void {
           !this.isCurrent(controller) ||
           !this.active ||
           this.cursor !== cursor ||
-          this.approvalId !== approvalId
+          this.approvals.id !== approvalId
         )
           return;
         this.phase = "running";
@@ -1138,7 +876,7 @@ export function defineYadaWidget(name = "yada-chat"): void {
           this.isCurrent(controller) &&
           this.active &&
           this.cursor === cursor &&
-          this.approvalId === approvalId
+          this.approvals.id === approvalId
         ) {
           this.retry.hidden = false;
           this.setError(this.labels.decisionFailed, "decision");
