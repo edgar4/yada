@@ -1,4 +1,5 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+afterEach(() => vi.useRealTimers());
 import { z } from "zod";
 import { drivers, storageFixture } from "./helpers/storage.js";
 import { writeTool } from "../src/core/action.js";
@@ -98,7 +99,7 @@ for (const driver of drivers)
               "look*": "ask",
             }),
             system: "Help",
-            ...(decision === "expire" ? { approvalTtlMs: 300 } : {}),
+            ...(decision === "expire" ? { approvalTtlMs: 60_000 } : {}),
           },
         },
       });
@@ -112,8 +113,10 @@ for (const driver of drivers)
         JSON.stringify(["chat", "run"]),
         call.id,
       );
-      if (decision === "expire") await new Promise((r) => setTimeout(r, 350));
-      else
+      if (decision === "expire") {
+        vi.useFakeTimers({ toFake: ["Date"] });
+        vi.setSystemTime(Date.now() + 61_000);
+      } else
         await s.storage.actions.decide(s.identity, id, decision === "approve");
       await s.storage.jobs.update(s.identity, "chat", "run", {
         type: "queued",
@@ -174,6 +177,7 @@ for (const driver of drivers)
         origins: [],
         authenticate: () => Promise.resolve(s.identity),
         authorizeProfile: () => Promise.resolve(true),
+        rememberApprovals: ["run"],
       });
       const decide = (body: unknown) =>
         handler(
@@ -265,7 +269,7 @@ for (const driver of drivers)
         ),
       ).toMatchObject({ status: "awaiting_approval" });
     });
-    it("omits remember from approvals unless configured", async () => {
+    it("reports no remember scopes and ignores remember unless configured", async () => {
       const s = await storageFixture(driver);
       const handler = createHandler({
         storage: s.storage,
@@ -297,7 +301,25 @@ for (const driver of drivers)
           `http://localhost/v1/conversations/chat/runs/a/approvals/${id}`,
         ),
       );
-      expect(await response.json()).not.toHaveProperty("remember");
+      expect(await response.json()).toMatchObject({ remember: [] });
+      await s.storage.jobs.update(s.identity, "chat", "a", {
+        type: "awaiting_approval",
+        approvalId: id,
+      });
+      const decided = await handler(
+        new Request(
+          `http://localhost/v1/conversations/chat/runs/a/approvals/${id}/decision`,
+          {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ approved: true, remember: "conversation" }),
+          },
+        ),
+      );
+      expect(decided.status).toBe(202);
+      expect(
+        await s.storage.actions.remembered(s.identity, runId, "write", "1", {}),
+      ).toBe(false);
     });
 
     it("restricts remembered scopes with rememberApprovals", async () => {

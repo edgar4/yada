@@ -1,6 +1,9 @@
 import process from "node:process";
 import { URL, fileURLToPath } from "node:url";
 import { defineConfig } from "vitest/config";
+const databases = Boolean(
+  process.env.YADA_TEST_POSTGRES_URL || process.env.YADA_TEST_MYSQL_URL,
+);
 export default defineConfig({
   resolve: {
     alias: [
@@ -24,10 +27,8 @@ export default defineConfig({
   },
   test: {
     include: ["tests/**/*.test.ts"],
-    testTimeout:
-      process.env.YADA_TEST_POSTGRES_URL || process.env.YADA_TEST_MYSQL_URL
-        ? 30_000
-        : 5_000,
+    testTimeout: databases ? 30_000 : 5_000,
+    hookTimeout: databases ? 60_000 : 10_000,
     coverage: {
       provider: "v8",
       include: ["src/**/*.ts", "examples/starter/**/*.ts"],

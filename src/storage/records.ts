@@ -20,7 +20,8 @@ export function isRetryable(error: unknown) {
     errno === 1213 ||
     errno === 1205 ||
     code === "ER_LOCK_DEADLOCK" ||
-    code === "ER_LOCK_WAIT_TIMEOUT"
+    code === "ER_LOCK_WAIT_TIMEOUT" ||
+    (typeof code === "string" && code.startsWith("SQLITE_BUSY"))
   );
 }
 export const conversationOf = (runId: string) => {
@@ -67,6 +68,13 @@ export function recordStore(
   previousKeys: readonly string[] = [],
 ) {
   const cipher = storageCipher(encryptionKey, previousKeys);
+  const openOrUndefined = (id: string, value: string) => {
+    try {
+      return cipher.open(id, value);
+    } catch {
+      return undefined;
+    }
+  };
   const idFor = (key: string) => createHash("sha256").update(key).digest("hex");
   async function read(key: string) {
     const id = idFor(key);
@@ -74,6 +82,17 @@ export function recordStore(
     if (!raw) return undefined;
     const row = rowSchema.parse(raw);
     return { revision: row.revision, value: cipher.open(id, row.value) };
+  }
+  async function stamp(key: string) {
+    const raw: unknown = await db("yada_records")
+      .where({ id: idFor(key) })
+      .first("revision", "updated_at");
+    if (!raw) return undefined;
+    const row = rowSchema
+      .pick({ revision: true })
+      .extend({ updated_at: z.coerce.number() })
+      .parse(raw);
+    return `${String(row.revision)}:${String(row.updated_at)}`;
   }
   async function write(
     key: string,
@@ -235,7 +254,7 @@ export function recordStore(
         id: row.id,
         revision: row.revision,
         at: row.updated_at,
-        value: cipher.open(row.id, row.value),
+        value: openOrUndefined(row.id, row.value),
       }));
   }
   async function remove(key: string) {
@@ -275,6 +294,7 @@ export function recordStore(
   }
   return {
     read,
+    stamp,
     write,
     mutate,
     rowId: idFor,

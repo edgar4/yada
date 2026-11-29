@@ -45,9 +45,9 @@ export type ProviderResult = Readonly<{
   usage?: Readonly<{
     inputTokens: number;
     outputTokens: number;
-    cacheReadTokens?: number;
-    cacheWriteTokens?: number;
-    serverToolCalls?: number;
+    cacheReadTokens?: number | undefined;
+    cacheWriteTokens?: number | undefined;
+    serverToolCalls?: number | undefined;
   }>;
   content: string;
   toolCalls: readonly ToolCall[];
@@ -87,6 +87,7 @@ export type ToolRun = Readonly<{
   maxOutput: number;
   limits?: RunLimits;
   remainingCostMicros?: number | undefined;
+  fail?: () => void;
   runChild?: (options: RunOptions) => Promise<ChildRun>;
 }>;
 export type ChildRun = Readonly<{

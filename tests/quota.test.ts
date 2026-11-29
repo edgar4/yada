@@ -1,9 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { openDatabase } from "../src/storage/database.js";
+import { recordStore } from "../src/storage/records.js";
 import { drivers, storageFixture } from "./helpers/storage.js";
 import { createHandler } from "../src/service/http.js";
 import { createWorker } from "../src/service/worker.js";
 import { createFakeProvider } from "../src/providers/fake.js";
-import { settleRun, type QuotaOptions } from "../src/service/quota.js";
+import {
+  admitRun,
+  settleRun,
+  type QuotaOptions,
+} from "../src/service/quota.js";
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(1_000_000);
@@ -353,5 +359,78 @@ describe.each(drivers)("tenant quotas on %s", (driver) => {
     const s = await setup(driver);
     for (const id of ["a", "b", "c"])
       expect((await s.submit(id)).status).toBe(202);
+  });
+  it("keeps counters for windows another quota shape omits", async () => {
+    const s = await storageFixture(driver);
+    const { quota } = s.storage;
+    const key = JSON.stringify(["quota", "k"]);
+    const requests = { limit: 2, windowMs: 60_000 };
+    const costMicros = { limit: 100, windowMs: 60_000 };
+    await quota.consume(key, { requests, costMicros });
+    await quota.addCost(key, 60_000, 100);
+    await quota.consume(key, { requests });
+    await quota.consume(key, { costMicros: { limit: 1000, windowMs: 60_000 } });
+    expect(await quota.consume(key, { requests, costMicros })).toEqual({
+      retryAfterMs: 60_000,
+    });
+  });
+  it("charges a settled run once", async () => {
+    const s = await storageFixture(driver);
+    const { quota } = s.storage;
+    const key = JSON.stringify(["quota", "k"]);
+    const other = JSON.stringify(["quota", "j"]);
+    await quota.settle(key, 60_000, "run", 60);
+    await quota.settle(key, 60_000, "run", 60);
+    await quota.settle(key, 60_000, "other", 40);
+    expect(
+      await quota.consume(key, {
+        costMicros: { limit: 100, windowMs: 60_000 },
+      }),
+    ).toBeDefined();
+    await quota.settle(key, 60_000, "run", 0);
+    await quota.settle(other, 60_000, "run", 0);
+    await quota.settle(other, 60_000, "run", 60);
+    expect(
+      await quota.consume(other, {
+        costMicros: { limit: 100, windowMs: 60_000 },
+      }),
+    ).toBeUndefined();
+  });
+  it("returns the global hold when the scoped consume throws", async () => {
+    const s = await storageFixture(driver);
+    const { quota } = s.storage;
+    const options: QuotaOptions = {
+      globalCostMicros: { limit: 400, windowMs: 60_000 },
+      reserveCostMicros: 400,
+    };
+    const failing = {
+      ...quota,
+      consume: (...args: Parameters<typeof quota.consume>) =>
+        args[0] === JSON.stringify(["quota-global"])
+          ? quota.consume(...args)
+          : Promise.reject(new Error("down")),
+    };
+    await expect(
+      admitRun(failing, s.identity, options, "run", "p"),
+    ).rejects.toThrow("down");
+    expect(await admitRun(quota, s.identity, options, "other", "p")).toBe(
+      undefined,
+    );
+  });
+  it("keeps a corrupt lease row instead of resetting it", async () => {
+    const s = await storageFixture(driver);
+    const key = JSON.stringify(["lease", "k"]);
+    const db = await openDatabase(s.config);
+    try {
+      const records = recordStore(db, s.config.encryptionKey);
+      await records.write(key, { leases: { a: "bad" } }, 0);
+      await expect(s.storage.quota.lease(key, "b", 5, 1000)).rejects.toThrow();
+      await expect(s.storage.quota.release(key, "a")).rejects.toThrow();
+      expect((await records.read(key))?.value).toEqual({
+        leases: { a: "bad" },
+      });
+    } finally {
+      await db.destroy();
+    }
   });
 });

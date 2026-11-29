@@ -46,7 +46,7 @@ export const actionTransitions: Readonly<
   unknown: [],
   undelivered: [],
 };
-export const executedStatuses = actionTransitions.executing;
+export const postExecutionStatuses = actionTransitions.executing;
 function advance(state: Action, to: Action["status"]) {
   if (!actionTransitions[state.status].includes(to))
     throw new Error(`Invalid action transition ${state.status} -> ${to}`);
@@ -203,7 +203,14 @@ export function createActionStore(
                 : "declined";
           advance(state, next);
           if (next === "approved" && content) state.content = content;
-        } else if (state.status !== (approved ? "approved" : "declined"))
+        } else if (
+          state.status !== (approved ? "approved" : "declined") &&
+          !(
+            approved &&
+            (state.status === "executing" ||
+              postExecutionStatuses.includes(state.status))
+          )
+        )
           throw new ActionConflict();
         return { value: state, result: state };
       }),

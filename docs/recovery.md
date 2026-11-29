@@ -51,7 +51,7 @@ The service worker also passes the lease to terminal job updates and retries, so
 
 Competing claims raise `RunLeaseError` while a lease remains active. After a crash, retry after expiry. Each new claim receives a unique token; stale workers cannot overwrite the replacement worker's checkpoint. Database compare-and-swap checks prevent lost updates.
 
-Failure to persist a checkpoint raises `CheckpointError`; no successful answer is returned before its outcome is committed. Lease-renewal failures abort execution and leave the run recoverable after expiry. Cancellation requested by the caller is persisted. If a write has an uncertain result, the run remains reconciling until its receipt resolves; cancellation cannot discard that evidence. Ordinary model or tool errors otherwise produce terminal `dependency_failed` outcomes.
+Failure to persist a checkpoint raises `CheckpointError`; no successful answer is returned before its outcome is committed. Lease-renewal failures abort execution and leave the run recoverable after expiry. Cancellation requested by the caller is persisted. If a write has an uncertain result, the run remains reconciling until its receipt resolves, for at most one hour; cancellation or the end of that window marks the action `unknown` and ends the run. Ordinary model or tool errors otherwise produce terminal `dependency_failed` outcomes.
 
 ## Replay boundaries
 

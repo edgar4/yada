@@ -11,8 +11,9 @@ import type {
 import { z } from "zod";
 import { contentText } from "../../core/content.js";
 import { optionalImport } from "../../optional.js";
-import { uniqueSources, withTrailingImages } from "../shared.js";
-import type { ServerToolSettings } from "../options.js";
+import { uniqueSources } from "../../core/content.js";
+import { objectArgs, withTrailingImages } from "../shared.js";
+import type { ClientSettings, Effort, ServerToolSettings } from "../options.js";
 import type {
   Content,
   ProviderAdapter,
@@ -22,16 +23,13 @@ import type {
 } from "../../core/contracts.js";
 
 export type GeminiSettings = Pick<ServerToolSettings, "serverTools"> &
+  ClientSettings &
   Readonly<{
     apiKey: string;
     model: string;
     maxTokens: number;
-    maxRetries: number;
-    timeoutMs?: number | undefined;
-    baseUrl?: string | undefined;
-    headers?: Record<string, string> | undefined;
     temperature?: number | undefined;
-    effort?: "low" | "medium" | "high" | "xhigh" | "max" | undefined;
+    effort?: Effort | undefined;
   }>;
 
 const generatedPrefix = "gemini_call_";
@@ -78,7 +76,7 @@ function toContent(turn: Turn): GeminiContent {
         return {
           ...(id && !id.startsWith(generatedPrefix) && { id }),
           ...(name && { name }),
-          args: z.record(z.string(), z.unknown()).parse(args),
+          args: objectArgs(args),
         };
       };
       return {
@@ -242,25 +240,26 @@ const completion = (chunks: readonly GenerateContentResponse[]): Completion => {
 };
 
 export function nativeGeminiAdapter(settings: GeminiSettings): ProviderAdapter {
-  let client: Promise<GoogleGenAI> | undefined;
+  let sdk:
+    Promise<{ client: GoogleGenAI; levels: typeof ThinkingLevel }> | undefined;
   const load = () =>
-    (client ??= optionalImport(
+    (sdk ??= optionalImport(
       () => import("@google/genai"),
       "@google/genai",
       "The Gemini provider",
-    ).then(
-      ({ GoogleGenAI }) =>
-        new GoogleGenAI({
-          apiKey: settings.apiKey,
-          httpOptions: {
-            retryOptions: { attempts: settings.maxRetries + 1 },
-            ...(settings.timeoutMs && { timeout: settings.timeoutMs }),
-            ...(settings.baseUrl && { baseUrl: settings.baseUrl }),
-            ...(settings.headers && { headers: settings.headers }),
-          },
-        }),
-    ));
-  const params = (request: ProviderRequest) => {
+    ).then(({ GoogleGenAI, ThinkingLevel: levels }) => ({
+      levels,
+      client: new GoogleGenAI({
+        apiKey: settings.apiKey,
+        httpOptions: {
+          retryOptions: { attempts: settings.maxRetries + 1 },
+          ...(settings.timeoutMs && { timeout: settings.timeoutMs }),
+          ...(settings.baseUrl && { baseUrl: settings.baseUrl }),
+          ...(settings.headers && { headers: settings.headers }),
+        },
+      }),
+    })));
+  const params = (request: ProviderRequest, levels: typeof ThinkingLevel) => {
     request.signal.throwIfAborted();
     const tools: Tool[] = [
       ...(request.tools.length
@@ -296,11 +295,12 @@ export function nativeGeminiAdapter(settings: GeminiSettings): ProviderAdapter {
         }),
       ...(settings.effort && {
         thinkingConfig: {
-          thinkingLevel: (settings.effort === "low" ||
-          settings.effort === "medium"
-            ? settings.effort
-            : "high"
-          ).toUpperCase() as unknown as ThinkingLevel,
+          thinkingLevel:
+            settings.effort === "low"
+              ? levels.LOW
+              : settings.effort === "medium"
+                ? levels.MEDIUM
+                : levels.HIGH,
         },
       }),
     };
@@ -314,17 +314,19 @@ export function nativeGeminiAdapter(settings: GeminiSettings): ProviderAdapter {
     name: "gemini",
     capabilities: { toolCalling: true, vision: true, retries: true },
     async complete(request) {
-      const response = await (
-        await load()
-      ).models.generateContent(params(request));
+      const { client, levels } = await load();
+      const response = await client.models.generateContent(
+        params(request, levels),
+      );
       request.signal.throwIfAborted();
       return toResult(completion([response]));
     },
     async *stream(request) {
       const chunks: GenerateContentResponse[] = [];
-      for await (const chunk of await (
-        await load()
-      ).models.generateContentStream(params(request))) {
+      const { client, levels } = await load();
+      for await (const chunk of await client.models.generateContentStream(
+        params(request, levels),
+      )) {
         chunks.push(chunk);
         for (const part of chunk.candidates?.[0]?.content?.parts ?? [])
           if (part.text && !part.thought)

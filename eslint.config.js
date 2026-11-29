@@ -58,4 +58,29 @@ export default ts.config(
       ],
     },
   },
+  {
+    files: [
+      "src/core/**/*.ts",
+      "src/providers/**/*.ts",
+      "src/storage/**/*.ts",
+      "src/service/**/*.ts",
+      "src/connectors/**/*.ts",
+      "src/coding/**/*.ts",
+      "src/cli/**/*.{ts,tsx}",
+      "src/skills/**/*.ts",
+      "src/evals/**/*.ts",
+    ],
+    rules: {
+      "no-restricted-globals": [
+        "error",
+        "window",
+        "document",
+        "navigator",
+        "localStorage",
+        "sessionStorage",
+        "HTMLElement",
+        "customElements",
+      ],
+    },
+  },
 );

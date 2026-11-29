@@ -7,7 +7,7 @@ import {
 import type { Identity } from "../core/contracts.js";
 import { ToolCallError } from "../core/tool.js";
 import {
-  executedStatuses,
+  postExecutionStatuses,
   operationId,
   undeliveredOutcome,
   unknownOutcome,
@@ -15,6 +15,8 @@ import {
   type RememberScope,
 } from "../storage/actions.js";
 import { CheckpointError } from "../core/checkpoint.js";
+const checkpointFailure = (cause: unknown) =>
+  Object.assign(new CheckpointError(), { cause });
 export function actionExecutor(
   store: ActionStore,
   identity: Identity,
@@ -23,7 +25,7 @@ export function actionExecutor(
   leaseToken?: string,
   rememberScopes?: readonly RememberScope[],
 ): ActionExecutor {
-  const execute: ActionExecutor = async (tool, call, signal) => {
+  const execute: ActionExecutor = async (tool, call, signal, run) => {
     const id = operationId(identity, runId, call.id);
     let state = await store.load(identity, id);
     if (!state) {
@@ -58,7 +60,8 @@ export function actionExecutor(
       JSON.stringify(state.args) !== JSON.stringify(call.args)
     )
       throw new Error("Action mismatch");
-    if (executedStatuses.includes(state.status)) return state.receipt ?? "";
+    if (postExecutionStatuses.includes(state.status))
+      return state.receipt ?? "";
     const unresolved = async (): Promise<string | Suspension> => {
       if (tool.reconcile) return { status: "reconciling", approvalId: id };
       await store.unknown(identity, id);
@@ -87,8 +90,8 @@ export function actionExecutor(
           id,
           leaseToken === undefined ? undefined : { runId, token: leaseToken },
         );
-      } catch {
-        throw new CheckpointError();
+      } catch (error) {
+        throw checkpointFailure(error);
       }
       if (began) {
         try {
@@ -99,6 +102,7 @@ export function actionExecutor(
                 signal,
                 operationId: id,
                 version: current.version,
+                ...(run && { run }),
               }),
             signal,
           );
@@ -173,8 +177,8 @@ export function actionExecutor(
             )
           )
             await store.receipt(identity, id, "answered");
-        } catch {
-          throw new CheckpointError();
+        } catch (error) {
+          throw checkpointFailure(error);
         }
         state = (await store.load(identity, id)) ?? state;
       }

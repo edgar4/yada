@@ -14,7 +14,7 @@ import type {
   RunCheckpoint,
   Turn,
 } from "../src/index.js";
-const identity = { actorId: "a", tenantId: "t" };
+import { identity } from "./helpers/fixtures.js";
 const answer: ProviderResult = {
   content: "Done",
   toolCalls: [],

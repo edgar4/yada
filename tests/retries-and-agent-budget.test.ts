@@ -8,13 +8,13 @@ import {
   run,
 } from "../src/index.js";
 import { transient } from "../src/core/transient.js";
-import type { ProviderAdapter, ProviderResult } from "../src/index.js";
+import type { ProviderAdapter } from "../src/index.js";
 import { chatReply, claudeReply, stubFetch } from "./helpers/http.js";
+import { identity, say } from "./helpers/fixtures.js";
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.useRealTimers();
 });
-const identity = { actorId: "a", tenantId: "t" };
 const input = {
   tools: [],
   identity,
@@ -24,11 +24,6 @@ const input = {
     return AbortSignal.timeout(20_000);
   },
 };
-const say = (content: string): ProviderResult => ({
-  content,
-  toolCalls: [],
-  finishReason: "stop",
-});
 
 describe("transient", () => {
   class APIConnectionError extends Error {}
@@ -220,13 +215,11 @@ describe("providers", () => {
     tools: [],
     signal: AbortSignal.timeout(5000),
   });
-  it("keeps the default max tokens for providers that ignore effort", async () => {
+  it("keeps the default max tokens for providers without effort", async () => {
     const calls = stubFetch(() => chatReply());
-    await createProvider({
-      provider: "deepseek",
-      apiKey: "k",
-      effort: "max",
-    }).complete(request());
+    await createProvider({ provider: "deepseek", apiKey: "k" }).complete(
+      request(),
+    );
     expect(JSON.stringify(calls[0]?.body)).toContain("8192");
     expect(JSON.stringify(calls[0]?.body)).not.toContain("32000");
   });

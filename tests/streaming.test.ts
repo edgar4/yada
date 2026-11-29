@@ -1,4 +1,5 @@
-import { expect, it, vi } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
+afterEach(() => vi.useRealTimers());
 import { z } from "zod";
 import { storageFixture } from "./helpers/storage.js";
 import {
@@ -9,9 +10,11 @@ import {
   readTool,
   run,
   type AgentEvent,
+  type ProviderAdapter,
   type ProviderResult,
 } from "../src/index.js";
 import { eventSchema } from "../src/service/contracts.js";
+import { identity } from "./helpers/fixtures.js";
 const lookup = readTool({
   name: "lookup",
   description: "Lookup",
@@ -33,7 +36,6 @@ const script = (_: unknown, call: number): ProviderResult =>
         finishReason: "stop",
         usage: { inputTokens: 5, outputTokens: 4 },
       };
-const identity = { actorId: "a", tenantId: "t" };
 const options = (
   provider = createFakeProvider(script, ["Hello ", "there"]),
 ) => ({
@@ -181,17 +183,19 @@ it("behaves as before without a shared bus", async () => {
   expect(events.at(-1)?.type).toBe("completed");
   expect(s.stream).not.toHaveBeenCalled();
 });
-it("re-authenticates a waiting stream at most every five seconds", async () => {
+it("re-authenticates a waiting stream every five seconds", async () => {
   const s = await service(createEventBus());
+  const before = s.authenticate.mock.calls.length;
+  vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
   const controller = new AbortController();
   const response = await s.call("/a/events", { signal: controller.signal });
   const reader = response.body?.getReader();
   await reader?.read();
   const pending = reader?.read().catch(() => undefined);
-  await new Promise((resolve) => setTimeout(resolve, 1300));
+  await vi.advanceTimersByTimeAsync(12_000);
   controller.abort();
   await pending;
-  expect(s.authenticate.mock.calls.length).toBeLessThanOrEqual(3);
+  expect(s.authenticate.mock.calls.length - before).toBe(3);
 });
 it("records parallel read calls in call order and keeps profile hooks", async () => {
   const s = await storageFixture("sqlite");
@@ -252,4 +256,50 @@ it("records parallel read calls in call order and keeps profile hooks", async ()
     "tool_finished:fast",
   ]);
   expect(seen).toContain("run_finished");
+});
+
+it("slows a stream down when hooks fall behind without dropping events", async () => {
+  let yielded = 0;
+  let release: () => void = () => undefined;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const result: ProviderResult = {
+    content: "x",
+    toolCalls: [],
+    finishReason: "stop",
+  };
+  const provider: ProviderAdapter = {
+    name: "slow-hook",
+    capabilities: { toolCalling: true },
+    complete: () => Promise.resolve(result),
+    async *stream() {
+      for (let i = 0; i < 2000; i++) {
+        await Promise.resolve();
+        yielded++;
+        yield { type: "text" as const, delta: "x" };
+      }
+      return result;
+    },
+  };
+  let deltas = 0;
+  const pending = run({
+    provider,
+    tools: [],
+    identity: { actorId: "a", tenantId: "t" },
+    input: "hi",
+    system: "s",
+    signal: AbortSignal.timeout(20_000),
+    hooks: {
+      async onEvent(event) {
+        await gate;
+        if (event.type === "text_delta") deltas++;
+      },
+    },
+  });
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  expect(yielded).toBeLessThan(600);
+  release();
+  await pending;
+  expect(deltas).toBe(2000);
 });

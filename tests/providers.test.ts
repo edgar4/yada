@@ -107,7 +107,7 @@ describe("provider adapters", () => {
       expect((await s.provider.complete(request)).finishReason).toBe("length");
     },
   );
-  it("rejects malformed calls", async () => {
+  it("passes malformed call arguments through for the tool to reject", async () => {
     const s = setup(
       new AIMessageChunk({
         content: "",
@@ -122,7 +122,22 @@ describe("provider adapters", () => {
         ],
       }),
     );
-    await expect(s.provider.complete(request)).rejects.toThrow("Invalid model");
+    expect((await s.provider.complete(request)).toolCalls).toEqual([
+      { id: "bad", name: "lookup", args: "not-json" },
+    ]);
+  });
+  it("keeps the usage fields a model reports", async () => {
+    const s = setup(
+      new AIMessageChunk({
+        content: "Hi",
+        response_metadata: { stop_reason: "end_turn" },
+        usage_metadata: { input_tokens: 7 } as never,
+      }),
+    );
+    expect((await s.provider.complete(request)).usage).toEqual({
+      inputTokens: 7,
+      outputTokens: 0,
+    });
   });
   it("rejects missing call IDs", async () => {
     const s = setup(

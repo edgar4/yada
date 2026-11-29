@@ -16,17 +16,17 @@ export function coordinateOAuthTransport(
   transport: StreamableHTTPClientTransport,
   oauth: McpOAuth,
 ): void {
+  const background = transport as unknown as {
+    _startOrAuthSse?: (...args: unknown[]) => Promise<void>;
+  };
+  if (typeof background._startOrAuthSse !== "function")
+    throw new Error("Unsupported MCP OAuth transport");
   const coordinate = oauth.coordinate;
   if (!coordinate) return;
   const send = transport.send.bind(transport);
   transport.send = (message, options) =>
     safe(() => coordinate(() => send(message, options)));
   // SDK 1.32.2 has no public hook for authentication during background SSE reconnects.
-  const background = transport as unknown as {
-    _startOrAuthSse?: (...args: unknown[]) => Promise<void>;
-  };
-  if (typeof background._startOrAuthSse !== "function")
-    throw new Error("Unsupported MCP OAuth transport");
   const start = background._startOrAuthSse.bind(transport);
   const context = new AsyncLocalStorage<{ active: boolean }>();
   background._startOrAuthSse = (...args) => {

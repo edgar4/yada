@@ -2,6 +2,7 @@
   {
     "server": {
       "name": "fixture",
+      "trustAnnotations": true,
       "command": "node",
       "args": ["--import", "tsx", "tests/fixtures/mcp-server.ts"]
     },

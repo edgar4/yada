@@ -2,8 +2,8 @@ import { expect, it, vi } from "vitest";
 import { connectMcp, readTool, reconnectingMcp } from "../src/index.js";
 import type { McpConnection, ReadTool } from "../src/index.js";
 import { z } from "zod";
+import { identity } from "./helpers/fixtures.js";
 
-const identity = { actorId: "a", tenantId: "t" };
 it("rediscovers a restarted real stdio server", async () => {
   let latest: McpConnection | undefined;
   const authorize = vi.fn(() => Promise.resolve(true));
@@ -241,7 +241,9 @@ it("reconnects with the connection's configured timeout", async () => {
   const aborted: boolean[] = [];
   const connect = vi.fn(async (signal: AbortSignal) => {
     if (connect.mock.calls.length === 1) return first;
-    await new Promise((resolve) => setTimeout(resolve, 150));
+    await new Promise((resolve) => {
+      signal.addEventListener("abort", resolve, { once: true });
+    });
     aborted.push(signal.aborted);
     return connection();
   });

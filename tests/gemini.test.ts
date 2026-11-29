@@ -250,6 +250,21 @@ describe("tool calls", () => {
     ]);
   });
 
+  it("replays a stored call without arguments", async () => {
+    const calls = stubFetch((call) =>
+      call === 1
+        ? reply([{ functionCall: { name: "lookup" }, thoughtSignature: "s1" }])
+        : reply([{ text: "Done" }]),
+    );
+    expect(await loop(vi.fn(() => Promise.resolve("x")))).toEqual({
+      status: "completed",
+      text: "Done",
+    });
+    expect(
+      (calls[1]?.body["contents"] as { parts: object[] }[])[1]?.parts[0],
+    ).toMatchObject({ functionCall: { name: "lookup", args: {} } });
+  });
+
   it("keeps ids supplied by Gemini", async () => {
     const calls = stubFetch((call) =>
       call === 1

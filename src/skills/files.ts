@@ -19,7 +19,10 @@ const textExtensions = new Set([
   ".svg",
 ]);
 
-export async function skillDirectories(root: string): Promise<string[]> {
+export async function skillDirectories(
+  root: string,
+  lenient = false,
+): Promise<string[]> {
   const found: string[] = [];
   let count = 0;
   async function visit(path: string, depth: number) {
@@ -43,7 +46,7 @@ export async function skillDirectories(root: string): Promise<string[]> {
     const entries = await readdir(path, { withFileTypes: true });
     if (entries.length > 256)
       throw new Error("Too many skill directory entries");
-    if (entries.some((entry) => entry.isSymbolicLink()))
+    if (!lenient && entries.some((entry) => entry.isSymbolicLink()))
       throw new Error("Skill symlinks are not supported");
     if (entries.some((entry) => entry.name === "SKILL.md" && entry.isFile())) {
       found.push(path);

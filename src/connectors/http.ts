@@ -3,7 +3,7 @@ import { readTool } from "../core/tool.js";
 import { abortable } from "../core/abort.js";
 import type { Identity } from "../core/contracts.js";
 
-type Headers_ = Readonly<Record<string, string>>;
+type HeaderValues = Readonly<Record<string, string>>;
 const placeholder = /\{([A-Za-z_]\w*)\}/g;
 
 export function httpReadTool<S extends z.ZodType>(options: {
@@ -17,7 +17,9 @@ export function httpReadTool<S extends z.ZodType>(options: {
   ) => Readonly<Record<string, string | undefined>>;
   pathParameters?: (args: z.output<S>) => Readonly<Record<string, string>>;
   authorize: (identity: Identity) => Promise<boolean>;
-  headers?: Headers_ | ((identity: Identity) => Headers_ | Promise<Headers_>);
+  headers?:
+    | HeaderValues
+    | ((identity: Identity) => HeaderValues | Promise<HeaderValues>);
   maxBytes?: number;
 }) {
   const origin = new URL(options.origin);
@@ -84,8 +86,11 @@ export function httpReadTool<S extends z.ZodType>(options: {
         redirect: "error",
         signal,
       });
-      if (!response.ok) throw new Error("HTTP read failed");
       const body = response.body as ReadableStream<Uint8Array> | null;
+      if (!response.ok) {
+        await body?.cancel().catch(() => undefined);
+        throw new Error("HTTP read failed");
+      }
       if (!body) return "";
       const reader = body.getReader();
       const chunks: Uint8Array[] = [];
@@ -102,7 +107,7 @@ export function httpReadTool<S extends z.ZodType>(options: {
           Buffer.concat(chunks),
         );
       } finally {
-        await reader.cancel();
+        await reader.cancel().catch(() => undefined);
         reader.releaseLock();
       }
     },

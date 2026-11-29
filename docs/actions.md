@@ -16,7 +16,7 @@ Yada binds approval to the authenticated tenant and actor, run, tool call, exact
 
 Before execution, Yada rechecks authorization and prepared state. Duplicate decisions cannot execute an action twice. Once execution starts, subsequent recovery checks the receipt; it does not issue the write again. A lost response produces `reconciling`, including when cancellation interrupts an already-started write. Cancellation cannot undo an external change.
 
-Persist operation receipts in the system that owns the mutation. If the backend cannot resolve an ambiguous result, the run remains reconciling for operator investigation; do not retry it under a new operation ID. A new tool version or changed arguments require a new proposal. Do not implement writes through `readTool` or read-only MCP annotations.
+Persist operation receipts in the system that owns the mutation. If the backend cannot resolve an ambiguous result, the run stays reconciling for up to one hour; then the worker marks the action `unknown` and fails the run with `dependency_failed`. Cancelling a reconciling run likewise marks the action `unknown` and ends the run as `cancelled`. Investigate the receipt and do not retry under a new operation ID. A new tool version or changed arguments require a new proposal. Do not implement writes through `readTool` or read-only MCP annotations.
 
 ## Action lifecycle
 
@@ -44,9 +44,9 @@ A tool that knows its request never reached the backend throws `ToolCallError` w
 
 A decision may include `remember: "run" | "conversation"`. Later actions with the same tool name, tool version and identical arguments are approved automatically within that run, or within any run of that same conversation. Grants belong to the authenticated tenant and actor and never apply to another conversation or identity. Auto-approved actions still recheck authorization and prepared state before executing. Declined or expired decisions are never remembered. Conversation grants have no expiry; they last until the conversation is erased, so offer `"conversation"` only for low-risk tools. Upgrading deletes grants stored by earlier versions, which could not be tied to a conversation; users approve those actions again.
 
-`createHandler({ rememberApprovals })` restricts the scopes the service accepts. It defaults to `["run", "conversation"]`; `["run"]` keeps only run grants and `[]` turns remembering off. A disallowed `remember` is ignored and the decision still applies. When the option is set, `GET` on an approval reports the allowed scopes as `remember`, and the widget hides its checkbox when `"run"` is not among them. The option governs new grants only: grants stored before it was set keep applying until their run or conversation is erased.
+`createHandler({ rememberApprovals })` sets the scopes the service accepts. Remembering is off by default (`[]`); pass `["run"]` for run grants or `["run", "conversation"]` for both. A `remember` that is not enabled is ignored and the decision still applies. `GET` on an approval reports the enabled scopes as `remember`, and the widget hides its checkbox when `"run"` is not among them. The option governs new grants only: grants stored before it was set keep applying until their run or conversation is erased.
 
-`createWorker({ rememberApprovals })` takes the same list and decides which existing grants still apply, so `[]` also stops grants made before you turned remembering off. Set it on both to turn remembering off completely.
+`createWorker({ rememberApprovals })` takes the same list and decides which existing grants still apply, so `[]` also stops grants made before you turned remembering off. Set it to `[]` on both to ignore grants stored earlier.
 
 Set the approval lifetime with the `ttlMs` argument of `actionExecutor` or the worker profile `approvalTtlMs`. A run waiting for approval is woken when that lifetime ends.
 

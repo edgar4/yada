@@ -9,29 +9,14 @@ import {
   createFakeProvider,
   listSessions,
 } from "../src/index.js";
-import type {
-  ProviderResult,
-  ReadTool,
-  Tool,
-  WriteTool,
-} from "../src/index.js";
+import type { ReadTool, Tool, WriteTool } from "../src/index.js";
 import { settled } from "../src/coding/agent.js";
 import { diff, truncate } from "../src/coding/tools.js";
 import { commands } from "../src/cli/coding.js";
 import { callSummary, resultSummary, failureText } from "../src/cli/format.js";
+import { identity, say, call } from "./helpers/fixtures.js";
 
-const identity = { actorId: "a", tenantId: "t" };
 const signal = new AbortController().signal;
-const say = (content: string): ProviderResult => ({
-  content,
-  toolCalls: [],
-  finishReason: "stop",
-});
-const call = (name: string, args: unknown, id = "c1"): ProviderResult => ({
-  content: "",
-  toolCalls: [{ id, name, args }],
-  finishReason: "tool_calls",
-});
 let root: string;
 let home: string;
 let tools: Map<string, Tool>;

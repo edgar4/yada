@@ -35,16 +35,19 @@ export function createNodeServer(
         if (incoming.method !== "GET" && incoming.method !== "HEAD")
           init.body = Readable.toWeb(incoming) as ReadableStream<Uint8Array>;
         request = new Request(
-          new URL(incoming.url ?? "/", "http://localhost"),
+          new URL(
+            `http://localhost${incoming.url?.startsWith("/") ? incoming.url : "/"}`,
+          ),
           init,
         );
         return handler(request);
       })
       .then(async (response) => {
-        outgoing.writeHead(
-          response.status,
-          Object.fromEntries(response.headers),
-        );
+        const cookies = response.headers.getSetCookie();
+        outgoing.writeHead(response.status, {
+          ...Object.fromEntries(response.headers),
+          ...(cookies.length ? { "set-cookie": cookies } : {}),
+        });
         if (!response.body) {
           outgoing.end();
           return;
@@ -55,8 +58,13 @@ export function createNodeServer(
           if (controller.signal.aborted) break;
           if (!outgoing.write(chunk))
             await new Promise<void>((resolve) => {
-              outgoing.once("drain", resolve);
-              outgoing.once("close", resolve);
+              const done = () => {
+                outgoing.off("drain", done);
+                outgoing.off("close", done);
+                resolve();
+              };
+              outgoing.on("drain", done);
+              outgoing.on("close", done);
             });
         }
         outgoing.end();

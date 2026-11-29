@@ -3,7 +3,11 @@ import { z } from "zod";
 import type { Identity, Turn } from "../core/contracts.js";
 import type { YadaStorage } from "../storage/index.js";
 import { elicitationTool, validElicitation } from "../core/action.js";
-import { ActionConflict, executedStatuses } from "../storage/actions.js";
+import {
+  ActionConflict,
+  postExecutionStatuses,
+  type RememberScope,
+} from "../storage/actions.js";
 import { JobConflict } from "../storage/jobs.js";
 import { contentText, sourcesOf, type Source } from "../core/content.js";
 import type { ConversationMessage } from "../storage/conversations.js";
@@ -46,7 +50,7 @@ export async function readJson(
       const part = await reader.read();
       if (part.done) break;
       length += part.value.byteLength;
-      if (length > maximum) throw new RangeError("Request too large");
+      if (length > maximum) throw new HttpError(413, "Request too large");
       chunks.push(part.value);
     }
   } finally {
@@ -87,6 +91,7 @@ const visibleMessages = (messages: readonly ConversationMessage[]) => {
   });
 };
 const LEASE_TTL_MS = 30_000;
+const maxPollMs = 2000;
 const parseRequest = <T>(schema: z.ZodType<T>, value: unknown) => {
   const parsed = schema.safeParse(value);
   if (!parsed.success) throw new HttpError(400, "Invalid request");
@@ -96,7 +101,7 @@ export type HandlerLimits = Readonly<{
   requestsPerMinute?: number;
   streamsPerActor?: number;
 }>;
-export type RememberScope = "run" | "conversation";
+export type { RememberScope };
 
 export function createHandler(options: {
   storage: YadaStorage;
@@ -112,16 +117,19 @@ export function createHandler(options: {
 }) {
   const pollMs = options.bus ? 500 : 100;
   const allowsRemember = (scope: RememberScope) =>
-    options.rememberApprovals?.includes(scope) ?? true;
+    options.rememberApprovals?.includes(scope) ?? false;
   const requestsPerMinute = options.limits?.requestsPerMinute ?? 600;
   const maxStreams = options.limits?.streamsPerActor ?? 8;
   const windows = new Map<string, { start: number; used: number }>();
   const streams = new Map<string, number>();
+  let nextSweep = 0;
   const retryAfter = (key: string) => {
     const now = Date.now();
-    if (windows.size > 10_000)
+    if (windows.size > 10_000 && now >= nextSweep) {
+      nextSweep = now + 60_000;
       for (const [name, window] of windows)
         if (now - window.start >= 60_000) windows.delete(name);
+    }
     let window = windows.get(key);
     if (!window || now - window.start >= 60_000) {
       window = { start: now, used: 0 };
@@ -218,7 +226,14 @@ export function createHandler(options: {
             return json({ error: "Method not allowed" }, 405);
           const query = parseRequest(
             z.object({
-              after: z.string().regex(/^\d+:/).optional(),
+              after: z
+                .string()
+                .refine(
+                  (value) =>
+                    /^\d+:/.test(value) &&
+                    Number.isSafeInteger(Number(value.split(":")[0])),
+                )
+                .optional(),
               limit: z.coerce.number().int().min(1).max(100).default(50),
             }),
             Object.fromEntries(url.searchParams),
@@ -335,9 +350,7 @@ export function createHandler(options: {
             preview: action.preview,
             status: action.status,
             expiresAt: action.expiresAt,
-            ...(options.rememberApprovals
-              ? { remember: options.rememberApprovals }
-              : {}),
+            remember: options.rememberApprovals ?? [],
           });
         if (request.method !== "POST" || !match[3].endsWith("/decision"))
           return json({ error: "Method not allowed" }, 405);
@@ -353,7 +366,7 @@ export function createHandler(options: {
           const applied =
             action.status === "declined"
               ? !decision.approved
-              : ["approved", "executing", ...executedStatuses].includes(
+              : ["approved", "executing", ...postExecutionStatuses].includes(
                   action.status,
                 ) && decision.approved;
           if (applied) return json({ accepted: true }, 202);
@@ -395,6 +408,8 @@ export function createHandler(options: {
           id,
           approvalId,
         );
+        if (decided.status === "expired")
+          throw new HttpError(409, "Approval expired");
         return json({ accepted: true }, 202);
       }
       if (match[3] === "messages") {
@@ -468,6 +483,7 @@ export function createHandler(options: {
       };
       const stopped = new AbortController();
       const signal = AbortSignal.any([request.signal, stopped.signal]);
+      request.signal.addEventListener("abort", release, { once: true });
       const encoder = new TextEncoder();
       const pending: RunEvent[] = [];
       let wake: (() => void) | undefined;
@@ -498,6 +514,7 @@ export function createHandler(options: {
         });
       let authenticatedAt = Date.now();
       let loadedAt = 0;
+      let waitMs = pollMs;
       headers.set("content-type", "application/x-ndjson; charset=utf-8");
       return new Response(
         new ReadableStream<Uint8Array>({
@@ -510,13 +527,13 @@ export function createHandler(options: {
                 signal.throwIfAborted();
                 const live = pending.splice(0);
                 if (
-                  Date.now() - loadedAt < pollMs &&
+                  Date.now() - loadedAt < waitMs &&
                   live.every((event) => event.sequence <= cursor)
                 ) {
                   for (const event of live) send(event);
                   if (live.length) return;
                   if (!pending.length)
-                    await idle(pollMs - (Date.now() - loadedAt));
+                    await idle(waitMs - (Date.now() - loadedAt));
                   continue;
                 }
                 if (Date.now() - authenticatedAt >= 5000) {
@@ -558,8 +575,12 @@ export function createHandler(options: {
                   controller.close();
                   return;
                 }
+                waitMs =
+                  events.length || live.length
+                    ? pollMs
+                    : Math.min(waitMs * 2, maxPollMs);
                 if (events.length || live.length) return;
-                if (!pending.length) await idle(pollMs);
+                if (!pending.length) await idle(waitMs);
               }
             } catch (error) {
               unsubscribe?.();
@@ -584,8 +605,6 @@ export function createHandler(options: {
         return json({ error: error.message }, 409);
       if (error instanceof SyntaxError || error instanceof URIError)
         return json({ error: "Invalid request" }, 400);
-      if (error instanceof RangeError)
-        return json({ error: "Request too large" }, 413);
       report(error, request);
       return json({ error: "Request failed" }, 503);
     }

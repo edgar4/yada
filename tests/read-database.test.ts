@@ -6,7 +6,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createReadDatabase } from "../src/connectors/database.js";
-const identity = { actorId: "a", tenantId: "t" };
+import { identity } from "./helpers/fixtures.js";
 const signal = () => AbortSignal.timeout(5000);
 const cleanups: (() => Promise<unknown>)[] = [];
 afterEach(async () => {

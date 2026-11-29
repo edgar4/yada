@@ -86,6 +86,7 @@ describe("run hooks", () => {
     expect(beforeTool).toHaveBeenCalledWith(
       { id: "1", name: "lookup", args: { id: "a" } },
       s.options.tools[0],
+      expect.anything(),
     );
     expect(s.provider.requests[1]?.messages.at(-1)).toMatchObject({
       role: "tool",

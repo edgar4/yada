@@ -5,8 +5,8 @@ import { z } from "zod";
 import { connectMcpTransport } from "../src/connectors/mcp/session.js";
 import { mcpConfig } from "../src/connectors/mcp/config.js";
 import type { McpConfig, Tool } from "../src/index.js";
+import { identity } from "./helpers/fixtures.js";
 
-const identity = { actorId: "a", tenantId: "t" };
 const signal = () => AbortSignal.timeout(3000);
 const cleanups: (() => Promise<void>)[] = [];
 afterEach(async () => {

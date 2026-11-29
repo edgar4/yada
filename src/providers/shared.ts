@@ -1,4 +1,13 @@
 import type { ContentPart, Turn } from "../core/contracts.js";
+import type { ClientSettings } from "./options.js";
+
+export const clientOptions = (settings: ClientSettings) => ({
+  apiKey: settings.apiKey ?? "unused",
+  maxRetries: settings.maxRetries,
+  ...(settings.timeoutMs && { timeout: settings.timeoutMs }),
+  ...(settings.baseUrl && { baseURL: settings.baseUrl }),
+  ...(settings.headers && { defaultHeaders: settings.headers }),
+});
 
 export const imageUrlParts = (parts: readonly ContentPart[]) =>
   parts.map((part) =>
@@ -30,4 +39,11 @@ export function withTrailingImages<M>(
   flush();
   return messages;
 }
-export { uniqueSources } from "../core/content.js";
+
+export const objectArgs = (args: unknown): Record<string, unknown> =>
+  typeof args === "object" && args !== null && !Array.isArray(args)
+    ? (args as Record<string, unknown>)
+    : {};
+
+export const argumentsJson = (args: unknown) =>
+  typeof args === "string" ? args : JSON.stringify(args);

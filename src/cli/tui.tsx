@@ -7,7 +7,13 @@ import type {
 } from "../coding/agent.js";
 import type { AgentEvent } from "../core/hooks.js";
 import type { Commands } from "./coding.js";
-import { callSummary, failureText, help, resultSummary } from "./format.js";
+import {
+  callSummary,
+  failureText,
+  help,
+  printable,
+  resultSummary,
+} from "./format.js";
 
 type Entry = Readonly<{
   id: number;
@@ -27,9 +33,8 @@ let nextId = 0;
 function Diff({ preview }: { preview: string }) {
   return (
     <Box flexDirection="column">
-      {preview
+      {printable(preview)
         .split("\n")
-        .slice(0, 60)
         .map((line, index) => (
           <Text
             key={index}
@@ -129,10 +134,12 @@ function App(props: {
   };
 
   useEffect(() => {
-    commands.approve = (request) =>
-      new Promise((resolve) => {
-        setPending({ request, resolve });
-      });
+    commands.setApprover(
+      (request) =>
+        new Promise((resolve) => {
+          setPending({ request, resolve });
+        }),
+    );
     props.subscribe((event) => {
       if (event.type === "text_delta") {
         streamed.current += event.delta;

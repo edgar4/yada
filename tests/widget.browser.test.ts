@@ -25,6 +25,7 @@ declare global {
     configureTestWidget: (widget: YadaWidget) => void;
     createTestClient: (baseUrl: string) => BrowserClient;
     finishedOperations: number;
+    sanitizeModule: typeof import("../src/widget/sanitize.js");
   }
 }
 
@@ -39,32 +40,35 @@ const waiting = {
   approvalId: "action",
   text: malicious,
 };
-let decision: boolean | undefined;
-let decisionBody = "";
-let failureCode: string | undefined;
-const steered: string[] = [];
-let finished: "completed" | "cancelled" | undefined;
-let rememberDisabled = false;
-let runReadFailure = false;
-let steerConflict: "completed" | "cancelled" | undefined;
-let steerLost = false;
-let unconsumed: { id: string; input: string; consumed: boolean }[] = [];
-let cancelRequested = false;
-let reconnectOnce = false;
-let deltaMode = false;
-let createFailure = false;
-let decisionFailure = false;
-let cancelFailure = false;
-let operationMode: "hold" | "terminal" | undefined;
-let heldOperation: ServerResponse | undefined;
-let holdRun = false;
-let redirectTargetHits = 0;
-let heldRun: ServerResponse | undefined;
-let connections = 0;
-let closed = 0;
-const operationResponse = () => heldOperation;
-const cursors: string[] = [];
-const inputs: string[] = [];
+const fresh = () => ({
+  decision: undefined as boolean | undefined,
+  decisionBody: "",
+  failureCode: undefined as string | undefined,
+  steered: [] as string[],
+  finished: undefined as "completed" | "cancelled" | undefined,
+  rememberDisabled: false,
+  runReadFailure: false,
+  steerConflict: undefined as "completed" | "cancelled" | undefined,
+  steerLost: false,
+  unconsumed: [] as { id: string; input: string; consumed: boolean }[],
+  cancelRequested: false,
+  reconnectOnce: false,
+  deltaMode: false,
+  createFailure: false,
+  decisionFailure: false,
+  cancelFailure: false,
+  operationMode: undefined as "hold" | "terminal" | undefined,
+  heldOperation: undefined as ServerResponse | undefined,
+  holdRun: false,
+  redirectTargetHits: 0,
+  heldRun: undefined as ServerResponse | undefined,
+  connections: 0,
+  closed: 0,
+  cursors: [] as string[],
+  inputs: [] as string[],
+});
+let state = fresh();
+const operationResponse = () => state.heldOperation;
 const streams = new Set<ServerResponse>();
 const finish = (type: string, extra: object = {}) => {
   for (const response of streams)
@@ -79,7 +83,7 @@ body { background:#f4f5f8; } button { background:rgb(255,0,0)!important; } texta
 .console { --yada-accent:#be185d; --yada-radius:0px; --yada-font:16px/1.5 monospace; max-width:560px; }
 </style><script type="importmap">{"imports":{"zod":"/node_modules/zod/index.js"}}</script></head>
 <body><main><h1>Host application</h1><div class="retail"><yada-chat></yada-chat></div><div class="console"><yada-chat></yada-chat></div></main>
-<script type="module">import { BrowserClient } from '/src/client/index.js'; import { defineYadaWidget } from '/src/widget/index.js';
+<script type="module">import { BrowserClient } from '/src/client/index.js'; import { defineYadaWidget } from '/src/widget/index.js'; import * as sanitizeModule from '/src/widget/sanitize.js'; window.sanitizeModule = sanitizeModule;
 defineYadaWidget(); defineYadaWidget();
 window.finishedOperations = 0;
 window.createTestClient = baseUrl => {
@@ -105,7 +109,7 @@ const server = createServer((request, response) => {
     response.end();
     return;
   }
-  if (url.pathname === "/api/redirect-target") redirectTargetHits++;
+  if (url.pathname === "/api/redirect-target") state.redirectTargetHits++;
   if (url.pathname.startsWith("/api/")) {
     response.setHeader("content-type", "application/json");
     if (request.method === "POST" && url.pathname.endsWith("/runs")) {
@@ -114,8 +118,8 @@ const server = createServer((request, response) => {
         body += chunk.toString();
       });
       request.on("end", () => {
-        inputs.push(body);
-        if (createFailure) {
+        state.inputs.push(body);
+        if (state.createFailure) {
           response.writeHead(503);
           response.end("{}");
           return;
@@ -135,21 +139,21 @@ const server = createServer((request, response) => {
         );
       });
     } else if (url.pathname.endsWith("/events")) {
-      connections++;
-      cursors.push(url.searchParams.get("after") ?? "0");
+      state.connections++;
+      state.cursors.push(url.searchParams.get("after") ?? "0");
       response.setHeader("content-type", "application/x-ndjson");
-      if (failureCode) {
+      if (state.failureCode) {
         response.end(
-          `${JSON.stringify(queued)}\n${JSON.stringify({ version: 1, sequence: 2, type: "failed", at: 1, code: failureCode })}\n`,
+          `${JSON.stringify(queued)}\n${JSON.stringify({ version: 1, sequence: 2, type: "failed", at: 1, code: state.failureCode })}\n`,
         );
         return;
       }
-      if (reconnectOnce) {
-        reconnectOnce = false;
+      if (state.reconnectOnce) {
+        state.reconnectOnce = false;
         response.end(`${JSON.stringify(queued)}\n`);
         return;
       }
-      if (deltaMode)
+      if (state.deltaMode)
         response.write(
           [
             queued,
@@ -171,7 +175,7 @@ const server = createServer((request, response) => {
         );
       streams.add(response);
       response.on("close", () => {
-        closed++;
+        state.closed++;
         streams.delete(response);
       });
     } else if (url.pathname.endsWith("/messages")) {
@@ -180,13 +184,13 @@ const server = createServer((request, response) => {
         body += chunk.toString();
       });
       request.on("end", () => {
-        steered.push(body);
-        if (steerLost) {
+        state.steered.push(body);
+        if (state.steerLost) {
           response.destroy();
           return;
         }
-        if (steerConflict) {
-          finished = steerConflict;
+        if (state.steerConflict) {
+          state.finished = state.steerConflict;
           response.writeHead(409);
           response.end("{}");
           return;
@@ -195,7 +199,7 @@ const server = createServer((request, response) => {
         response.end("{}");
       });
     } else if (url.pathname.endsWith("/decision")) {
-      if (decisionFailure) {
+      if (state.decisionFailure) {
         response.writeHead(409);
         response.end("{}");
         return;
@@ -205,26 +209,26 @@ const server = createServer((request, response) => {
         body += chunk.toString();
       });
       request.on("end", () => {
-        decisionBody = body;
-        decision = (JSON.parse(body) as { approved: boolean }).approved;
-        if (operationMode) {
-          heldOperation = response;
-          if (operationMode === "terminal") finish("completed");
+        state.decisionBody = body;
+        state.decision = (JSON.parse(body) as { approved: boolean }).approved;
+        if (state.operationMode) {
+          state.heldOperation = response;
+          if (state.operationMode === "terminal") finish("completed");
           return;
         }
         response.end("{}");
         finish("completed");
       });
     } else if (url.pathname.endsWith("/cancel")) {
-      if (cancelFailure) {
+      if (state.cancelFailure) {
         response.writeHead(503);
         response.end("{}");
         return;
       }
-      cancelRequested = true;
-      if (operationMode) {
-        heldOperation = response;
-        if (operationMode === "terminal") finish("cancelled");
+      state.cancelRequested = true;
+      if (state.operationMode) {
+        state.heldOperation = response;
+        if (state.operationMode === "terminal") finish("cancelled");
         return;
       }
       response.end("{}");
@@ -236,15 +240,15 @@ const server = createServer((request, response) => {
           preview: malicious,
           status: "pending",
           expiresAt: Date.now() + 60_000,
-          ...(rememberDisabled ? { remember: [] } : {}),
+          ...(state.rememberDisabled ? { remember: [] } : {}),
         }),
       );
     } else {
-      if (holdRun) {
-        heldRun = response;
+      if (state.holdRun) {
+        state.heldRun = response;
         return;
       }
-      if (runReadFailure) {
+      if (state.runReadFailure) {
         response.writeHead(400);
         response.end("{}");
         return;
@@ -256,15 +260,15 @@ const server = createServer((request, response) => {
           input: "Hello",
           createdAt: 1,
           updatedAt: 1,
-          status: finished ?? "awaiting_approval",
+          status: state.finished ?? "awaiting_approval",
           cancelRequested: false,
           history: [],
-          steering: unconsumed,
-          events: finished
+          steering: state.unconsumed,
+          events: state.finished
             ? [
                 queued,
                 waiting,
-                { version: 1, sequence: 3, type: finished, at: 1 },
+                { version: 1, sequence: 3, type: state.finished, at: 1 },
               ]
             : [queued, waiting],
         }),
@@ -339,38 +343,17 @@ afterAll(async () => {
   });
 });
 afterEach(async () => {
-  heldOperation?.destroy();
-  heldRun?.destroy();
+  state.heldOperation?.destroy();
+  state.heldRun?.destroy();
   for (const context of browser.contexts()) await context.close();
 });
 beforeEach(() => {
-  decision = undefined;
-  decisionBody = "";
-  failureCode = undefined;
-  steered.length = 0;
-  steerConflict = finished = undefined;
-  steerLost = false;
-  rememberDisabled = false;
-  runReadFailure = false;
-  unconsumed = [];
-  operationMode = undefined;
-  heldOperation = heldRun = undefined;
-  holdRun = false;
-  redirectTargetHits = 0;
-  deltaMode = false;
-  cancelRequested =
-    reconnectOnce =
-    createFailure =
-    decisionFailure =
-    cancelFailure =
-      false;
-  connections = closed = 0;
-  cursors.length = inputs.length = 0;
+  state = fresh();
 });
 
 describe("browser widget", () => {
   it("renders streamed text and tool activity, then replaces it with the final answer", async () => {
-    deltaMode = true;
+    state.deltaMode = true;
     const page = await open();
     const widget = await start(page);
     const assistant = widget.locator(".assistant");
@@ -390,6 +373,41 @@ describe("browser widget", () => {
     expect(await assistant.locator("strong").first().textContent()).toBe(
       "Done",
     );
+  });
+  it("follows a streaming reply only while the reader is at the bottom", async () => {
+    state.deltaMode = true;
+    const page = await open();
+    const widget = await start(page);
+    const assistant = widget.locator(".assistant");
+    await expect.poll(() => assistant.textContent()).toBe("Hello there");
+    const delta = (text: string) => {
+      for (const response of streams)
+        response.write(
+          `${JSON.stringify({ version: 1, sequence: 2, type: "text_delta", at: 1, text })}\n`,
+        );
+    };
+    const log = widget.locator(".log");
+    const offset = () =>
+      log.evaluate(
+        (element) =>
+          element.scrollHeight - element.scrollTop - element.clientHeight,
+      );
+    delta("\n\n" + "line\n\n".repeat(60));
+    await expect
+      .poll(() => assistant.textContent().then((text) => text?.length))
+      .toBeGreaterThan(200);
+    await expect.poll(offset).toBeLessThan(24);
+    await log.evaluate((element) => {
+      element.scrollTop = 0;
+    });
+    await page.waitForTimeout(100);
+    delta("tail");
+    await expect
+      .poll(() =>
+        assistant.textContent().then((text) => text?.endsWith("tail")),
+      )
+      .toBe(true);
+    expect(await log.evaluate((element) => element.scrollTop)).toBeLessThan(24);
   });
   it("links cited sources and only http(s) Markdown links", async () => {
     const page = await open();
@@ -481,7 +499,7 @@ describe("browser widget", () => {
           .querySelector("yada-chat")
           ?.shadowRoot?.querySelector("textarea")?.disabled,
     );
-    expect(decision).toBe(true);
+    expect(state.decision).toBe(true);
     const log = widget.getByRole("log");
     expect(await log.locator(".assistant strong").last().textContent()).toBe(
       "Done",
@@ -508,20 +526,20 @@ describe("browser widget", () => {
     await expect
       .poll(() => widget.getByRole("status").textContent())
       .toBe("completed");
-    expect(decision).toBe(false);
+    expect(state.decision).toBe(false);
     await widget.getByRole("textbox").fill("Second");
     await widget.getByRole("button", { name: "Send", exact: true }).click();
     await widget.getByRole("button", { name: "Approve action" }).waitFor();
     await page.evaluate(() => {
       document.querySelector("yada-chat")?.remove();
     });
-    await expect.poll(() => closed).toBeGreaterThan(0);
-    expect(cancelRequested).toBe(false);
+    await expect.poll(() => state.closed).toBeGreaterThan(0);
+    expect(state.cancelRequested).toBe(false);
     await page.close();
     const next = await open();
     const other = await start(next);
     await other.getByRole("button", { name: "Cancel run" }).click();
-    await expect.poll(() => cancelRequested).toBe(true);
+    await expect.poll(() => state.cancelRequested).toBe(true);
     await expect
       .poll(() => other.getByRole("status").textContent())
       .toBe("cancelled");
@@ -533,7 +551,7 @@ describe("browser widget", () => {
     ["limit", "The run stopped after reaching its usage limit."],
     ["unknown_code", "The run failed."],
   ])("shows a visible error when a run fails with %s", async (code, text) => {
-    failureCode = code;
+    state.failureCode = code;
     const page = await open();
     const widget = await start(page);
     await expect.poll(() => widget.getByRole("alert").textContent()).toBe(text);
@@ -573,8 +591,8 @@ describe("browser widget", () => {
     await widget.getByRole("button", { name: "Approve action" }).waitFor();
     await widget.getByRole("textbox").fill("Actually, use blue");
     await widget.getByRole("button", { name: "Send", exact: true }).click();
-    await expect.poll(() => steered.length).toBe(1);
-    expect(JSON.parse(steered[0] ?? "{}")).toMatchObject({
+    await expect.poll(() => state.steered.length).toBe(1);
+    expect(JSON.parse(state.steered[0] ?? "{}")).toMatchObject({
       input: "Actually, use blue",
     });
     await expect
@@ -587,8 +605,8 @@ describe("browser widget", () => {
     expect(await remember.isChecked()).toBe(false);
     await remember.check();
     await widget.getByRole("button", { name: "Approve action" }).click();
-    await expect.poll(() => decisionBody).not.toBe("");
-    expect(JSON.parse(decisionBody)).toEqual({
+    await expect.poll(() => state.decisionBody).not.toBe("");
+    expect(JSON.parse(state.decisionBody)).toEqual({
       approved: true,
       remember: "run",
     });
@@ -604,10 +622,10 @@ describe("browser widget", () => {
       const page = await open();
       const widget = await start(page);
       await widget.getByRole("button", { name: "Approve action" }).waitFor();
-      steerConflict = status;
+      state.steerConflict = status;
       await widget.getByRole("textbox").fill("One more thing");
       await widget.getByRole("button", { name: "Send", exact: true }).click();
-      await expect.poll(() => inputs.length).toBe(runs);
+      await expect.poll(() => state.inputs.length).toBe(runs);
       await expect
         .poll(() => widget.getByRole("textbox").inputValue())
         .toBe(prompt);
@@ -615,7 +633,7 @@ describe("browser widget", () => {
         "Could not send",
       );
       if (runs === 2)
-        expect(JSON.parse(inputs[1] ?? "{}")).toMatchObject({
+        expect(JSON.parse(state.inputs[1] ?? "{}")).toMatchObject({
           input: "One more thing",
         });
       expect(
@@ -629,16 +647,18 @@ describe("browser widget", () => {
     const page = await open();
     const widget = await start(page);
     await widget.getByRole("button", { name: "Approve action" }).waitFor();
-    steerLost = true;
+    state.steerLost = true;
     await widget.getByRole("textbox").fill("Once only");
     await widget.getByRole("button", { name: "Send", exact: true }).click();
     await expect
       .poll(() => widget.locator(".error").textContent(), { timeout: 30_000 })
       .toContain("Could not send");
-    steerLost = false;
+    state.steerLost = false;
     await widget.getByRole("button", { name: "Send", exact: true }).click();
     await expect.poll(() => widget.getByRole("textbox").inputValue()).toBe("");
-    const ids = steered.map((body) => (JSON.parse(body) as { id: string }).id);
+    const ids = state.steered.map(
+      (body) => (JSON.parse(body) as { id: string }).id,
+    );
     expect(new Set(ids).size).toBe(1);
     expect(
       await widget.locator(".user", { hasText: "Once only" }).count(),
@@ -652,16 +672,18 @@ describe("browser widget", () => {
     await widget.getByRole("button", { name: "Approve action" }).waitFor();
     await widget.getByRole("textbox").fill("Too late");
     await widget.getByRole("button", { name: "Send", exact: true }).click();
-    await expect.poll(() => steered.length).toBe(1);
+    await expect.poll(() => state.steered.length).toBe(1);
     await expect
       .poll(() => widget.locator(".user").last().textContent())
       .toContain("Too late");
-    const { id } = JSON.parse(steered[0] ?? "{}") as { id: string };
-    unconsumed = [{ id, input: "Too late", consumed: false }];
-    finished = "completed";
+    const { id } = JSON.parse(state.steered[0] ?? "{}") as { id: string };
+    state.unconsumed = [{ id, input: "Too late", consumed: false }];
+    state.finished = "completed";
     finish("completed");
-    await expect.poll(() => inputs.length).toBe(2);
-    expect(JSON.parse(inputs[1] ?? "{}")).toMatchObject({ input: "Too late" });
+    await expect.poll(() => state.inputs.length).toBe(2);
+    expect(JSON.parse(state.inputs[1] ?? "{}")).toMatchObject({
+      input: "Too late",
+    });
     expect(await widget.locator(".user", { hasText: "Too late" }).count()).toBe(
       1,
     );
@@ -679,21 +701,21 @@ describe("browser widget", () => {
       await widget.getByRole("button", { name: "Approve action" }).waitFor();
       await widget.getByRole("textbox").fill("First");
       await widget.getByRole("button", { name: "Send", exact: true }).click();
-      await expect.poll(() => steered.length).toBe(1);
+      await expect.poll(() => state.steered.length).toBe(1);
       await expect
         .poll(() => widget.locator(".user").last().textContent())
         .toContain("First");
-      const { id } = JSON.parse(steered[0] ?? "{}") as { id: string };
-      unconsumed = [{ id, input: "First", consumed: false }];
-      steerConflict = status;
+      const { id } = JSON.parse(state.steered[0] ?? "{}") as { id: string };
+      state.unconsumed = [{ id, input: "First", consumed: false }];
+      state.steerConflict = status;
       await widget.getByRole("textbox").fill("Second");
       await widget.getByRole("button", { name: "Send", exact: true }).click();
-      await expect.poll(() => inputs.length).toBe(runs);
+      await expect.poll(() => state.inputs.length).toBe(runs);
       await expect
         .poll(() => widget.getByRole("textbox").inputValue())
         .toBe(prompt);
       if (runs === 2)
-        expect(JSON.parse(inputs[1] ?? "{}")).toMatchObject({
+        expect(JSON.parse(state.inputs[1] ?? "{}")).toMatchObject({
           input: "First\n\nSecond",
         });
       else expect(await widget.getByRole("textbox").isDisabled()).toBe(false);
@@ -701,19 +723,44 @@ describe("browser widget", () => {
     },
   );
 
+  it("restores unread messages to the draft when together they are too long to resend", async () => {
+    const page = await open();
+    const widget = await start(page);
+    const first = "a".repeat(20_000);
+    const second = "b".repeat(20_000);
+    await widget.getByRole("button", { name: "Approve action" }).waitFor();
+    await widget.getByRole("textbox").fill(first);
+    await widget.getByRole("button", { name: "Send", exact: true }).click();
+    await expect.poll(() => state.steered.length).toBe(1);
+    await expect
+      .poll(() => widget.locator(".user").last().textContent())
+      .toContain(first);
+    const { id } = JSON.parse(state.steered[0] ?? "{}") as { id: string };
+    state.unconsumed = [{ id, input: first, consumed: false }];
+    state.steerConflict = "completed";
+    await widget.getByRole("textbox").fill(second);
+    await widget.getByRole("button", { name: "Send", exact: true }).click();
+    await widget.getByRole("alert").getByText("too long").waitFor();
+    expect(await widget.getByRole("textbox").inputValue()).toBe(
+      `${first}\n\n${second}`,
+    );
+    expect(state.inputs).toHaveLength(1);
+    await page.close();
+  });
+
   it("recovers an unread message when the element is moved as the run ends", async () => {
     const page = await open();
     const widget = await start(page);
     await widget.getByRole("button", { name: "Approve action" }).waitFor();
     await widget.getByRole("textbox").fill("Too late");
     await widget.getByRole("button", { name: "Send", exact: true }).click();
-    await expect.poll(() => steered.length).toBe(1);
+    await expect.poll(() => state.steered.length).toBe(1);
     await expect
       .poll(() => widget.locator(".user").last().textContent())
       .toContain("Too late");
-    const { id } = JSON.parse(steered[0] ?? "{}") as { id: string };
-    unconsumed = [{ id, input: "Too late", consumed: false }];
-    finished = "cancelled";
+    const { id } = JSON.parse(state.steered[0] ?? "{}") as { id: string };
+    state.unconsumed = [{ id, input: "Too late", consumed: false }];
+    state.finished = "cancelled";
     await page.evaluate(() => {
       const element = document.querySelector("yada-chat");
       element?.addEventListener(
@@ -740,19 +787,19 @@ describe("browser widget", () => {
     await widget.getByRole("button", { name: "Approve action" }).waitFor();
     await widget.getByRole("textbox").fill("Too late");
     await widget.getByRole("button", { name: "Send", exact: true }).click();
-    await expect.poll(() => steered.length).toBe(1);
+    await expect.poll(() => state.steered.length).toBe(1);
     await expect
       .poll(() => widget.locator(".user").last().textContent())
       .toContain("Too late");
-    const { id } = JSON.parse(steered[0] ?? "{}") as { id: string };
-    unconsumed = [{ id, input: "Too late", consumed: false }];
-    finished = "cancelled";
+    const { id } = JSON.parse(state.steered[0] ?? "{}") as { id: string };
+    state.unconsumed = [{ id, input: "Too late", consumed: false }];
+    state.finished = "cancelled";
     await widget.getByRole("textbox").fill("My draft");
     finish("cancelled");
     await expect
       .poll(() => widget.getByRole("textbox").inputValue())
       .toBe("Too late\n\nMy draft");
-    expect(inputs).toHaveLength(1);
+    expect(state.inputs).toHaveLength(1);
     await page.close();
   });
 
@@ -762,11 +809,11 @@ describe("browser widget", () => {
     await widget.getByRole("button", { name: "Approve action" }).waitFor();
     await widget.getByRole("textbox").fill("Too late");
     await widget.getByRole("button", { name: "Send", exact: true }).click();
-    await expect.poll(() => steered.length).toBe(1);
+    await expect.poll(() => state.steered.length).toBe(1);
     await expect
       .poll(() => widget.locator(".user").last().textContent())
       .toContain("Too late");
-    runReadFailure = true;
+    state.runReadFailure = true;
     finish("completed");
     await expect
       .poll(() => widget.getByRole("textbox").inputValue(), { timeout: 15_000 })
@@ -778,22 +825,22 @@ describe("browser widget", () => {
   });
 
   it("hides the remember checkbox when the service disallows it", async () => {
-    rememberDisabled = true;
+    state.rememberDisabled = true;
     const page = await open();
     const widget = await start(page);
     await widget.getByRole("button", { name: "Approve action" }).waitFor();
     expect(await widget.getByRole("checkbox").isVisible()).toBe(false);
     await widget.getByRole("button", { name: "Approve action" }).click();
-    await expect.poll(() => decisionBody).toBe('{"approved":true}');
+    await expect.poll(() => state.decisionBody).toBe('{"approved":true}');
     await page.close();
   });
 
   it("replays from the cursor across transport interruption and element reconnection", async () => {
-    reconnectOnce = true;
+    state.reconnectOnce = true;
     const page = await open();
     const widget = await start(page);
     await widget.getByRole("button", { name: "Approve action" }).waitFor();
-    expect(cursors.slice(0, 2)).toEqual(["0", "1"]);
+    expect(state.cursors.slice(0, 2)).toEqual(["0", "1"]);
     expect(
       await widget
         .getByRole("log")
@@ -805,9 +852,9 @@ describe("browser widget", () => {
       widget?.remove();
       if (widget) document.querySelector(".retail")?.append(widget);
     });
-    await expect.poll(() => connections).toBe(3);
+    await expect.poll(() => state.connections).toBe(3);
     await widget.getByRole("button", { name: "Approve action" }).waitFor();
-    expect(cursors.at(-1)).toBe("2");
+    expect(state.cursors.at(-1)).toBe("2");
     expect(
       await widget
         .getByRole("log")
@@ -826,7 +873,7 @@ describe("browser widget", () => {
     });
     const widget = page.locator("yada-chat").first();
     await widget.getByRole("button", { name: "Approve action" }).waitFor();
-    expect(inputs).toHaveLength(0);
+    expect(state.inputs).toHaveLength(0);
     expect(
       await widget
         .getByRole("log")
@@ -865,7 +912,7 @@ describe("browser widget", () => {
   });
 
   it("retries failed creation with the same id and reports failed decisions and cancellation", async () => {
-    createFailure = true;
+    state.createFailure = true;
     const page = await open();
     await page.evaluate(() => {
       document.addEventListener("yada-run", (event) => {
@@ -879,26 +926,26 @@ describe("browser widget", () => {
     await widget
       .getByRole("button", { name: "Reconnect", exact: true })
       .waitFor();
-    expect(inputs).toHaveLength(2);
-    createFailure = false;
+    expect(state.inputs).toHaveLength(2);
+    state.createFailure = false;
     await widget
       .getByRole("button", { name: "Reconnect", exact: true })
       .click();
     await widget.getByRole("button", { name: "Approve action" }).waitFor();
-    expect(new Set(inputs).size).toBe(1);
+    expect(new Set(state.inputs).size).toBe(1);
     const saved: unknown = JSON.parse(
       await page.evaluate(() => sessionStorage.getItem("run") ?? "null"),
     );
     expect(saved).toEqual({
       conversationId: "chat",
-      runId: (JSON.parse(inputs[0] ?? "null") as { id: string }).id,
+      runId: (JSON.parse(state.inputs[0] ?? "null") as { id: string }).id,
     });
-    decisionFailure = true;
+    state.decisionFailure = true;
     await widget.getByRole("button", { name: "Approve action" }).click();
     await expect
       .poll(async () => widget.getByRole("alert").textContent())
       .toContain("Approval decision failed");
-    cancelFailure = true;
+    state.cancelFailure = true;
     await widget.getByRole("button", { name: "Cancel run" }).click();
     await expect
       .poll(async () => widget.getByRole("alert").textContent())
@@ -907,13 +954,13 @@ describe("browser widget", () => {
   });
   it("keeps a newly configured run isolated from stale decision and cancellation callbacks", async () => {
     for (const operation of ["Cancel run", "Approve action"]) {
-      operationMode = "hold";
-      heldOperation = undefined;
+      state.operationMode = "hold";
+      state.heldOperation = undefined;
       const page = await open();
       const widget = await start(page);
       await widget.getByRole("button", { name: "Approve action" }).waitFor();
       await widget.getByRole("button", { name: operation }).click();
-      await expect.poll(() => heldOperation !== undefined).toBe(true);
+      await expect.poll(() => state.heldOperation !== undefined).toBe(true);
       await page.evaluate(() => {
         const widget = document.querySelector<YadaWidget>("yada-chat");
         if (!widget) throw new Error("Missing widget");
@@ -944,7 +991,7 @@ describe("browser widget", () => {
   )(
     "preserves terminal state when $operation settles with HTTP $status",
     async ({ operation, status }) => {
-      operationMode = "terminal";
+      state.operationMode = "terminal";
       const page = await open();
       const widget = await start(page);
       await widget.getByRole("button", { name: "Approve action" }).waitFor();
@@ -986,19 +1033,19 @@ describe("browser widget", () => {
           ),
       ),
     ).toBe(true);
-    expect(redirectTargetHits).toBe(0);
+    expect(state.redirectTargetHits).toBe(0);
     await page.close();
   });
 
   it("disables submission while a saved run loads and recovers on loading errors", async () => {
-    holdRun = true;
+    state.holdRun = true;
     const page = await open();
     const widget = page.locator("yada-chat").first();
     await page.evaluate(() => {
       const widget = document.querySelector<YadaWidget>("yada-chat");
       void widget?.resume("saved-run").catch(() => undefined);
     });
-    await expect.poll(() => heldRun !== undefined).toBe(true);
+    await expect.poll(() => state.heldRun !== undefined).toBe(true);
     expect(await widget.getByRole("textbox").isDisabled()).toBe(true);
     expect(
       await widget
@@ -1008,15 +1055,67 @@ describe("browser widget", () => {
     expect(
       await widget.getByRole("button", { name: "Cancel run" }).isVisible(),
     ).toBe(false);
-    heldRun?.writeHead(503);
-    heldRun?.end("{}");
+    state.heldRun?.writeHead(503);
+    state.heldRun?.end("{}");
     await expect
       .poll(async () => widget.getByRole("textbox").isDisabled())
       .toBe(false);
     expect(await widget.getByRole("alert").textContent()).toBe(
       "Could not load the saved run.",
     );
-    expect(inputs).toHaveLength(0);
+    expect(state.inputs).toHaveLength(0);
     await page.close();
+  });
+});
+
+describe("sanitize", () => {
+  it("accepts only safe URL schemes", async () => {
+    const page = await open();
+    const results = await page.evaluate(() => {
+      const { safeUrl } = window.sanitizeModule;
+      return [
+        "https://a.example/x",
+        "mailto:a@b.c",
+        "/relative",
+        "javascript:alert(1)",
+        " java\tscript:alert(1)",
+        "data:text/html;base64,AAAA",
+        "data:image/png;base64,AAAA",
+        "vbscript:x",
+      ].map((url) => safeUrl(url));
+    });
+    expect(results).toEqual([
+      true,
+      true,
+      true,
+      false,
+      false,
+      false,
+      true,
+      false,
+    ]);
+  });
+
+  it("keeps an allowlist of tags and attributes", async () => {
+    const page = await open();
+    const out = await page.evaluate(() => {
+      const { sanitize } = window.sanitizeModule;
+      const root = document.createElement("div");
+      root.innerHTML =
+        '<p style="position:fixed" class="k" onclick="x()" data-a="1">hi</p>' +
+        '<form action="/x"><input name="a"></form><button formaction="/y" type="submit" disabled>go</button>' +
+        '<svg><circle r="1"/></svg><a href="javascript:x()" target="_blank">l</a>' +
+        '<img src="https://a.example/i.png" srcset="x" alt="i"><textarea></textarea>';
+      const clean = sanitize(root);
+      return {
+        html: clean?.outerHTML,
+        script: sanitize(document.createElement("script")) ?? null,
+      };
+    });
+    expect(out.html).toBe(
+      '<div><p class="k" data-a="1">hi</p><button disabled="" type="button">go</button>' +
+        '<a target="_blank" rel="noopener noreferrer">l</a><img src="https://a.example/i.png" alt="i"></div>',
+    );
+    expect(out.script).toBeNull();
   });
 });

@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { storageFixture } from "./helpers/storage.js";
+import { expireLeases } from "./helpers/fixtures.js";
 import { createWorker, type AgentProfile } from "../src/service/worker.js";
 import { createHandler } from "../src/service/http.js";
 import { createFakeProvider } from "../src/providers/fake.js";
@@ -122,7 +123,7 @@ describe("corrupt records", () => {
       sequence: 2,
       type: "usage",
       at: 1,
-      futureField: 1,
+      inputTokens: "bogus",
     });
     return value;
   };
@@ -150,7 +151,7 @@ describe("corrupt records", () => {
 
     const { records } = await s.storage.jobs.quarantined();
     expect(records).toHaveLength(1);
-    expect(JSON.stringify(records[0]?.value)).toContain("futureField");
+    expect(JSON.stringify(records[0]?.value)).toContain("bogus");
     expect(records[0]?.issues.length).toBeGreaterThan(0);
   });
 
@@ -370,9 +371,9 @@ describe("runtime settings", () => {
         limits: {},
         history: [],
       },
-      100,
+      60_000,
     );
-    await new Promise((resolve) => setTimeout(resolve, 150));
+    expireLeases(61_000);
     const provider = vi.fn((context: { startedProvider?: string }) => ({
       ...createFakeProvider(() => reply()),
       name: context.startedProvider ?? "new",

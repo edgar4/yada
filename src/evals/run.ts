@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { run, type ProviderAdapter, type ProviderResult } from "../index.js";
 import type { Scenario } from "./scenario.js";
 
@@ -12,10 +13,8 @@ export type EvalResult = {
 const matches = (actual: unknown, expected: Record<string, unknown>) =>
   typeof actual === "object" &&
   actual !== null &&
-  Object.entries(expected).every(
-    ([key, value]) =>
-      JSON.stringify((actual as Record<string, unknown>)[key]) ===
-      JSON.stringify(value),
+  Object.entries(expected).every(([key, value]) =>
+    isDeepStrictEqual((actual as Record<string, unknown>)[key], value),
   );
 
 export async function runScenario(
@@ -24,9 +23,19 @@ export async function runScenario(
   timeoutMs = 120_000,
 ): Promise<EvalResult> {
   const results: ProviderResult[] = [];
+  const streaming = provider.stream?.bind(provider);
   const recording: ProviderAdapter = {
     name: provider.name,
     capabilities: provider.capabilities,
+    ...(streaming
+      ? {
+          stream: async function* (request) {
+            const result = yield* streaming(request);
+            results.push(result);
+            return result;
+          },
+        }
+      : {}),
     complete: async (request) => {
       const result = await provider.complete(request);
       results.push(result);

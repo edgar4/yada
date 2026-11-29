@@ -10,17 +10,7 @@ import {
   writeTool,
 } from "../src/index.js";
 import type { ProviderResult } from "../src/index.js";
-const identity = { actorId: "a", tenantId: "t" };
-const say = (content: string): ProviderResult => ({
-  content,
-  toolCalls: [],
-  finishReason: "stop",
-});
-const call = (name: string, args: unknown): ProviderResult => ({
-  content: "",
-  toolCalls: [{ id: "c1", name, args }],
-  finishReason: "tool_calls",
-});
+import { identity, say, call } from "./helpers/fixtures.js";
 const base = { description: "d", system: "s" };
 const parent = (tool: ReturnType<typeof agentTool>, signal?: AbortSignal) => {
   const provider = createFakeProvider((_r, n) =>
@@ -62,6 +52,32 @@ describe("agentTool", () => {
     expect((await result).status).toBe("completed");
     expect(toolContent(provider)).toContain("agent_failed");
     expect(toolContent(provider)).toContain("refused");
+  });
+  it("reports a failed sub-agent as a failed tool call", async () => {
+    const sub = createFakeProvider(() => ({
+      ...say(""),
+      finishReason: "refusal",
+    }));
+    const tool = agentTool({ ...base, name: "sub", provider: sub, tools: [] });
+    const finished: boolean[] = [];
+    const provider = createFakeProvider(() => call("sub", { task: "go" }));
+    const result = await run({
+      provider,
+      tools: [tool],
+      identity,
+      input: "x",
+      system: "p",
+      signal: new AbortController().signal,
+      limits: { maxFailures: 2 },
+      hooks: {
+        onEvent(event) {
+          if (event.type === "tool_finished") finished.push(event.failed);
+          return undefined;
+        },
+      },
+    });
+    expect(finished).toEqual([true, true]);
+    expect(result).toEqual({ status: "failed", code: "dependency_failed" });
   });
   it("applies the host authorization", async () => {
     const tool = agentTool({

@@ -4,9 +4,9 @@ import { join } from "node:path";
 import { PassThrough, Readable } from "node:stream";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createCodingAgent, createFakeProvider } from "../src/index.js";
-import type { ProviderResult } from "../src/index.js";
 import { chat, colorDiff, printer, printOnce } from "../src/cli/chat.js";
 import { commands, startCoding } from "../src/cli/coding.js";
+import { say } from "./helpers/fixtures.js";
 
 vi.mock("../src/cli/tui.js", () => ({
   runTui: vi.fn(
@@ -22,11 +22,6 @@ vi.mock("../src/cli/tui.js", () => ({
     },
   ),
 }));
-const say = (content: string): ProviderResult => ({
-  content,
-  toolCalls: [],
-  finishReason: "stop",
-});
 let root: string;
 let output: string;
 beforeEach(async () => {
@@ -71,13 +66,17 @@ it("chats, approves tools and runs commands in the line interface", async () => 
     provider: "ollama",
     model: "m",
   });
-  await chat(
-    agent,
-    out,
-    handlers,
-    "write a",
-    Readable.from(["y\n", "\n", "/mode auto\n", "/exit\n"]),
-  );
+  const input = new PassThrough();
+  const done = chat(agent, out, handlers, "write a", input);
+  await vi.waitFor(() => {
+    expect(output).toContain("Allow write_file?");
+  });
+  input.write("y\n");
+  await vi.waitFor(() => {
+    expect(output).toContain("done");
+  });
+  input.write("/mode auto\n/exit\n");
+  await done;
   expect(await readFile(join(root, "a.txt"), "utf8")).toBe("hi");
   expect(output).toContain("write_file(a.txt)");
   expect(output).toContain("+hi");
@@ -204,4 +203,55 @@ it("waits for lines typed later", async () => {
   });
   input.end();
   await done;
+});
+
+it("ignores input typed before the approval prompt", async () => {
+  const input = new PassThrough();
+  const provider = createFakeProvider((_request, n) =>
+    n === 1
+      ? {
+          content: "",
+          toolCalls: [
+            {
+              id: "c1",
+              name: "write_file",
+              args: { path: "a.txt", content: "hi" },
+            },
+          ],
+          finishReason: "tool_calls",
+        }
+      : say("ok"),
+  );
+  const out = printer();
+  const agent = await createCodingAgent({
+    root,
+    provider,
+    approve: async (request) => {
+      input.write("y\n");
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      return handlers.approve(request);
+    },
+    onEvent: out.onEvent,
+  });
+  const handlers = commands(agent, { provider: "ollama", model: "m" });
+  const done = chat(agent, out, handlers, "write a", input);
+  await vi.waitFor(() => {
+    expect(output).toContain("Allow write_file?");
+  });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  await expect(readFile(join(root, "a.txt"), "utf8")).rejects.toThrow();
+  input.write("n\n");
+  await vi.waitFor(() => {
+    expect(output).toContain("ok");
+  });
+  input.end();
+  await done;
+  await expect(readFile(join(root, "a.txt"), "utf8")).rejects.toThrow();
+});
+
+it("shows control characters in previews as text", () => {
+  const shown = colorDiff("a\rb\u001b[2K");
+  expect(shown).toContain("\\u000d");
+  expect(shown).toContain("\\u001b[2K");
+  expect(shown).not.toContain("\r");
 });

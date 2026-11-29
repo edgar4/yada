@@ -64,11 +64,10 @@ export async function createMcpActorPool(options: {
     idleMs = 300_000,
     maxConnections = 100,
   } = options;
-  const actorConfig = {
-    ...config,
-    token: undefined,
-    headers: options.actorHeaders,
-  } as McpConfig;
+  const actorConfig = { ...config };
+  delete actorConfig.token;
+  delete actorConfig.headers;
+  if (options.actorHeaders) actorConfig.headers = options.actorHeaders;
   const provider = options.provider ? { provider: options.provider } : {};
   const serverUrl = new URL(config.url).href;
   const oauthFor = (
@@ -118,11 +117,22 @@ export async function createMcpActorPool(options: {
   );
   const pool = new Map<string, Entry>();
   let closed = false;
+  const assertOpen = () => {
+    if (closed) throw new Error("MCP connection closed");
+  };
   const poolKey = (identity: Identity) =>
     JSON.stringify([identity.tenantId, identity.actorId]);
+  const waiting = new Set<() => void>();
+  const freeSlot = () => {
+    for (const wake of waiting) wake();
+    waiting.clear();
+  };
   const evict = async (key: string, entry: Entry) => {
     entry.evicted = true;
-    if (pool.get(key) === entry) pool.delete(key);
+    if (pool.get(key) === entry) {
+      pool.delete(key);
+      freeSlot();
+    }
     clearTimeout(entry.timer);
     await entry.connection.then(
       (connection) => connection.close(),
@@ -140,8 +150,11 @@ export async function createMcpActorPool(options: {
   const isConnected = async (identity: Identity) =>
     !!(await store.load(oauthRecordKey(identity, serverUrl, redirectUrl)))
       ?.tokens;
-  async function acquire(identity: Identity): Promise<[string, Entry]> {
-    if (closed) throw new Error("MCP connection closed");
+  async function acquire(
+    identity: Identity,
+    signal: AbortSignal,
+  ): Promise<[string, Entry]> {
+    assertOpen();
     const key = poolKey(identity);
     const held = (entry: Entry): [string, Entry] => {
       entry.active++;
@@ -150,13 +163,22 @@ export async function createMcpActorPool(options: {
     const existing = pool.get(key);
     if (existing) return held(existing);
     if (!(await isConnected(identity))) throw notConnected();
-    const raced = pool.get(key);
-    if (raced) return held(raced);
-    if (pool.size >= maxConnections) {
+    for (;;) {
+      const raced = pool.get(key);
+      if (raced) return held(raced);
+      if (pool.size < maxConnections) break;
       const [oldest] = [...pool]
         .filter(([, entry]) => !entry.active)
         .sort(([, a], [, b]) => a.usedAt - b.usedAt);
-      if (oldest) void evict(...oldest);
+      if (oldest) {
+        void evict(...oldest);
+        break;
+      }
+      await abortable(
+        () => new Promise<void>((resolve) => waiting.add(resolve)),
+        signal,
+      );
+      assertOpen();
     }
     const access = { identity, authorize: options.authorize, ...provider };
     const entry: Entry = {
@@ -170,7 +192,10 @@ export async function createMcpActorPool(options: {
     };
     pool.set(key, entry);
     entry.connection.catch(() => {
-      if (pool.get(key) === entry) pool.delete(key);
+      if (pool.get(key) === entry) {
+        pool.delete(key);
+        freeSlot();
+      }
     });
     return held(entry);
   }
@@ -183,7 +208,7 @@ export async function createMcpActorPool(options: {
       if (signal.aborted) throw error;
       throw connectFailure(error);
     };
-    const [key, entry] = await acquire(identity).catch(refuse);
+    const [key, entry] = await acquire(identity, signal).catch(refuse);
     try {
       return await operation(
         await abortable(() => entry.connection, signal).catch(refuse),
@@ -205,6 +230,7 @@ export async function createMcpActorPool(options: {
     } finally {
       entry.active--;
       if (pool.get(key) === entry) schedule(key, entry);
+      freeSlot();
     }
   }
   const wrap = (tool: Tool): Tool => {
@@ -335,6 +361,7 @@ export async function createMcpActorPool(options: {
     },
     async close() {
       closed = true;
+      freeSlot();
       await Promise.all([...pool].map(([key, entry]) => evict(key, entry)));
       await catalog.close();
     },

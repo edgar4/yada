@@ -6,6 +6,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { createStorage, createMcpOAuth, connectMcp } from "../src/index.js";
 import { coordinateOAuthTransport } from "../src/connectors/mcp/oauth-transport.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { identity } from "./helpers/fixtures.js";
 
 const cleanup: (() => Promise<void>)[] = [];
 afterEach(async () => {
@@ -13,7 +14,6 @@ afterEach(async () => {
   vi.restoreAllMocks();
   for (const close of cleanup.splice(0).reverse()) await close();
 });
-const identity = { actorId: "a", tenantId: "t" };
 it("serializes SDK initialization, tool refresh and unsolicited SSE refresh across durable connections", async () => {
   const directory = await mkdtemp(join(tmpdir(), "yada-sdk-oauth-"));
   cleanup.push(() => rm(directory, { recursive: true, force: true }));

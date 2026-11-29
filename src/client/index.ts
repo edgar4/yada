@@ -42,6 +42,7 @@ export class ClientError extends Error {
   constructor(
     message: string,
     readonly status?: number,
+    readonly retryAfterMs?: number,
   ) {
     super(message);
     this.name = "ClientError";
@@ -51,10 +52,22 @@ const terminal = (event: RunEvent) =>
   event.type === "completed" ||
   event.type === "failed" ||
   event.type === "cancelled";
+const sequenceGap = "Event sequence gap";
 const retryable = (error: unknown) =>
   !(error instanceof ValidationError) &&
   (!(error instanceof ClientError) ||
-    (error.status !== undefined && error.status >= 500));
+    error.message === sequenceGap ||
+    (error.status !== undefined &&
+      (error.status >= 500 || error.status === 408 || error.status === 429)));
+const retryAfter = (value: string | null) => {
+  if (!value) return undefined;
+  const ms = /^\d+$/.test(value)
+    ? Number(value) * 1000
+    : Date.parse(value) - Date.now();
+  return Number.isFinite(ms) ? Math.max(0, ms) : undefined;
+};
+const finished = (status: string) =>
+  status === "completed" || status === "failed" || status === "cancelled";
 const timedOut = () => new ClientError("Request timed out", 408);
 const abortable = <T>(work: T | Promise<T>, signal?: AbortSignal) =>
   signal
@@ -192,21 +205,12 @@ export class BrowserClient {
     signal?: AbortSignal,
   ): Promise<Job> {
     const body = JSON.stringify(parseJobInput(input));
-    for (let attempt = 0; ; attempt++) {
-      try {
-        return parseJob(
-          await this.json(this.path(conversationId), "POST", body, signal),
-        );
-      } catch (error) {
-        if (
-          signal?.aborted ||
-          !retryable(error) ||
-          attempt >= (this.options.maxRetries ?? 3)
-        )
-          throw error;
-        await wait(this.delay(attempt), signal);
-      }
-    }
+    return parseJob(
+      await this.retrying(
+        () => this.json(this.path(conversationId), "POST", body, signal),
+        signal,
+      ),
+    );
   }
 
   async getRun(
@@ -245,25 +249,16 @@ export class BrowserClient {
     signal?: AbortSignal,
   ): Promise<void> {
     const body = JSON.stringify(parseSteering({ id, input }));
-    for (let attempt = 0; ; attempt++) {
-      try {
-        await this.json(
+    await this.retrying(
+      () =>
+        this.json(
           `${this.path(conversationId, runId)}/messages`,
           "POST",
           body,
           signal,
-        );
-        return;
-      } catch (error) {
-        if (
-          signal?.aborted ||
-          !retryable(error) ||
-          attempt >= (this.options.maxRetries ?? 3)
-        )
-          throw error;
-        await wait(this.delay(attempt), signal);
-      }
-    }
+        ),
+      signal,
+    );
   }
 
   async getApproval(
@@ -315,6 +310,8 @@ export class BrowserClient {
       };
       options.signal?.addEventListener("abort", stop, { once: true });
       let stalled: unknown;
+      let settled: Job | undefined;
+      let lastFailure: unknown;
       let probing: ReturnType<typeof setTimeout> | undefined;
       const watch = () => {
         clearTimeout(probing);
@@ -322,7 +319,12 @@ export class BrowserClient {
         if (!ms || link.signal.aborted) return;
         probing = setTimeout(() => {
           void this.getRun(conversationId, runId, link.signal).then(
-            watch,
+            (job) => {
+              if (finished(job.status)) {
+                settled = job;
+                link.abort();
+              } else watch();
+            },
             (error: unknown) => {
               stalled = error;
               link.abort();
@@ -356,7 +358,7 @@ export class BrowserClient {
           if (event.type !== "text_delta") {
             if (event.sequence <= cursor) continue;
             if (event.sequence !== cursor + 1)
-              throw new ClientError("Event sequence gap");
+              throw new ClientError(sequenceGap);
             cursor = event.sequence;
             attempt = 0;
           }
@@ -366,16 +368,39 @@ export class BrowserClient {
       } catch (error) {
         const failure = stalled ?? error;
         if (options.signal?.aborted || !retryable(failure)) throw failure;
+        lastFailure = failure;
       } finally {
         clearTimeout(probing);
         options.signal?.removeEventListener("abort", stop);
         link.abort();
       }
+      for (const event of settled?.events ?? [])
+        if (event.sequence === cursor + 1) {
+          cursor = event.sequence;
+          yield event;
+          if (terminal(event)) return;
+        }
       if (attempt >= (this.options.maxRetries ?? 3))
         throw new ClientError("Event stream disconnected; reconnect to resume");
       options.onReconnect?.(attempt + 1);
-      await wait(this.delay(attempt), options.signal);
+      await wait(this.delay(attempt, lastFailure), options.signal);
       attempt++;
+    }
+  }
+
+  private async retrying<T>(work: () => Promise<T>, signal?: AbortSignal) {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await work();
+      } catch (error) {
+        if (
+          signal?.aborted ||
+          !retryable(error) ||
+          attempt >= (this.options.maxRetries ?? 3)
+        )
+          throw error;
+        await wait(this.delay(attempt, error), signal);
+      }
     }
   }
 
@@ -383,9 +408,13 @@ export class BrowserClient {
     return this.options.timeoutMs ?? 15_000;
   }
 
-  private delay(attempt: number) {
+  private delay(attempt: number, error?: unknown) {
+    const hint = error instanceof ClientError ? error.retryAfterMs : undefined;
     return Math.min(
-      (this.options.reconnectDelayMs ?? 500) * 2 ** attempt,
+      Math.max(
+        (this.options.reconnectDelayMs ?? 500) * 2 ** attempt,
+        hint ?? 0,
+      ),
       30_000,
     );
   }
@@ -427,6 +456,7 @@ export class BrowserClient {
         throw new ClientError(
           `Request failed (${String(response.status)})`,
           response.status,
+          retryAfter(response.headers.get("retry-after")),
         );
       }
       return response;

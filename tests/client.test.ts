@@ -1,10 +1,11 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   BrowserClient,
   ClientError,
   type RunEvent,
 } from "../src/client/index.js";
 import { parseApproval } from "../src/client/validate.js";
+import { json } from "./helpers/http.js";
 
 const event = (
   sequence: number,
@@ -22,8 +23,6 @@ const job = {
   history: [],
   events: [event(1, "queued")],
 };
-const json = (value: unknown, status = 200) =>
-  new Response(JSON.stringify(value), { status });
 const stream = (...values: unknown[]) =>
   new Response(values.map((value) => JSON.stringify(value)).join("\n"), {
     headers: { "content-type": "application/x-ndjson" },
@@ -242,7 +241,7 @@ describe("browser client", () => {
       ).rejects.toThrow("cursor");
   });
 
-  it("does not retry auth failures, invalid payloads or event gaps", async () => {
+  it("does not retry auth failures or invalid payloads", async () => {
     for (const status of [401, 403, 409]) {
       const transport = vi
         .fn<typeof fetch>()
@@ -254,7 +253,6 @@ describe("browser client", () => {
     }
     for (const response of [
       stream({ version: 2 }),
-      stream(event(2)),
       new Response("invalid", {
         headers: { "content-type": "application/x-ndjson" },
       }),
@@ -274,6 +272,32 @@ describe("browser client", () => {
       setup(malformed, 3).createRun("chat", input),
     ).rejects.toThrow();
     expect(malformed).toHaveBeenCalledTimes(1);
+  });
+
+  it("retries an event gap, 408 and 429 from the cursor and honors Retry-After", async () => {
+    const transport = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(stream(event(1), event(3)))
+      .mockResolvedValueOnce(json({}, 408))
+      .mockResolvedValueOnce(
+        new Response("{}", { status: 429, headers: { "retry-after": "0" } }),
+      )
+      .mockResolvedValueOnce(stream(event(2), event(3, "completed")));
+    const events = await collect(setup(transport, 3).events("chat", "run"));
+    expect(events.map((value) => value.sequence)).toEqual([1, 2, 3]);
+    expect(transport.mock.calls.at(-1)?.[0] as string).toContain("after=1");
+  });
+
+  it("waits for Retry-After before retrying", async () => {
+    const transport = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        new Response("{}", { status: 429, headers: { "retry-after": "1" } }),
+      )
+      .mockResolvedValueOnce(json(job));
+    const started = Date.now();
+    await setup(transport, 1).createRun("chat", input);
+    expect(Date.now() - started).toBeGreaterThanOrEqual(900);
   });
 
   it("limits retries and propagates creation errors", async () => {
@@ -397,6 +421,12 @@ describe("browser client", () => {
 });
 
 describe("timeouts", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
   const hang = (_: unknown, init?: RequestInit) =>
     new Promise<Response>((_resolve, reject) => {
       init?.signal?.addEventListener("abort", () => {
@@ -405,15 +435,17 @@ describe("timeouts", () => {
     });
   const options = { baseUrl: "http://x", reconnectDelayMs: 0, maxRetries: 1 };
 
-  it("rejects a hanging request with a typed 408 and does not retry it", async () => {
+  it("rejects a hanging request with a typed 408 after retrying it", async () => {
     const fetch = vi.fn(hang);
     const client = new BrowserClient({ ...options, fetch, timeoutMs: 20 });
-    const error = await client
+    const pending = client
       .createRun("c", client.createInput("p", "hi"))
       .catch((failure: unknown) => failure);
+    await vi.advanceTimersByTimeAsync(1000);
+    const error = await pending;
     expect(error).toBeInstanceOf(ClientError);
     expect((error as ClientError).status).toBe(408);
-    expect(fetch).toHaveBeenCalledOnce();
+    expect(fetch).toHaveBeenCalledTimes(2);
   });
 
   it("times out a hanging headers callback", async () => {
@@ -423,9 +455,11 @@ describe("timeouts", () => {
       headers: () => new Promise<HeadersInit>(() => undefined),
       timeoutMs: 20,
     });
-    await expect(client.getRun("c", "r")).rejects.toMatchObject({
+    const pending = expect(client.getRun("c", "r")).rejects.toMatchObject({
       status: 408,
     });
+    await vi.advanceTimersByTimeAsync(1000);
+    await pending;
   });
 
   it("keeps a caller abort distinct from a timeout", async () => {
@@ -453,7 +487,9 @@ describe("timeouts", () => {
       ),
       timeoutMs: 0,
     });
-    await expect(client.cancel("c", "r")).resolves.toBeUndefined();
+    const pending = expect(client.cancel("c", "r")).resolves.toBeUndefined();
+    await vi.advanceTimersByTimeAsync(1000);
+    await pending;
     expect(() => new BrowserClient({ ...options, timeoutMs: -1 })).toThrow(
       "timeoutMs",
     );
@@ -481,8 +517,45 @@ describe("timeouts", () => {
       fetch: fetch,
       timeoutMs: 20,
     });
-    const stream = client.events("c", "r");
-    await expect(stream.next()).rejects.toMatchObject({ status: 408 });
+    const pending = expect(client.events("c", "r").next()).rejects.toThrow(
+      "disconnected",
+    );
+    await vi.advanceTimersByTimeAsync(1000);
+    await pending;
+  });
+
+  it("finishes a silent stream once the probe shows a terminal run", async () => {
+    const done = { version: 1, sequence: 1, type: "completed", at: 1 };
+    const fetch = vi.fn((input: unknown, init?: RequestInit) =>
+      Promise.resolve(
+        String(input).includes("/events?")
+          ? new Response(
+              new ReadableStream({
+                start(controller) {
+                  init?.signal?.addEventListener("abort", () => {
+                    controller.error(new Error("aborted"));
+                  });
+                },
+              }),
+              { headers: { "content-type": "application/x-ndjson" } },
+            )
+          : Response.json({
+              id: "r",
+              profileId: "p",
+              input: "hi",
+              createdAt: 1,
+              updatedAt: 1,
+              status: "completed",
+              cancelRequested: false,
+              history: [],
+              events: [done],
+            }),
+      ),
+    );
+    const client = new BrowserClient({ ...options, fetch, timeoutMs: 20 });
+    const pending = collect(client.events("c", "r"));
+    await vi.advanceTimersByTimeAsync(1000);
+    expect((await pending).map((item) => item.type)).toEqual(["completed"]);
   });
 
   it("keeps a silent stream open while the agent still answers", async () => {
@@ -526,9 +599,9 @@ describe("timeouts", () => {
       fetch: fetch,
       timeoutMs: 20,
     });
-    const seen: string[] = [];
-    for await (const item of client.events("c", "r")) seen.push(item.type);
-    expect(seen).toEqual(["completed"]);
+    const pending = collect(client.events("c", "r"));
+    await vi.advanceTimersByTimeAsync(1000);
+    expect((await pending).map((item) => item.type)).toEqual(["completed"]);
     expect(probes).toBeGreaterThan(0);
   });
 });

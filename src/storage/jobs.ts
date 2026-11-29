@@ -34,6 +34,7 @@ const storedJobSchema = jobSchema.omit({ history: true }).extend({
 });
 type StoredJob = z.infer<typeof storedJobSchema>;
 const keptTerminalJobs = 20;
+const maxLoaded = 256;
 export const conversationStateSchema = z.object({
   identity: identitySchema,
   id: z.string(),
@@ -66,6 +67,24 @@ export const quarantineScope = (rowId: string) =>
 const asArray = (value: unknown): unknown[] =>
   Array.isArray(value) ? (value as unknown[]) : [];
 const isZodError = (error: unknown) => error instanceof z.ZodError;
+export function parseTolerant<S extends z.ZodType>(
+  schema: S,
+  value: unknown,
+): z.infer<S> {
+  const first = schema.safeParse(value);
+  if (first.success) return first.data;
+  if (!first.error.issues.every((issue) => issue.code === "unrecognized_keys"))
+    throw first.error;
+  const copy: unknown = structuredClone(value);
+  for (const issue of first.error.issues) {
+    let node = copy;
+    for (const key of issue.path)
+      node = (node as Record<PropertyKey, unknown>)[key];
+    for (const key of issue.keys)
+      Reflect.deleteProperty(node as Record<string, unknown>, key);
+  }
+  return schema.parse(copy);
+}
 function salvageJob(raw: unknown, now: number): StoredJob | undefined {
   const parsed = storedJobSchema.safeParse(raw).data;
   if (parsed) return parsed;
@@ -196,14 +215,12 @@ export function createJobStore(
   records: ReturnType<typeof recordStore>,
 ): JobStore {
   const stateFrom = (value: unknown, identity: Identity, id: string) =>
-    value === undefined || Array.isArray(value)
-      ? conversationStateSchema.parse({
-          identity,
-          id,
-          messages: value ?? [],
-          jobs: [],
-        })
-      : conversationStateSchema.parse(value);
+    parseTolerant(
+      conversationStateSchema,
+      value === undefined || Array.isArray(value)
+        ? { identity, id, messages: value ?? [], jobs: [] }
+        : value,
+    );
   const jobIn = (
     value: unknown,
     identity: Identity,
@@ -227,11 +244,13 @@ export function createJobStore(
     state: ConversationState,
     result: T,
     retired: readonly string[] = [],
+    unchanged = false,
   ) => ({
     value: state,
     result,
     active: state.jobs.some((job) => !isTerminal(job.status)),
     retired,
+    unchanged,
   });
   const retire = (state: ConversationState, removed: readonly StoredJob[]) => {
     if (!removed.length) return [];
@@ -246,13 +265,17 @@ export function createJobStore(
   ) => {
     const previous = job.events.at(-1);
     const status = isJobStatus(event.type) ? event.type : undefined;
-    job.updatedAt = Date.now();
+    const now = Date.now();
+    const stamp = () =>
+      `${job.status}:${String(Math.max(job.availableAt, now))}`;
+    const before = stamp();
+    job.updatedAt = now;
     if (status) {
       job.status = status;
       job.availableAt =
         event.type === "awaiting_approval"
-          ? (event.expiresAt ?? Date.now() + 600_000)
-          : Date.now() + (event.type === "reconciling" ? 5000 : 0);
+          ? (event.expiresAt ?? now + 600_000)
+          : now + (event.type === "reconciling" ? 5000 : 0);
     }
     if (
       status &&
@@ -261,7 +284,7 @@ export function createJobStore(
       previous.text === event.text &&
       previous.code === event.code
     )
-      return;
+      return before !== stamp();
     if (
       job.events.length >= 1000 &&
       !isTerminal(event.type) &&
@@ -271,7 +294,7 @@ export function createJobStore(
         !job.events.some((item) => item.approvalId === event.approvalId)
       )
     )
-      return;
+      return before !== stamp();
     job.events.push(
       eventSchema.parse({
         ...event,
@@ -280,7 +303,9 @@ export function createJobStore(
         at: job.updatedAt,
       }),
     );
+    return true;
   };
+  const loaded = new Map<string, { stamp: string; job: Job | undefined }>();
   const unreported: { error: Error; report: QuarantineReport }[] = [];
   const unreadable = new Set<string>();
   const keepCopy = async (
@@ -422,6 +447,7 @@ export function createJobStore(
       const conversation = await tx.read(key);
       const next = change(conversation?.value);
       assertOwned();
+      if (next.unchanged) return next.result;
       await tx.write(key, next.value, conversation?.revision ?? 0, next.active);
       for (const runId of next.retired) {
         const tombstone = retiredKey(identity, conversationId, runId);
@@ -446,9 +472,10 @@ export function createJobStore(
   ) =>
     mutateJob(identity, conversationId, id, lease, (value) => {
       const { state, job } = jobIn(value, identity, conversationId, id);
-      if (isTerminal(job.status)) return finish(state, view(state, job));
+      if (isTerminal(job.status))
+        return finish(state, view(state, job), [], true);
       let retired: string[] = [];
-      append(job, event);
+      const changed = append(job, event);
       if (outcome) {
         if (outcome.status !== event.type)
           throw new Error("Outcome status mismatch");
@@ -480,7 +507,7 @@ export function createJobStore(
             .slice(0, -keptTerminalJobs),
         );
       }
-      return finish(state, view(state, job), retired);
+      return finish(state, view(state, job), retired, !changed && !outcome);
     });
   return {
     submit: async (identity, conversationId, input, settings) => {
@@ -540,11 +567,26 @@ export function createJobStore(
         const job = state.jobs.find((item) => item.id === id);
         return job && view(state, job);
       };
-      return read().catch(async (error: unknown) => {
+      const cacheKey = JSON.stringify([key, id]);
+      const stamp = await records.stamp(key);
+      if (stamp === undefined) {
+        loaded.delete(cacheKey);
+        return undefined;
+      }
+      const hit = loaded.get(cacheKey);
+      if (hit?.stamp === stamp) return hit.job && structuredClone(hit.job);
+      const job = await read().catch(async (error: unknown) => {
         if (!(error instanceof z.ZodError)) throw error;
         await repairAndReport(identity, conversationId, error);
         return read();
       });
+      loaded.delete(cacheKey);
+      loaded.set(cacheKey, { stamp, job: job && structuredClone(job) });
+      for (const oldest of loaded.keys()) {
+        if (loaded.size <= maxLoaded) break;
+        loaded.delete(oldest);
+      }
+      return job;
     },
     update: apply,
     steer: (identity, conversationId, id, message) =>
@@ -565,9 +607,13 @@ export function createJobStore(
     consumeSteering: (identity, conversationId, id, ids, lease) =>
       mutateJob(identity, conversationId, id, lease, (value) => {
         const { state, job } = jobIn(value, identity, conversationId, id);
+        let changed = false;
         for (const item of job.steering)
-          if (ids.includes(item.id)) item.consumed = true;
-        return finish(state, view(state, job));
+          if (ids.includes(item.id) && !item.consumed) {
+            item.consumed = true;
+            changed = true;
+          }
+        return finish(state, view(state, job), [], !changed);
       }),
     retry: (identity, conversationId, id, lease) =>
       mutateJob(identity, conversationId, id, lease, (value) => {
@@ -617,12 +663,13 @@ export function createJobStore(
           }
           continue;
         }
-        const parsed = conversationStateSchema.safeParse(row.value);
-        if (!parsed.success) {
-          await quarantine(row, parsed.error).catch(() => undefined);
+        let state: ConversationState;
+        try {
+          state = parseTolerant(conversationStateSchema, row.value);
+        } catch (error) {
+          await quarantine(row, error as Error).catch(() => undefined);
           continue;
         }
-        const state = parsed.data;
         for (const job of state.jobs)
           if (
             !isTerminal(job.status) &&
@@ -654,17 +701,21 @@ export function createJobStore(
     discardQuarantined: (rowId) =>
       records.removeScope("quarantine", quarantineScope(rowId)),
     repair: repairAndReport,
-    prune: (identity, conversationId, before) =>
-      mutateJob(identity, conversationId, "", undefined, (value) => {
-        const state = stateFrom(value, identity, conversationId);
-        const removed = state.jobs.filter(
-          (job) => isTerminal(job.status) && job.updatedAt < before,
-        );
-        return finish(
-          state,
-          removed.map((job) => job.id),
-          retire(state, removed),
-        );
-      }),
+    prune: async (identity, conversationId, before) =>
+      (await records.stamp(conversationKey(identity, conversationId))) ===
+      undefined
+        ? []
+        : mutateJob(identity, conversationId, "", undefined, (value) => {
+            const state = stateFrom(value, identity, conversationId);
+            const removed = state.jobs.filter(
+              (job) => isTerminal(job.status) && job.updatedAt < before,
+            );
+            return finish(
+              state,
+              removed.map((job) => job.id),
+              retire(state, removed),
+              !removed.length,
+            );
+          }),
   };
 }

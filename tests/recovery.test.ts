@@ -4,7 +4,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { setTimeout as delay } from "node:timers/promises";
 import { z } from "zod";
 import {
   createStorage,
@@ -16,6 +15,7 @@ import {
   type StorageConfig,
   type DurableRequest,
 } from "../src/index.js";
+import { expireLeases } from "./helpers/fixtures.js";
 const cleanups: (() => Promise<void>)[] = [];
 afterEach(async () => {
   vi.useRealTimers();
@@ -107,7 +107,7 @@ for (const driver of drivers)
         child.kill("SIGKILL");
         await exited;
       }
-      await delay(1100);
+      expireLeases(1100);
       const execute = vi.fn(() => Promise.resolve("should not repeat"));
       const tool = readTool({
         name: "lookup",
@@ -149,12 +149,12 @@ for (const driver of drivers)
     it("fences stale workers and allows only one claimant", async () => {
       const s = await setup();
       const results = await Promise.allSettled([
-        s.store.runs.claim(identity, s.id, request, 100),
-        s.store.runs.claim(identity, s.id, request, 100),
+        s.store.runs.claim(identity, s.id, request, 60_000),
+        s.store.runs.claim(identity, s.id, request, 60_000),
       ]);
       expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
       const first = await s.store.runs.load(identity, s.id);
-      await delay(120);
+      expireLeases(60_001);
       const next = await s.store.runs.claim(identity, s.id, request, 1000);
       expect(next.lease?.token).not.toBe(first?.lease?.token);
       await expect(
@@ -254,7 +254,7 @@ for (const driver of drivers)
         }),
       ).rejects.toBeInstanceOf(CheckpointError);
       expect(execute).not.toHaveBeenCalled();
-      await delay(1100);
+      expireLeases(1100);
       expect(await runDurable(options)).toEqual({
         status: "completed",
         text: "Done",

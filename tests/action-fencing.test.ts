@@ -9,14 +9,8 @@ import { RunLeaseError } from "../src/storage/runs.js";
 import { runDurable } from "../src/storage/durable-run.js";
 import { actionExecutor } from "../src/service/actions.js";
 import { CheckpointError } from "../src/core/checkpoint.js";
+import { gate } from "./helpers/fixtures.js";
 
-function gate() {
-  let release = () => {};
-  const waiting = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  return { release, waiting };
-}
 for (const driver of drivers)
   describe(`${driver} action dispatch fencing`, () => {
     it("automatically binds standalone durable executors to their claimed lease", async () => {

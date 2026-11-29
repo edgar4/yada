@@ -16,7 +16,7 @@ import { jobInputSchema } from "../src/service/contracts.js";
 import { chatReply, claudeReply, json, stubFetch } from "./helpers/http.js";
 import { storageFixture } from "./helpers/storage.js";
 import { createHandler } from "../src/service/http.js";
-const identity = { actorId: "a", tenantId: "t" };
+import { identity } from "./helpers/fixtures.js";
 const image = (data = "aGVsbG8=") =>
   ({ type: "image", mimeType: "image/png", data }) as const;
 const answer: ProviderResult = {

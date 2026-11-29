@@ -15,7 +15,7 @@ import type {
 } from "../src/index.js";
 import { compactOldest } from "../src/core/limits.js";
 import { runTurns } from "../src/core/runtime.js";
-const identity = { actorId: "a", tenantId: "t" };
+import { identity } from "./helpers/fixtures.js";
 const say = (content: string, usage?: ProviderResult["usage"]) =>
   ({
     content,

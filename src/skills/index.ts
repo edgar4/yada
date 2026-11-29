@@ -41,36 +41,55 @@ const maxResponse = 30_000;
 const maxChunk = 16_000;
 const maxOutput = 12_000;
 
-async function scan(directories: readonly string[]): Promise<Snapshot> {
+async function scan(
+  directories: readonly string[],
+  lenient = false,
+): Promise<Snapshot> {
   const skills: Snapshot["skills"] = new Map();
   const metadata: ReturnType<typeof parseSkill>[] = [];
   const hash = createHash("sha256");
+  const skipped: string[] = [];
   let totalBytes = 0;
-  for (const directory of [
-    ...new Set(directories.map((path) => resolve(path))),
-  ].sort()) {
-    for (const path of await skillDirectories(directory)) {
+  const unique = [...new Set(directories.map((path) => resolve(path)))];
+  for (const directory of lenient ? unique : unique.sort()) {
+    let found: string[];
+    try {
+      found = await skillDirectories(directory, lenient);
+    } catch (error) {
+      if (!lenient) throw error;
+      skipped.push(`Skipped skills in ${directory}: ${message(error)}`);
+      continue;
+    }
+    for (const path of found) {
       const name = basename(path);
-      const files = await skillFiles(path);
-      const source = files.get("SKILL.md");
-      if (source === undefined)
-        throw new Error(`Skill ${name}: missing SKILL.md`);
-      if (skills.has(name)) throw new Error(`Duplicate skill name: ${name}`);
-      if (skills.size >= 50)
-        throw new Error("At most 50 skills may be loaded per profile");
-      metadata.push(parseSkill(source, name));
-      skills.set(name, { directory: path, files });
-      for (const [file, content] of files) {
-        totalBytes += Buffer.byteLength(content);
-        if (totalBytes > 8_388_608)
+      try {
+        const files = await skillFiles(path);
+        const source = files.get("SKILL.md");
+        if (source === undefined)
+          throw new Error(`Skill ${name}: missing SKILL.md`);
+        if (skills.has(name)) throw new Error(`Duplicate skill name: ${name}`);
+        if (skills.size >= 50)
+          throw new Error("At most 50 skills may be loaded per profile");
+        const parsed = parseSkill(source, name);
+        let bytes = 0;
+        for (const content of files.values())
+          bytes += Buffer.byteLength(content);
+        if (totalBytes + bytes > 8_388_608)
           throw new Error("Skill catalog exceeds 8 MiB");
-        hash.update(JSON.stringify([name, file, content]));
+        totalBytes += bytes;
+        metadata.push(parsed);
+        skills.set(name, { directory: path, files });
+        for (const [file, content] of files)
+          hash.update(JSON.stringify([name, file, content]));
+      } catch (error) {
+        if (!lenient) throw error;
+        skipped.push(`Skipped skill at ${path}: ${message(error)}`);
       }
     }
   }
   return {
     skills,
-    warnings: metadata.flatMap((skill) => skill.warnings),
+    warnings: [...skipped, ...metadata.flatMap((skill) => skill.warnings)],
     infos: metadata.map(
       ({ name, description, compatibility, allowedTools }) => ({
         name,
@@ -95,8 +114,12 @@ async function scan(directories: readonly string[]): Promise<Snapshot> {
   };
 }
 
+const message = (error: unknown) =>
+  error instanceof Error ? error.message : String(error);
+
 type SkillOptions = {
   directories: readonly string[];
+  lenient?: boolean;
   authorize: (identity: Identity) => Promise<boolean>;
 };
 
@@ -109,7 +132,7 @@ export function loadSkills(
 export async function loadSkills(
   options: SkillOptions & { runner?: SkillScriptRunner | undefined },
 ): Promise<SkillCatalog<Tool>> {
-  let state = await scan(options.directories);
+  let state = await scan(options.directories, options.lenient);
   const { runner } = options;
   const read = readTool({
     name: "yada_read_skill",
@@ -227,7 +250,7 @@ export async function loadSkills(
     },
     tools,
     async reload() {
-      state = await scan(options.directories);
+      state = await scan(options.directories, options.lenient);
       sync();
     },
   };

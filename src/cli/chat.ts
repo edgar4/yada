@@ -2,13 +2,19 @@ import { createInterface } from "node:readline";
 import { styleText } from "node:util";
 import type { Approval, CodingAgent } from "../coding/agent.js";
 import type { AgentEvent } from "../core/hooks.js";
-import { callSummary, failureText, help, resultSummary } from "./format.js";
+import {
+  callSummary,
+  failureText,
+  help,
+  printable,
+  resultSummary,
+} from "./format.js";
 import type { Commands } from "./coding.js";
 
 const write = (text: string) => process.stdout.write(text);
 
 export function colorDiff(preview: string) {
-  return preview
+  return printable(preview)
     .split("\n")
     .map((line) =>
       line.startsWith("+") && !line.startsWith("+++")
@@ -100,8 +106,9 @@ export async function chat(
     closed = true;
     waiting?.();
   });
-  const ask = (prompt: string, signal?: AbortSignal) => {
-    if (lines.length || closed) return Promise.resolve(lines.shift());
+  const ask = (prompt: string, signal?: AbortSignal, fresh = false) => {
+    if (closed || (!fresh && lines.length))
+      return Promise.resolve(fresh ? undefined : lines.shift());
     rl.setPrompt(prompt);
     rl.prompt();
     return new Promise<string | undefined>((done) => {
@@ -112,19 +119,20 @@ export async function chat(
       signal?.addEventListener("abort", () => waiting?.(), { once: true });
     });
   };
-  commands.approve = async ({ tool, preview }) => {
+  commands.setApprover(async ({ tool, preview }) => {
     write(`\n${colorDiff(preview)}\n`);
     const answer = (
       (await ask(
         styleText("yellow", `Allow ${tool}? [y]es / [n]o / [a]lways: `),
         controller?.signal,
+        true,
       )) ?? ""
     )
       .trim()
       .toLowerCase();
     return ({ y: "yes", yes: "yes", a: "always", always: "always" }[answer] ??
       "no") as Approval;
-  };
+  });
   write(
     styleText("bold", "Yada") +
       styleText(

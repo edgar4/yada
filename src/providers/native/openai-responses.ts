@@ -8,7 +8,8 @@ import type {
 } from "openai/resources/responses/responses";
 import { z } from "zod";
 import { contentText } from "../../core/content.js";
-import { uniqueSources, withTrailingImages } from "../shared.js";
+import { uniqueSources } from "../../core/content.js";
+import { argumentsJson, clientOptions, withTrailingImages } from "../shared.js";
 import type {
   Content,
   ProviderAdapter,
@@ -63,7 +64,7 @@ function toItems(turn: Turn, name: string): ResponseInputItem[] {
           type: "function_call" as const,
           call_id: call.id,
           name: call.name,
-          arguments: JSON.stringify(call.args),
+          arguments: argumentsJson(call.args),
         })),
       ];
     }
@@ -149,13 +150,7 @@ function toProviderResult(response: Response, name: string): ProviderResult {
 export function nativeOpenAIResponsesAdapter(
   settings: OpenAISettings & ServerToolSettings,
 ): ProviderAdapter {
-  const client = new OpenAI({
-    apiKey: settings.apiKey ?? "unused",
-    maxRetries: settings.maxRetries,
-    ...(settings.timeoutMs && { timeout: settings.timeoutMs }),
-    ...(settings.baseUrl && { baseURL: settings.baseUrl }),
-    ...(settings.headers && { defaultHeaders: settings.headers }),
-  });
+  const client = new OpenAI(clientOptions(settings));
   const params = (
     request: ProviderRequest,
   ): ResponseCreateParamsNonStreaming => {

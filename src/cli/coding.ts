@@ -8,14 +8,14 @@ import {
   type Approval,
   type ApprovalRequest,
   type CodingAgent,
-  type PermissionMode,
 } from "../coding/agent.js";
 import { createProvider, providerConfigFromEnv } from "../providers/config.js";
 import { chat, printer, printOnce } from "./chat.js";
-import { modes } from "./format.js";
+import { isMode, modes } from "./format.js";
 
 export type Commands = {
   approve: (request: ApprovalRequest) => Promise<Approval>;
+  setApprover: (approver: Commands["approve"]) => void;
   run: (input: string, help: string) => Promise<string | null>;
 };
 
@@ -32,8 +32,12 @@ export function commands(
   agent: CodingAgent,
   config: ReturnType<typeof providerConfigFromEnv>,
 ): Commands {
+  let approver: Commands["approve"] = () => Promise.resolve("no");
   return {
-    approve: () => Promise.resolve("no"),
+    approve: (request) => approver(request),
+    setApprover(next) {
+      approver = next;
+    },
     async run(input, help) {
       const [name, ...rest] = input.slice(1).split(/\s+/);
       const arg = rest.join(" ");
@@ -53,9 +57,9 @@ export function commands(
           agent.clear();
           return "Started a new session.";
         case "mode":
-          if (!modes.includes(arg as PermissionMode))
+          if (!isMode(arg))
             return `Mode is ${agent.mode}. Choose one of: ${modes.join(", ")}`;
-          agent.mode = arg as PermissionMode;
+          agent.mode = arg;
           return `Mode set to ${arg}.`;
         case "model":
           if (!arg) return "Usage: /model <name>";
@@ -103,9 +107,8 @@ export async function startCoding(argv: readonly string[]) {
       throw new Error(codingUsage);
     }
   })();
-  const mode = (values.mode ??
-    (values.print ? "read-only" : "ask")) as PermissionMode;
-  if (!modes.includes(mode)) throw new Error(codingUsage);
+  const mode = values.mode ?? (values.print ? "read-only" : "ask");
+  if (!isMode(mode)) throw new Error(codingUsage);
   const envFile = join(defaultHome(), ".env");
   if (existsSync(envFile)) process.loadEnvFile(envFile);
   const config = providerConfigFromEnv(process.env);
@@ -130,6 +133,7 @@ export async function startCoding(argv: readonly string[]) {
       ref.handlers?.approve(request) ?? Promise.resolve("no"),
     onEvent: (event) => listener?.(event),
   });
+  for (const warning of agent.warnings) console.error(warning);
   const handlers = (ref.handlers = commands(agent, config));
   const prompt =
     values.print ?? (positionals.length ? positionals.join(" ") : undefined);

@@ -495,22 +495,31 @@ for (const driver of drivers)
     it("does not fail a healthy run when cancellation checks error", async () => {
       const s = await storageFixture(driver);
       let failing = false;
+      let rejected = 0;
       const worker = createWorker({
         storage: {
           ...s.storage,
           jobs: {
             ...s.storage.jobs,
-            load: (...args) =>
-              failing
-                ? Promise.reject(new Error("transient"))
-                : s.storage.jobs.load(...args),
+            load: (...args) => {
+              if (!failing) return s.storage.jobs.load(...args);
+              rejected++;
+              return Promise.reject(new Error("transient"));
+            },
           },
         },
         profiles: {
           v1: {
             provider: createFakeProvider(async () => {
               failing = true;
-              await delay(400);
+              await vi.waitFor(
+                () => {
+                  expect(rejected).toBeGreaterThan(0);
+                },
+                {
+                  timeout: 20_000,
+                },
+              );
               failing = false;
               return { content: "Done", toolCalls: [], finishReason: "stop" };
             }),
@@ -518,7 +527,7 @@ for (const driver of drivers)
             system: "Help",
           },
         },
-        leaseMs: 300,
+        leaseMs: 1500,
       });
       await s.storage.jobs.submit(s.identity, "chat", input("one"));
       await worker.tick();

@@ -1,7 +1,15 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  readdir,
+  readFile,
+  rename,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { homedir, userInfo } from "node:os";
-import { join, relative, resolve } from "node:path";
+import { join, relative, resolve, sep } from "node:path";
+import { z } from "zod";
 import type { ActionExecutor } from "../core/action.js";
 import type { RunCheckpoint } from "../core/checkpoint.js";
 import type {
@@ -29,22 +37,54 @@ export type Session = {
 };
 
 const sessionsDir = (home: string) => join(home, "sessions");
-const identity = { actorId: userInfo().username, tenantId: "local" };
 const allow = () => Promise.resolve(true);
+const sessionSchema = z.object({
+  id: z.string(),
+  root: z.string(),
+  title: z.string(),
+  updatedAt: z.string(),
+  messages: z.array(
+    z.custom<Turn>(
+      (turn) =>
+        typeof turn === "object" &&
+        turn !== null &&
+        "role" in turn &&
+        (turn.role === "user" ||
+          turn.role === "assistant" ||
+          turn.role === "tool"),
+    ),
+  ),
+});
+const username = () => {
+  try {
+    return userInfo().username;
+  } catch {
+    return process.env["USER"] ?? "local";
+  }
+};
+const protectedPath = (path: string) =>
+  path
+    .split(sep)
+    .some((part) => [".git", ".husky"].includes(part.toLowerCase()));
 
 export async function listSessions(root: string, home = defaultHome()) {
   const files = await readdir(sessionsDir(home)).catch(() => []);
   const sessions = await Promise.all(
     files
       .filter((file) => file.endsWith(".json"))
-      .map(
-        async (file) =>
-          JSON.parse(
-            await readFile(join(sessionsDir(home), file), "utf8"),
-          ) as Session,
-      ),
+      .map(async (file) => {
+        try {
+          const parsed = sessionSchema.safeParse(
+            JSON.parse(await readFile(join(sessionsDir(home), file), "utf8")),
+          );
+          return parsed.success ? [parsed.data] : [];
+        } catch {
+          return [];
+        }
+      }),
   );
   return sessions
+    .flat()
     .filter((session) => session.root === resolve(root))
     .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
 }
@@ -77,6 +117,7 @@ export async function createCodingAgent(options: {
 }) {
   const root = resolve(options.root);
   const home = options.home ?? defaultHome();
+  const identity = { actorId: username(), tenantId: "local" };
   const skills = await loadSkills({
     directories: [
       join(root, ".claude", "skills"),
@@ -84,8 +125,9 @@ export async function createCodingAgent(options: {
       join(home, "skills"),
     ],
     authorize: allow,
+    lenient: true,
   });
-  const system = [await codingSystem(root), skills.system]
+  const system = [await codingSystem(root, home), skills.system]
     .filter(Boolean)
     .join("\n\n");
   const tools = [
@@ -108,17 +150,22 @@ export async function createCodingAgent(options: {
       messages: [],
     };
   }
-  const executeWrite: ActionExecutor = async (tool, call, signal) => {
+  const executeWrite: ActionExecutor = async (tool, call, signal, run) => {
     try {
       const { preview, version } = await tool.prepare(
         call.args,
         identity,
         signal,
       );
+      const editsProtected =
+        ["edit_file", "write_file"].includes(tool.spec.name) &&
+        protectedPath(
+          relative(root, resolve(root, (call.args as { path: string }).path)),
+        );
       const automatic =
         allowed.has(tool.spec.name) ||
         mode === "auto" ||
-        (mode === "auto-edit" && tool.spec.name !== "bash");
+        (mode === "auto-edit" && tool.spec.name !== "bash" && !editsProtected);
       const answer = automatic
         ? "yes"
         : await options.approve({ tool: tool.spec.name, preview });
@@ -141,6 +188,7 @@ export async function createCodingAgent(options: {
         signal,
         operationId: call.id,
         version,
+        ...(run && { run }),
       });
     } catch (error) {
       signal.throwIfAborted();
@@ -153,14 +201,14 @@ export async function createCodingAgent(options: {
   const save = async () => {
     session.updatedAt = new Date().toISOString();
     await mkdir(sessionsDir(home), { recursive: true });
-    await writeFile(
-      join(sessionsDir(home), `${session.id}.json`),
-      JSON.stringify(session),
-      { mode: 0o600 },
-    );
+    const file = join(sessionsDir(home), `${session.id}.json`);
+    const temporary = `${file}.${randomUUID()}.tmp`;
+    await writeFile(temporary, JSON.stringify(session), { mode: 0o600 });
+    await rename(temporary, file);
   };
   return {
     root,
+    warnings: skills.warnings,
     sessions: () => listSessions(root, home),
     get session() {
       return session;

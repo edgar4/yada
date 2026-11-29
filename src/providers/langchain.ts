@@ -8,7 +8,7 @@ import type { BaseChatModel } from "@langchain/core/language_models/chat_models"
 import { z } from "zod";
 import { optionalImport } from "../optional.js";
 import { contentText } from "../core/content.js";
-import { imageUrlParts, withTrailingImages } from "./shared.js";
+import { imageUrlParts, objectArgs, withTrailingImages } from "./shared.js";
 import type {
   Content,
   ProviderAdapter,
@@ -48,7 +48,7 @@ function toMessage(
         tool_calls: turn.toolCalls.map((call) => ({
           id: call.id,
           name: call.name,
-          args: z.record(z.string(), z.unknown()).parse(call.args),
+          args: objectArgs(call.args),
           type: "tool_call",
         })),
       });
@@ -121,19 +121,23 @@ function toResult(
   name: string,
   startedOutputTokens = 0,
 ): ProviderResult {
-  if (message.invalid_tool_calls?.length)
-    throw new Error("Invalid model tool calls");
   const reason: unknown =
     message.response_metadata["stop_reason"] ??
     message.response_metadata["finish_reason"] ??
     message.response_metadata["finishReason"];
   const normalizedReason =
     typeof reason === "string" ? reason.toLowerCase() : "";
-  const toolCalls = (message.tool_calls ?? []).map((call) => ({
-    id: z.string().min(1).parse(call.id),
-    name: call.name,
-    args: call.args,
-  }));
+  const toolCalls = [
+    ...(message.tool_calls ?? []).map((call) => ({
+      id: z.string().min(1).parse(call.id),
+      name: call.name,
+      args: call.args,
+    })),
+    ...(message.invalid_tool_calls ?? []).map((call) => {
+      if (!call.id || !call.name) throw new Error("Invalid model tool calls");
+      return { id: call.id, name: call.name, args: call.args ?? "" };
+    }),
+  ];
   const content = textOf(message.content);
   const thinkingBlocks = Array.isArray(message.content)
     ? message.content
@@ -168,11 +172,15 @@ function toResult(
             : "other";
   const usage = usageOf(message);
   return {
-    ...(usage?.input_tokens !== undefined && usage.output_tokens !== undefined
+    ...(usage &&
+    (usage.input_tokens !== undefined || usage.output_tokens !== undefined)
       ? {
           usage: {
-            inputTokens: usage.input_tokens,
-            outputTokens: usage.output_tokens - startedOutputTokens,
+            inputTokens: usage.input_tokens ?? 0,
+            outputTokens:
+              usage.output_tokens === undefined
+                ? 0
+                : usage.output_tokens - startedOutputTokens,
           },
         }
       : {}),

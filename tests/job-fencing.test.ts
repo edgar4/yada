@@ -8,14 +8,8 @@ import { operationId } from "../src/storage/actions.js";
 import { RunLeaseError } from "../src/storage/runs.js";
 import { openDatabase } from "../src/storage/database.js";
 import { recordStore } from "../src/storage/records.js";
+import { gate } from "./helpers/fixtures.js";
 
-function gate() {
-  let release = () => {};
-  const waiting = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  return { release, waiting };
-}
 for (const driver of drivers)
   describe(`${driver} job publication fencing`, () => {
     it("rejects a paused worker's suspension after another owner reclaims and approves", async () => {

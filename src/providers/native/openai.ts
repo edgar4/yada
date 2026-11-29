@@ -6,8 +6,14 @@ import type {
 } from "openai/resources/chat/completions";
 import type { ReasoningEffort } from "openai/resources/shared";
 import { z } from "zod";
+import type { ClientSettings } from "../options.js";
 import { contentText } from "../../core/content.js";
-import { imageUrlParts, withTrailingImages } from "../shared.js";
+import {
+  argumentsJson,
+  clientOptions,
+  imageUrlParts,
+  withTrailingImages,
+} from "../shared.js";
 import type {
   Content,
   ProviderAdapter,
@@ -16,21 +22,17 @@ import type {
   Turn,
 } from "../../core/contracts.js";
 
-export type OpenAISettings = Readonly<{
-  name: string;
-  model: string;
-  apiKey?: string | undefined;
-  baseUrl?: string | undefined;
-  headers?: Record<string, string> | undefined;
-  maxTokens?: number | undefined;
-  temperature?: number | undefined;
-  maxRetries: number;
-  timeoutMs?: number | undefined;
-  vision?: boolean | undefined;
-  maxTokensParam?: "max_completion_tokens" | "max_tokens";
-  extraBody?: Record<string, unknown>;
-  effort?: ReasoningEffort | undefined;
-}>;
+export type OpenAISettings = ClientSettings &
+  Readonly<{
+    name: string;
+    model: string;
+    maxTokens?: number | undefined;
+    temperature?: number | undefined;
+    vision?: boolean | undefined;
+    maxTokensParam?: "max_completion_tokens" | "max_tokens";
+    extraBody?: Record<string, unknown>;
+    effort?: ReasoningEffort | undefined;
+  }>;
 
 const contentOf = (content: Content): string | ChatCompletionContentPart[] =>
   typeof content === "string" ? content : imageUrlParts(content);
@@ -55,7 +57,7 @@ function toMessage(turn: Turn, name: string): ChatCompletionMessageParam {
             type: "function" as const,
             function: {
               name: call.name,
-              arguments: JSON.stringify(call.args),
+              arguments: argumentsJson(call.args),
             },
           })),
         }),
@@ -89,8 +91,8 @@ export type Completion = Readonly<{
   refused?: boolean;
   usage?:
     | {
-        prompt_tokens: number;
-        completion_tokens: number;
+        prompt_tokens?: number | undefined;
+        completion_tokens?: number | undefined;
         prompt_tokens_details?: { cached_tokens?: number | null } | null;
       }
     | null
@@ -110,18 +112,21 @@ const toolArgs = z.record(z.string(), z.unknown());
 export function toResult(completion: Completion): ProviderResult {
   const length = completion.finish === "length";
   const toolCalls = (length ? [] : completion.calls).map((call) => {
+    if (!call.id || !call.name) throw new Error("Invalid model tool calls");
     const args = toolArgs.safeParse(
       call.arguments.trim() ? safeJson(call.arguments) : {},
     );
-    if (!args.success || !call.id || !call.name)
-      throw new Error("Invalid model tool calls");
-    return { id: call.id, name: call.name, args: args.data };
+    return {
+      id: call.id,
+      name: call.name,
+      args: args.success ? args.data : call.arguments,
+    };
   });
   return {
     ...(completion.usage && {
       usage: {
-        inputTokens: completion.usage.prompt_tokens,
-        outputTokens: completion.usage.completion_tokens,
+        inputTokens: completion.usage.prompt_tokens ?? 0,
+        outputTokens: completion.usage.completion_tokens ?? 0,
         ...(completion.usage.prompt_tokens_details?.cached_tokens && {
           cacheReadTokens: completion.usage.prompt_tokens_details.cached_tokens,
         }),
@@ -147,13 +152,7 @@ function safeJson(text: string): unknown {
 }
 
 export function nativeOpenAIAdapter(settings: OpenAISettings): ProviderAdapter {
-  const client = new OpenAI({
-    apiKey: settings.apiKey ?? "unused",
-    maxRetries: settings.maxRetries,
-    ...(settings.timeoutMs && { timeout: settings.timeoutMs }),
-    ...(settings.baseUrl && { baseURL: settings.baseUrl }),
-    ...(settings.headers && { defaultHeaders: settings.headers }),
-  });
+  const client = new OpenAI(clientOptions(settings));
   const params = (
     request: ProviderRequest,
   ): ChatCompletionCreateParamsNonStreaming => {
@@ -219,6 +218,7 @@ export function nativeOpenAIAdapter(settings: OpenAISettings): ProviderAdapter {
       let seen = false;
       let refused = false;
       const calls: { id: string; name: string; arguments: string }[] = [];
+      const slots = new Map<number, (typeof calls)[number]>();
       const chunks = await client.chat.completions.create(
         {
           ...params(request),
@@ -239,13 +239,15 @@ export function nativeOpenAIAdapter(settings: OpenAISettings): ProviderAdapter {
           yield { type: "text", delta: choice.delta.content };
         }
         for (const call of choice.delta.tool_calls ?? []) {
-          const current = (calls[call.index] ??= {
-            id: "",
-            name: "",
-            arguments: "",
-          });
+          let current = slots.get(call.index);
+          if (!current || (call.id && current.id && call.id !== current.id)) {
+            current = { id: "", name: "", arguments: "" };
+            calls.push(current);
+            slots.set(call.index, current);
+          }
           current.id ||= call.id ?? "";
-          current.name += call.function?.name ?? "";
+          const name = call.function?.name;
+          if (name && name !== current.name) current.name += name;
           current.arguments += call.function?.arguments ?? "";
         }
       }
@@ -253,7 +255,7 @@ export function nativeOpenAIAdapter(settings: OpenAISettings): ProviderAdapter {
       if (!seen) throw new Error("Empty model stream");
       return toResult({
         content,
-        calls: calls.filter(Boolean),
+        calls,
         finish,
         refused,
         usage,

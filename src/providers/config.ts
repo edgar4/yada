@@ -6,18 +6,39 @@ import { createDeepSeekProvider } from "./deepseek.js";
 import { createLocalProvider, localOptions } from "./local.js";
 import { defined, modelFields, settingFields } from "./options.js";
 import { transient } from "../core/transient.js";
-import type { ProviderAdapter, ProviderRequest } from "../core/contracts.js";
+import type {
+  ProviderAdapter,
+  ProviderRequest,
+  ProviderResult,
+  Turn,
+} from "../core/contracts.js";
 const factories = {
   anthropic: createAnthropicProvider,
   openai: createOpenAIProvider,
   gemini: createGeminiProvider,
   deepseek: createDeepSeekProvider,
 };
-const cloudConfig = z.strictObject({
-  provider: z.enum(["anthropic", "openai", "gemini", "deepseek"]),
-  ...modelFields,
-  ...settingFields,
-});
+const unsupportedByChat = [
+  "effort",
+  "thinkingDisplay",
+  "promptCache",
+  "serverTools",
+  "webSearch",
+] as const;
+const cloudConfig = z
+  .strictObject({
+    provider: z.enum(["anthropic", "openai", "gemini", "deepseek"]),
+    ...modelFields,
+    ...settingFields,
+  })
+  .superRefine((config, ctx) => {
+    if (config.provider !== "deepseek") return;
+    for (const key of unsupportedByChat) {
+      const value = config[key];
+      if (value !== undefined && !(Array.isArray(value) && !value.length))
+        ctx.addIssue({ code: "custom", path: [key], message: "unsupported" });
+    }
+  });
 export type ProviderConfig =
   z.input<typeof cloudConfig> | z.input<typeof localOptions>;
 const localProviders: readonly unknown[] = localOptions.shape.provider.options;
@@ -68,6 +89,8 @@ function invalid(config: Record<string, unknown>, error: z.ZodError) {
       );
     if (!key || value === undefined)
       return [`${name} is required for ${String(config["provider"])}`];
+    if (issue.code === "custom")
+      return [`${name} is not supported for ${String(config["provider"])}`];
     if (issue.code === "invalid_value")
       return [`${name} must be one of ${issue.values.join(", ")}`];
     return [`${name} is invalid`];
@@ -89,34 +112,64 @@ function parseConfig(input: ProviderConfig) {
   );
 }
 
-function withFallback(
+const fallbackMark = "fallback";
+const fromFallback = (turn: Turn) =>
+  turn.role === "assistant" &&
+  turn.providerMetadata?.data[fallbackMark] === true;
+const stripped = (
+  request: ProviderRequest,
+  drop: (turn: Turn) => boolean,
+): ProviderRequest => ({
+  ...request,
+  messages: request.messages.map((turn) => {
+    if (turn.role !== "assistant" || !turn.providerMetadata || !drop(turn))
+      return turn;
+    return {
+      role: turn.role,
+      content: turn.content,
+      toolCalls: turn.toolCalls,
+    };
+  }),
+});
+const marked = (result: ProviderResult): ProviderResult =>
+  result.providerMetadata
+    ? {
+        ...result,
+        providerMetadata: {
+          ...result.providerMetadata,
+          data: { ...result.providerMetadata.data, [fallbackMark]: true },
+        },
+      }
+    : result;
+
+export function withFallback(
   primary: ProviderAdapter,
   fallback: ProviderAdapter,
 ): ProviderAdapter {
-  const stripped = (request: ProviderRequest): ProviderRequest => ({
-    ...request,
-    messages: request.messages.map((turn) => {
-      if (turn.role !== "assistant" || !turn.providerMetadata) return turn;
-      return {
-        role: turn.role,
-        content: turn.content,
-        toolCalls: turn.toolCalls,
-      };
-    }),
-  });
+  const toPrimary = (request: ProviderRequest) =>
+    stripped(request, fromFallback);
+  const toFallback = (request: ProviderRequest) =>
+    stripped(request, (turn) => !fromFallback(turn));
   const failover = (error: unknown, signal: AbortSignal) => {
     if (signal.aborted || !transient(error)) throw error;
   };
   const primaryStream = primary.stream?.bind(primary);
   const fallbackStream = fallback.stream?.bind(fallback);
+  const a = primary.capabilities;
+  const b = fallback.capabilities;
   return {
-    ...primary,
+    name: primary.name,
+    capabilities: {
+      toolCalling: a.toolCalling && b.toolCalling,
+      vision: Boolean(a.vision && b.vision),
+      retries: Boolean(a.retries && b.retries),
+    },
     async complete(request) {
       try {
-        return await primary.complete(request);
+        return await primary.complete(toPrimary(request));
       } catch (error) {
         failover(error, request.signal);
-        return fallback.complete(stripped(request));
+        return marked(await fallback.complete(toFallback(request)));
       }
     },
     ...(primaryStream &&
@@ -124,7 +177,7 @@ function withFallback(
         async *stream(request) {
           let started = false;
           try {
-            const run = primaryStream(request);
+            const run = primaryStream(toPrimary(request));
             for (;;) {
               const next = await run.next();
               if (next.done) return next.value;
@@ -134,7 +187,7 @@ function withFallback(
           } catch (error) {
             if (started) throw error;
             failover(error, request.signal);
-            return yield* fallbackStream(stripped(request));
+            return marked(yield* fallbackStream(toFallback(request)));
           }
         },
       }),
