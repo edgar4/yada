@@ -18,6 +18,7 @@ jobs:
       - run: npm run format:check
       - run: npm run lint
       - run: npm run typecheck
+      - run: npm pkg fix && git diff --exit-code package.json
   check:
     runs-on: ubuntu-latest
     steps:
