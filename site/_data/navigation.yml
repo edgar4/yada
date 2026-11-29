@@ -36,5 +36,7 @@
       url: /operations.html
     - title: Packaging & deployment
       url: /deployment.html
+    - title: Upgrading
+      url: /upgrading.html
     - title: Evals
       url: /evals.html
