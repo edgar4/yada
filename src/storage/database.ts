@@ -33,7 +33,7 @@ export async function backfillRecords(db: Knex, config: StorageConfig) {
       }),
     (query: Knex.QueryBuilder) =>
       query
-        .whereIn("kind", ["conversation", "retired", "grant"])
+        .whereIn("kind", ["conversation", "retired", "event", "grant"])
         .whereNull("scope"),
     (query: Knex.QueryBuilder) => query.where({ kind: "legacy" }),
   ];
@@ -70,6 +70,7 @@ export async function backfillRecords(db: Knex, config: StorageConfig) {
             kind,
             ...(kind === "conversation" ||
             kind === "retired" ||
+            kind === "event" ||
             kind === "grant"
               ? { scope: (key && scopeFor(key)) ?? "" }
               : {}),

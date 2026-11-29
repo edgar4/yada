@@ -126,6 +126,20 @@ export const retiredKey = (
     conversationId,
     runId,
   ]);
+export const eventKey = (
+  identity: Identity,
+  conversationId: string,
+  runId: string,
+  sequence: number,
+) =>
+  JSON.stringify([
+    "event",
+    identity.tenantId,
+    identity.actorId,
+    conversationId,
+    runId,
+    String(sequence),
+  ]);
 export const messagesFrom = (value: unknown) =>
   z
     .array(messageSchema)
