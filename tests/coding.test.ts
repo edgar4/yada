@@ -252,6 +252,34 @@ describe("coding agent", () => {
     expect(agent.provider).toBe(failing);
   });
 
+  it("plans read-only, then executes the approved plan", async () => {
+    const provider = createFakeProvider((_request, n) =>
+      n === 2
+        ? call("write_file", { path: "b.txt", content: "b" })
+        : say(n === 1 ? "1. Create b.txt" : "done"),
+    );
+    const agent = await createCodingAgent({
+      root,
+      home,
+      provider,
+      mode: "plan",
+      approve: () => Promise.resolve("no"),
+    });
+    expect(await agent.send("add b", signal)).toMatchObject({
+      text: "1. Create b.txt",
+    });
+    expect(provider.requests[0]?.system).toContain("Plan mode is on");
+    expect(provider.requests[0]?.tools.map((tool) => tool.name)).not.toContain(
+      "write_file",
+    );
+    expect(await agent.execute("auto-edit", signal)).toMatchObject({
+      text: "done",
+    });
+    expect(agent.mode).toBe("auto-edit");
+    expect(provider.requests[1]?.system).not.toContain("Plan mode is on");
+    expect(await readFile(join(root, "b.txt"), "utf8")).toBe("b");
+  });
+
   it("drops unanswered tool calls after a cancelled turn", async () => {
     const controller = new AbortController();
     const agent = await createCodingAgent({

@@ -6,6 +6,8 @@ import {
   callSummary,
   failureText,
   help,
+  planModes,
+  planQuestion,
   printable,
   resultSummary,
 } from "./format.js";
@@ -157,11 +159,27 @@ export async function chat(
     out.reset();
     write("\n");
     try {
-      const result = await agent.send(input, controller.signal);
-      if (result.status === "completed") {
+      let result = await agent.send(input, controller.signal);
+      while (result.status === "completed") {
         if (!out.streamed) write(result.text);
         write("\n");
-      } else
+        if (agent.mode !== "plan") break;
+        const choice = (
+          (await ask(
+            styleText("yellow", `${planQuestion}: `),
+            controller.signal,
+            true,
+          )) ?? ""
+        ).trim();
+        if (!Object.hasOwn(planModes, choice)) break;
+        out.reset();
+        write("\n");
+        result = await agent.execute(
+          planModes[choice as keyof typeof planModes],
+          controller.signal,
+        );
+      }
+      if (result.status !== "completed")
         write(
           styleText(
             "red",

@@ -6,7 +6,12 @@ export const modes: readonly PermissionMode[] = [
   "auto-edit",
   "auto",
   "read-only",
+  "plan",
 ];
+
+export const planModes = { "1": "ask", "2": "auto-edit", "3": "auto" } as const;
+export const planQuestion =
+  "Run this plan? 1 ask before each change · 2 auto-edit · 3 auto · n keep planning";
 
 export const isMode = (value: unknown): value is PermissionMode =>
   modes.some((mode) => mode === value);

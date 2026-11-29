@@ -84,6 +84,43 @@ it("chats, approves tools and runs commands in the line interface", async () => 
   expect(output).toContain("Mode set to auto.");
 });
 
+it("asks to run a plan in the line interface", async () => {
+  const provider = createFakeProvider((_request, n) =>
+    say(n === 1 ? "1. step" : n === 2 ? "1. revised" : "ran"),
+  );
+  const out = printer();
+  const agent = await createCodingAgent({
+    root,
+    provider,
+    mode: "plan",
+    approve: () => Promise.resolve("no"),
+    onEvent: out.onEvent,
+  });
+  const input = new PassThrough();
+  const done = chat(
+    agent,
+    out,
+    commands(agent, { provider: "ollama", model: "m" }),
+    "plan it",
+    input,
+  );
+  await vi.waitFor(() => {
+    expect(output).toContain("Run this plan?");
+  });
+  input.write("n\n");
+  input.write("change it\n");
+  await vi.waitFor(() => {
+    expect(output).toContain("1. revised");
+  });
+  input.write("3\n");
+  await vi.waitFor(() => {
+    expect(output).toContain("ran");
+  });
+  input.end();
+  await done;
+  expect(agent.mode).toBe("auto");
+});
+
 it("prints failures and stops at end of input", async () => {
   const agent = await createCodingAgent({
     root,

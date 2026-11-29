@@ -26,7 +26,8 @@ import { loadSkills } from "../skills/index.js";
 import { codingSystem } from "./context.js";
 import { codingTools } from "./tools.js";
 
-export type PermissionMode = "ask" | "auto-edit" | "auto" | "read-only";
+export type PermissionMode =
+  "ask" | "auto-edit" | "auto" | "read-only" | "plan";
 export type Approval = "yes" | "no" | "always";
 export type ApprovalRequest = Readonly<{ tool: string; preview: string }>;
 export type Session = {
@@ -37,6 +38,7 @@ export type Session = {
   messages: Turn[];
 };
 
+const planSystem = `Plan mode is on: you can read and search, but not edit files or run commands. Investigate what the request needs, then reply with a short numbered plan: the files to change, what changes in each, and the tests or commands that will verify it. Ask if the request is ambiguous. Do not make the changes yet; the user approves the plan first.`;
 const sessionsDir = (home: string) => join(home, "sessions");
 const allow = () => Promise.resolve(true);
 const sessionSchema = z.object({
@@ -137,6 +139,7 @@ export async function createCodingAgent(options: {
   const changes: { path: string; before: string | undefined }[][] = [];
   let note = "";
   let mode = options.mode ?? "ask";
+  const readOnly = () => mode === "read-only" || mode === "plan";
   let provider = options.provider;
   let session: Session = options.session ?? fresh();
   function fresh(): Session {
@@ -205,7 +208,7 @@ export async function createCodingAgent(options: {
     const fields = Object.keys(
       (request.requestedSchema as { properties?: object }).properties ?? {},
     );
-    if (fields.length || mode === "read-only") return { action: "decline" };
+    if (fields.length || readOnly()) return { action: "decline" };
     return (await confirm(call.name, request.message))
       ? { action: "accept", content: {} }
       : { action: "decline" };
@@ -265,6 +268,13 @@ export async function createCodingAgent(options: {
       note += `[The user reverted your file changes from an earlier turn to: ${paths.join(", ")}]\n`;
       return paths;
     },
+    execute(next: Exclude<PermissionMode, "plan">, signal: AbortSignal) {
+      mode = next;
+      return this.send(
+        "The plan is approved. Carry it out, then run the checks it names.",
+        signal,
+      );
+    },
     async send(input: Content, signal: AbortSignal): Promise<RunResult> {
       if (!session.title && typeof input === "string")
         session.title = input.slice(0, 80);
@@ -277,15 +287,18 @@ export async function createCodingAgent(options: {
       const tools = [...base, ...extra];
       const result = await run({
         provider,
-        tools:
-          mode === "read-only"
-            ? tools.filter((tool) => tool.effect === "read")
-            : tools,
+        tools: readOnly()
+          ? tools.filter((tool) => tool.effect === "read")
+          : tools,
         identity,
         input,
-        system: tools.some((tool) => tool.spec.native)
-          ? `${system}\n\n${computerSystem}`
-          : system,
+        system: [
+          system,
+          tools.some((tool) => tool.spec.native) && computerSystem,
+          mode === "plan" && planSystem,
+        ]
+          .filter(Boolean)
+          .join("\n\n"),
         signal,
         history: session.messages,
         executeWrite,
