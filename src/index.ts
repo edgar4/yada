@@ -8,7 +8,11 @@ export { readTool, ToolCallError } from "./core/tool.js";
 export type { ToolCallDelivery, ToolCallErrorCode } from "./core/tool.js";
 export { agentTool } from "./core/agent-tool.js";
 export { researchTool, researchSystem } from "./core/research.js";
-export { computerTool, computerSystem } from "./core/computer.js";
+export {
+  computerTool,
+  computerSystem,
+  ComputerRefused,
+} from "./core/computer.js";
 export type {
   Computer,
   ComputerAction,
@@ -21,6 +25,7 @@ export type {
 } from "./core/computer.js";
 export { createFakeComputer } from "./core/fake-computer.js";
 export { playwrightComputer, type BrowserPage } from "./computer/playwright.js";
+export { macosComputer, type AppTier } from "./computer/macos.js";
 export {
   dockerComputer,
   startDockerComputer,
