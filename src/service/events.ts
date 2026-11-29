@@ -1,4 +1,5 @@
 import type { Identity } from "../core/contracts.js";
+import type { Screenshot } from "../core/computer.js";
 import type { RunEvent } from "./contracts.js";
 export interface EventBus {
   publish(key: string, event: RunEvent): void;
@@ -25,5 +26,23 @@ export function createEventBus(): EventBus {
         if (!set.size) listeners.delete(key);
       };
     },
+  };
+}
+export interface ScreenStore {
+  set(key: string, image: Screenshot): void;
+  get(key: string): Screenshot | undefined;
+}
+export function createScreenStore(max = 256): ScreenStore {
+  const screens = new Map<string, Screenshot>();
+  return {
+    set(key, image) {
+      screens.delete(key);
+      screens.set(key, image);
+      for (const oldest of screens.keys()) {
+        if (screens.size <= max) break;
+        screens.delete(oldest);
+      }
+    },
+    get: (key) => screens.get(key),
   };
 }

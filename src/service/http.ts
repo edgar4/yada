@@ -27,7 +27,7 @@ import {
   settleRun,
   type QuotaOptions,
 } from "./quota.js";
-import { eventKey, type EventBus } from "./events.js";
+import { eventKey, type EventBus, type ScreenStore } from "./events.js";
 import { resumeDecided } from "./recovery.js";
 import { resolveSetting } from "./settings.js";
 import type { AgentProfile } from "./worker.js";
@@ -109,6 +109,7 @@ export function createHandler(options: {
   authenticate: (request: Request) => Promise<Identity | undefined>;
   authorizeProfile: (identity: Identity, profileId: string) => Promise<boolean>;
   bus?: EventBus;
+  screens?: ScreenStore;
   quota?: QuotaOptions;
   profiles?: Readonly<Record<string, Pick<AgentProfile, "quota">>>;
   limits?: HandlerLimits;
@@ -265,7 +266,7 @@ export function createHandler(options: {
         return json({ id, messages: visibleMessages(loaded.messages) });
       }
       const match =
-        /^\/v1\/conversations\/([^/]+)\/runs(?:\/([^/]+)(?:\/(events|cancel|messages|approvals\/[^/]+(?:\/decision)?))?)?$/.exec(
+        /^\/v1\/conversations\/([^/]+)\/runs(?:\/([^/]+)(?:\/(events|cancel|messages|screen|approvals\/[^/]+(?:\/decision)?))?)?$/.exec(
           url.pathname,
         );
       if (!match?.[1]) return json({ error: "Not found" }, 404);
@@ -435,6 +436,17 @@ export function createHandler(options: {
       if (!match[3]) {
         await recover(job);
         return json({ ...job, history: visibleMessages(job.history) });
+      }
+      if (match[3] === "screen") {
+        const screen = options.screens?.get(
+          eventKey(identity, conversationId, id),
+        );
+        if (!screen) return json({ error: "Not found" }, 404);
+        const response = new Headers(headers);
+        response.set("content-type", screen.mimeType);
+        return new Response(Buffer.from(screen.data, "base64"), {
+          headers: response,
+        });
       }
       if (match[3] !== "events") return json({ error: "Not found" }, 404);
       let cursor = parseRequest(

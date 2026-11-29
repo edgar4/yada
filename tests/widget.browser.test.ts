@@ -66,6 +66,7 @@ const fresh = () => ({
   closed: 0,
   cursors: [] as string[],
   inputs: [] as string[],
+  computer: false,
 });
 let state = fresh();
 const operationResponse = () => state.heldOperation;
@@ -233,11 +234,26 @@ const server = createServer((request, response) => {
       }
       response.end("{}");
       finish("cancelled");
+    } else if (url.pathname.endsWith("/screen")) {
+      if (!state.computer) {
+        response.writeHead(404);
+        response.end("{}");
+        return;
+      }
+      response.setHeader("content-type", "image/svg+xml");
+      response.end(
+        '<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100"><rect width="200" height="100" fill="#ccc"/></svg>',
+      );
     } else if (url.pathname.endsWith("/approvals/action")) {
       response.end(
         JSON.stringify({
           id: "action",
-          preview: malicious,
+          preview: state.computer
+            ? JSON.stringify({
+                message: `Allow the computer action ${JSON.stringify({ action: "left_click_drag", start_coordinate: [50, 25], coordinate: [100, 50] })}?`,
+                requestedSchema: { type: "object", properties: {} },
+              })
+            : malicious,
           status: "pending",
           expiresAt: Date.now() + 60_000,
           ...(state.rememberDisabled ? { remember: [] } : {}),
@@ -582,6 +598,30 @@ describe("browser widget", () => {
         styles: node.shadowRoot?.querySelectorAll("style").length,
       })),
     ).toEqual({ sheets: 1, styles: 0 });
+    await page.close();
+  });
+
+  it("shows the computer screen with the action targets marked", async () => {
+    const page = await open();
+    state.computer = true;
+    const widget = await start(page);
+    const screen = widget.getByRole("img", {
+      name: "Screen before the action, with its target marked",
+    });
+    await screen.waitFor();
+    expect(
+      await widget
+        .locator(".approval-target")
+        .evaluateAll((targets) =>
+          targets.map((target) => [
+            (target as HTMLElement).style.left,
+            (target as HTMLElement).style.top,
+          ]),
+        ),
+    ).toEqual([
+      ["25%", "25%"],
+      ["50%", "50%"],
+    ]);
     await page.close();
   });
 

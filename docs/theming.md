@@ -132,6 +132,7 @@ Part names are public API under semver: removing or renaming one is a breaking c
 | `error`                                 | The alert line                                     |
 | `approval`                              | The approval card                                  |
 | `approval-title`, `approval-preview`    | Its heading and preview                            |
+| `approval-screen`                       | The computer screenshot with its marked targets    |
 | `remember`, `remember-input`            | The remember control and its checkbox              |
 | `approve`, `decline`                    | The decision buttons                               |
 | `above-composer`                        | The wrapper of the `above-composer` slot           |

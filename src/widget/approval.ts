@@ -25,6 +25,8 @@ export class ApprovalPanel {
   readonly element = part("div", "approval");
   id: string | undefined;
   private readonly preview = part("pre", "approval-preview");
+  private readonly screen = part("div", "approval-screen");
+  private screenUrl: string | undefined;
   private readonly title = part("h3", "approval-title");
   private readonly remember = part("input", "remember-input");
   private readonly rememberLabel = part("label", "remember", "remember");
@@ -35,6 +37,7 @@ export class ApprovalPanel {
   constructor(private readonly host: ApprovalHost) {
     this.element.setAttribute("role", "group");
     this.remember.type = "checkbox";
+    this.screen.hidden = true;
     this.rememberLabel.append(this.remember, document.createTextNode(""));
     this.approve.type = this.decline.type = "button";
     this.restoreCard();
@@ -57,6 +60,7 @@ export class ApprovalPanel {
   applyLabels(text: WidgetLabels): void {
     this.element.setAttribute("aria-label", text.approvalGroup);
     this.title.textContent = text.approvalTitle;
+    this.screen.setAttribute("aria-label", text.approvalScreen);
     this.approve.textContent = text.approve;
     this.decline.textContent = text.decline;
     this.rememberLabel.lastChild?.replaceWith(
@@ -111,6 +115,7 @@ export class ApprovalPanel {
           )) ??
           approval.preview,
       );
+      void this.showScreen(approval);
     }
     host.enter();
     if (quiet) return;
@@ -137,11 +142,48 @@ export class ApprovalPanel {
   private restoreCard(): void {
     this.element.replaceChildren(
       this.title,
+      this.screen,
       this.preview,
       this.rememberLabel,
       this.approve,
       this.decline,
     );
+  }
+
+  private async showScreen(approval: Approval): Promise<void> {
+    if (this.screenUrl) URL.revokeObjectURL(this.screenUrl);
+    this.screenUrl = undefined;
+    this.screen.replaceChildren();
+    this.screen.hidden = true;
+    const options = this.host.options();
+    const input = this.host.input();
+    if (!options || !input || !approval.preview.includes("computer action"))
+      return;
+    const blob = await options.client
+      .getScreen(options.conversationId, input.id)
+      .catch(() => undefined);
+    if (!blob || this.id !== approval.id) return;
+    const image = document.createElement("img");
+    image.alt = "";
+    this.screenUrl = image.src = URL.createObjectURL(blob);
+    try {
+      await image.decode();
+    } catch {
+      return;
+    }
+    if (this.id !== approval.id) return;
+    const targets = [
+      ...approval.preview.matchAll(/coordinate\\?":\[(\d+),(\d+)\]/g),
+    ].map(([, x, y]) => {
+      const target = document.createElement("span");
+      target.className = "approval-target";
+      target.style.left = `${String((Number(x) / image.naturalWidth) * 100)}%`;
+      target.style.top = `${String((Number(y) / image.naturalHeight) * 100)}%`;
+      return target;
+    });
+    this.screen.setAttribute("role", "img");
+    this.screen.replaceChildren(image, ...targets);
+    this.screen.hidden = false;
   }
 
   private watchExpiry(approval: Approval, controller: AbortController): void {

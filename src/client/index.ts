@@ -277,6 +277,26 @@ export class BrowserClient {
     );
   }
 
+  async getScreen(
+    conversationId: string,
+    runId: string,
+    signal?: AbortSignal,
+  ): Promise<Blob | undefined> {
+    try {
+      const response = await this.request(
+        `${this.path(conversationId, runId)}/screen`,
+        "GET",
+        undefined,
+        signal,
+      );
+      return await response.blob();
+    } catch (error) {
+      if (error instanceof ClientError && error.status === 404)
+        return undefined;
+      throw error;
+    }
+  }
+
   async decide(
     conversationId: string,
     runId: string,

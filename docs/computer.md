@@ -151,6 +151,21 @@ const profiles = {
 
 `startDockerComputer` starts a stopped container, creates a missing one with `docker run -d --name {name} {args} {image}` and waits until the display answers. Yada does not remove containers: delete them with `docker rm -f` when the run ends, and on a schedule for runs left waiting for an approval. For a display you run yourself, `xdotoolComputer({ display })` runs `xdotool` and ImageMagick's `convert` locally.
 
+## Service and widget
+
+Pass one `createScreenStore()` to `createWorker` and `createHandler`, as with the event bus. The worker keeps the latest screenshot of each run's computer tool there, and `GET /v1/conversations/{conversationId}/runs/{runId}/screen` returns it as an image (404 when there is none). Screenshots stay in memory only: run events and the database never hold them, the store keeps the 256 most recent runs, and a restart empties it. Worker and handler must share the process, or a store you implement over shared memory such as Redis.
+
+```ts
+const bus = createEventBus();
+const screens = createScreenStore();
+const worker = createWorker({ storage, profiles, bus, screens });
+const handler = createHandler({ storage, bus, screens /* , ... */ });
+```
+
+`BrowserClient.getScreen(conversationId, runId)` returns the screenshot as a `Blob`, or `undefined`; poll it while the run is active to show a live view. When the widget shows a computer approval, it loads the screenshot into the approval card and circles each coordinate the action targets (part `approval-screen`, label `approvalScreen`). Allow `blob:` images in your Content Security Policy (`img-src 'self' blob:`).
+
+To take over, open the sandbox's noVNC page (`/vnc.html` on port 6080, served only to the user who owns the run, for example through your authenticated proxy). Do the step yourself, send a steering message describing what you did, then decline the pending action. The model receives the denial and your message together and continues from the new screen.
+
 ## Drivers
 
 A `Computer` works in screen pixels:
