@@ -26,6 +26,7 @@ export const widgetParts = [
   "approval",
   "approval-title",
   "approval-preview",
+  "approval-screen",
   "remember",
   "remember-input",
   "approve",

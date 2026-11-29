@@ -32,6 +32,7 @@ export const defaultLabels = {
   declined: "Action declined",
   approvalGroup: "Action approval",
   approvalTitle: "Review action before approving",
+  approvalScreen: "Screen before the action, with its target marked",
   approve: "Approve action",
   decline: "Decline action",
   remember: "Remember this approval for this run",

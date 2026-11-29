@@ -39,7 +39,7 @@ import { resumeDecided } from "./recovery.js";
 import { settleRun, type QuotaOptions } from "./quota.js";
 import type { QuotaStore } from "../storage/quota.js";
 import type { OutboxClaim, OutboxEntry } from "../storage/outbox.js";
-import { eventKey, type EventBus } from "./events.js";
+import { eventKey, type EventBus, type ScreenStore } from "./events.js";
 import { webhookSender, type WebhookOptions } from "./webhooks.js";
 import { composeHooks, type AgentEvent, type RunHooks } from "../core/hooks.js";
 export type AgentProfile = Readonly<{
@@ -96,6 +96,7 @@ export function createWorker(options: {
   concurrency?: number;
   maxAttempts?: number;
   bus?: EventBus;
+  screens?: ScreenStore;
   quota?: QuotaOptions;
   rememberApprovals?: readonly RememberScope[];
   webhooks?: WebhookOptions;
@@ -464,7 +465,23 @@ export function createWorker(options: {
           }
         adapters.set(adapterKey, adapter);
       }
-      tools = await resolveSetting(profile.tools, context);
+      const { screens } = options;
+      tools = (await resolveSetting(profile.tools, context)).map((tool) =>
+        screens && tool.spec.native === "computer" && tool.effect === "read"
+          ? {
+              ...tool,
+              execute: async (...args: Parameters<typeof tool.execute>) => {
+                const content = await tool.execute(...args);
+                const image =
+                  typeof content === "string"
+                    ? undefined
+                    : content.filter((part) => part.type === "image").at(-1);
+                if (image) screens.set(busKey, image);
+                return content;
+              },
+            }
+          : tool,
+      );
       const history = profile.summarize
         ? modelHistory(job.history)
         : contextWindow(
