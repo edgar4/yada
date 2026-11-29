@@ -1,0 +1,11 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "allowJs": true,
+    "checkJs": true,
+    "noEmit": true,
+    "noImplicitAny": false,
+    "allowImportingTsExtensions": true
+  },
+  "include": ["scripts/*.mjs", "scripts/bun.d.ts", "deploy/*.mjs"]
+}
