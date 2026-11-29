@@ -70,6 +70,9 @@ const actions = [
   z.object({ action: z.literal("hold_key"), text: keys, duration: seconds }),
 ] as const;
 const actionSchema = z.discriminatedUnion("action", actions);
+export const computerActions = actions.map(
+  (schema) => schema.shape.action.value,
+);
 export type ComputerAction = z.output<typeof actionSchema>;
 export type ScreenAction = Exclude<
   ComputerAction,
@@ -136,14 +139,12 @@ export function computerTool(options: {
   const { computer } = options;
   const mode = options.mode ?? "ask";
   const maxLongEdge = options.maxLongEdge ?? 1280;
-  const available = actions
-    .map((schema) => schema.shape.action.value)
-    .filter(
-      (name) =>
-        (mode !== "observe" || observing.has(name)) &&
-        (name !== "zoom" || computer.zoom) &&
-        (name !== "cursor_position" || computer.cursorPosition),
-    );
+  const available = computerActions.filter(
+    (name) =>
+      (mode !== "observe" || observing.has(name)) &&
+      (name !== "zoom" || computer.zoom) &&
+      (name !== "cursor_position" || computer.cursorPosition),
+  );
   const parameters = z.strictObject({
     action: z.enum(available),
     coordinate: coordinate
@@ -170,6 +171,7 @@ export function computerTool(options: {
     effect: "read",
     stateful: true,
     spec: {
+      native: "computer",
       name: options.name ?? "computer",
       description:
         options.description ??

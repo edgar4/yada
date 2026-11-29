@@ -63,6 +63,12 @@ The model calls one tool, `computer` by default, with an `action` and its fields
 
 `screenshot` and `zoom` return an image; `cursor_position` returns `[x, y]`; every other action returns `OK`, so the model takes a screenshot to see the result. `zoom` and `cursor_position` are offered only when the driver implements them.
 
+## Providers
+
+With Anthropic Claude 5 models (`claude-opus-5*`, `claude-sonnet-5*`, `claude-haiku-5*`, Fable and Mythos 5), the adapter sends the tool as Anthropic's native `computer_toolset_20260801` instead of a function tool, disables the members the tool does not offer (for example every mutating action in `observe` mode), maps each member call back to your tool with its `action`, and echoes `toolset_name` on the results. Several member calls in one response run in order as described below. Older Claude models and every other provider with vision get the portable function tool. The native toolset allows `wait` and `hold_key` up to 300 seconds; Yada accepts up to 60 and returns `invalid_arguments` above that.
+
+Claude 5 models bind their thinking blocks to an unchanged history, and Yada's context compaction replaces older screenshots with `[image omitted]`. Screenshot-heavy runs reach `maxContextChars` sooner (each image counts as 6,400 characters), so raise it for computer runs on Claude, for example `limits: { maxContextChars: 2_000_000 }`, to keep compaction rare.
+
 ## Coordinates and scaling
 
 Screenshots are sent at the screen's size, scaled down so the long edge is at most `maxLongEdge` (default 1,280 pixels). The model's coordinates are pixels in that screenshot, and Yada converts them to screen pixels before calling the driver. A coordinate outside the screenshot returns an `invalid_arguments` error. `zoom` regions use screenshot pixels too, and the zoomed image is scaled the same way.

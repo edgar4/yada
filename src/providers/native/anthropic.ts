@@ -19,6 +19,7 @@ import type {
   ServerToolSettings,
   ThinkingDisplay,
 } from "../options.js";
+import { computerActions } from "../../core/computer.js";
 import { uniqueSources } from "../../core/content.js";
 import { clientOptions, objectArgs } from "../shared.js";
 import type {
@@ -28,6 +29,7 @@ import type {
   ProviderDelta,
   ProviderRequest,
   ProviderResult,
+  ToolSpec,
   Turn,
 } from "../../core/contracts.js";
 
@@ -83,8 +85,34 @@ const thinkingBlocks = z.array(
   ]),
 );
 
+const toolset = "computer";
+const computerSpec = (model: string, tools: readonly ToolSpec[]) =>
+  /claude-(?:opus|sonnet|haiku|fable|mythos)-5/.test(model)
+    ? tools.find((tool) => tool.native === "computer")
+    : undefined;
+function computerToolset(spec: ToolSpec): ToolUnion {
+  const offered =
+    z
+      .object({
+        properties: z.object({
+          action: z.object({ enum: z.array(z.string()) }),
+        }),
+      })
+      .safeParse(spec.parameters).data?.properties.action.enum ?? [];
+  const configs = Object.fromEntries(
+    computerActions
+      .filter((name) => !offered.includes(name))
+      .map((name) => [name, { enabled: false }]),
+  );
+  return {
+    type: "computer_toolset_20260801",
+    ...(Object.keys(configs).length && { configs }),
+  };
+}
+
 function toMessages(turns: readonly Turn[]) {
   const messages: MessageParam[] = [];
+  const members = new Set<string>();
   const add = (role: "user" | "assistant", content: ContentBlockParam[]) => {
     if (!content.length) return;
     const last = messages.at(-1);
@@ -102,6 +130,7 @@ function toMessages(turns: readonly Turn[]) {
           {
             type: "tool_result",
             tool_use_id: turn.toolCallId,
+            ...(members.has(turn.toolCallId) && { toolset_name: toolset }),
             content:
               typeof turn.content === "string"
                 ? turn.content
@@ -120,11 +149,13 @@ function toMessages(turns: readonly Turn[]) {
           .optional()
           .parse(turn.providerMetadata?.data["contentBlocks"]);
         let calls = 0;
-        const replayed: object[] | undefined = stored?.map((block) =>
-          block.type === "tool_use"
-            ? { ...block, id: turn.toolCalls[calls++]?.id ?? block["id"] }
-            : block,
-        );
+        const replayed: object[] | undefined = stored?.map((block) => {
+          if (block.type !== "tool_use") return block;
+          const id = turn.toolCalls[calls++]?.id ?? block["id"];
+          if (block["toolset_name"] === toolset && typeof id === "string")
+            members.add(id);
+          return { ...block, id };
+        });
         add(
           "assistant",
           replayed
@@ -159,21 +190,25 @@ const finishReasons: Record<string, ProviderResult["finishReason"]> = {
   refusal: "refusal",
 };
 
-function toResult(message: {
-  content: ContentBlock[];
-  stop_reason: string | null;
-  usage: {
-    input_tokens: number;
-    output_tokens: number;
-    cache_creation_input_tokens?: number | null;
-    cache_read_input_tokens?: number | null;
-  };
-}): ProviderResult {
+function toResult(
+  message: {
+    content: ContentBlock[];
+    stop_reason: string | null;
+    usage: {
+      input_tokens: number;
+      output_tokens: number;
+      cache_creation_input_tokens?: number | null;
+      cache_read_input_tokens?: number | null;
+    };
+  },
+  computer?: string,
+): ProviderResult {
   const replay = message.content.some(
     (block) =>
       block.type === "thinking" ||
       block.type === "redacted_thinking" ||
-      block.type === "server_tool_use",
+      block.type === "server_tool_use" ||
+      (block.type === "tool_use" && !!block.toolset_name),
   );
   const sources = uniqueSources(
     message.content.flatMap((block) =>
@@ -205,9 +240,17 @@ function toResult(message: {
       .flatMap((block) => (block.type === "text" ? [block.text] : []))
       .join(""),
     toolCalls: message.content.flatMap((block) =>
-      block.type === "tool_use"
-        ? [{ id: block.id, name: block.name, args: block.input }]
-        : [],
+      block.type !== "tool_use"
+        ? []
+        : computer && block.toolset_name === toolset
+          ? [
+              {
+                id: block.id,
+                name: computer,
+                args: { ...objectArgs(block.input), action: block.name },
+              },
+            ]
+          : [{ id: block.id, name: block.name, args: block.input }],
     ),
     finishReason: finishReasons[message.stop_reason ?? ""] ?? "other",
     ...(replay
@@ -240,12 +283,16 @@ export function nativeAnthropicAdapter(
             type: "ephemeral" as const,
             ...(cache === "1h" && { ttl: cache }),
           };
+    const computer = computerSpec(settings.model, request.tools);
     const tools: ToolUnion[] = [
-      ...request.tools.map((tool) => ({
-        name: tool.name,
-        description: tool.description,
-        input_schema: tool.parameters as { type: "object" },
-      })),
+      ...request.tools
+        .filter((tool) => tool !== computer)
+        .map((tool) => ({
+          name: tool.name,
+          description: tool.description,
+          input_schema: tool.parameters as { type: "object" },
+        })),
+      ...(computer ? [computerToolset(computer)] : []),
       ...(settings.serverTools ?? []).map((name): ToolUnion =>
         name === "web_search"
           ? {
@@ -352,7 +399,10 @@ export function nativeAnthropicAdapter(
       for (const key of Object.keys(usage) as (keyof typeof usage)[])
         usage[key] += message.usage[key] ?? 0;
       if (message.stop_reason !== "pause_turn" || leg === maxContinuations)
-        return toResult({ ...message, content, usage });
+        return toResult(
+          { ...message, content, usage },
+          computerSpec(settings.model, request.tools)?.name,
+        );
     }
   }
   return {
