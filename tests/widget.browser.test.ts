@@ -66,7 +66,7 @@ const fresh = () => ({
   closed: 0,
   cursors: [] as string[],
   inputs: [] as string[],
-  computer: false,
+  computer: undefined as string | undefined,
 });
 let state = fresh();
 const operationResponse = () => state.heldOperation;
@@ -250,7 +250,7 @@ const server = createServer((request, response) => {
           id: "action",
           preview: state.computer
             ? JSON.stringify({
-                message: `Allow the computer action ${JSON.stringify({ action: "left_click_drag", start_coordinate: [50, 25], coordinate: [100, 50] })}?`,
+                message: state.computer,
                 requestedSchema: { type: "object", properties: {} },
               })
             : malicious,
@@ -601,29 +601,35 @@ describe("browser widget", () => {
     await page.close();
   });
 
-  it("shows the computer screen with the action targets marked", async () => {
-    const page = await open();
-    state.computer = true;
-    const widget = await start(page);
-    const screen = widget.getByRole("img", {
-      name: "Screen before the action, with its target marked",
-    });
-    await screen.waitFor();
-    expect(
-      await widget
-        .locator(".approval-target")
-        .evaluateAll((targets) =>
-          targets.map((target) => [
-            (target as HTMLElement).style.left,
-            (target as HTMLElement).style.top,
-          ]),
-        ),
-    ).toEqual([
-      ["25%", "25%"],
-      ["50%", "50%"],
-    ]);
-    await page.close();
-  });
+  it.each([
+    `Allow the computer actions ${JSON.stringify([{ action: "left_click_drag", start_coordinate: [50, 25], coordinate: [100, 50] }])}? Then "coordinate":[180,90]`,
+    `Allow the browser action ${JSON.stringify({ action: "left_click_drag", from: { type: "coordinate", x: 50, y: 25 }, target: { type: "coordinate", x: 100, y: 50 } })}?`,
+  ])(
+    "shows the screen with the action targets marked for %s",
+    async (message) => {
+      const page = await open();
+      state.computer = message;
+      const widget = await start(page);
+      const screen = widget.getByRole("img", {
+        name: "Screen before the action, with its target marked",
+      });
+      await screen.waitFor();
+      expect(
+        await widget
+          .locator(".approval-target")
+          .evaluateAll((targets) =>
+            targets.map((target) => [
+              (target as HTMLElement).style.left,
+              (target as HTMLElement).style.top,
+            ]),
+          ),
+      ).toEqual([
+        ["25%", "25%"],
+        ["50%", "50%"],
+      ]);
+      await page.close();
+    },
+  );
 
   it("steers an active run and remembers an approval only when checked", async () => {
     const page = await open();

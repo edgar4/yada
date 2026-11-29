@@ -130,7 +130,7 @@ it("refuses actions on apps without the needed tier", async () => {
   );
   s.state.at = "Safari";
   expect(await s.act({ action: "left_click", coordinate: [1, 1] })).toContain(
-    '"error":"denied"',
+    '"error":"refused"',
   );
   s.state.at = "";
   expect(

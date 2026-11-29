@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { Suspended } from "./action.js";
 import type {
   Content,
   Identity,
@@ -8,6 +9,37 @@ import type {
 } from "./contracts.js";
 export const toolDepths = new WeakMap<Tool, number>();
 export class InvalidArguments extends Error {}
+export class ActionRefused extends Error {
+  override name = "ActionRefused";
+}
+export const toolError = (error: string, message: string) =>
+  JSON.stringify({ error, message });
+export const isToolError = (content: Content, error: string) =>
+  (typeof content === "string"
+    ? [content]
+    : content.map((part) => (part.type === "text" ? part.text : ""))
+  ).some((text) => text.startsWith(`{"error":"${error}"`));
+export function parseArgs<S extends z.ZodType>(schema: S, args: unknown) {
+  const parsed = schema.safeParse(args);
+  if (!parsed.success)
+    throw new InvalidArguments(
+      parsed.error.issues
+        .map((issue) => `${issue.path.join(".") || "(root)"}: ${issue.message}`)
+        .join("; "),
+    );
+  return parsed.data;
+}
+export async function approve(message: string, run: ToolRun | undefined) {
+  if (!run?.ask) return "Approval is not available in this run.";
+  const answer = await run.ask({
+    message,
+    requestedSchema: { type: "object", properties: {} },
+  });
+  if ("approvalId" in answer) throw new Suspended(answer);
+  return answer.action === "accept"
+    ? undefined
+    : "The user declined this action.";
+}
 export type ToolCallErrorCode =
   | "access_denied"
   | "unauthorized"
@@ -52,18 +84,7 @@ export function readTool<S extends z.ZodType>(options: {
       parameters: z.toJSONSchema(options.input),
     },
     authorize: options.authorize,
-    execute: async (args, identity, signal, run) => {
-      const parsed = options.input.safeParse(args);
-      if (!parsed.success)
-        throw new InvalidArguments(
-          parsed.error.issues
-            .map(
-              (issue) =>
-                `${issue.path.join(".") || "(root)"}: ${issue.message}`,
-            )
-            .join("; "),
-        );
-      return options.execute(parsed.data, identity, signal, run);
-    },
+    execute: async (args, identity, signal, run) =>
+      options.execute(parseArgs(options.input, args), identity, signal, run),
   };
 }

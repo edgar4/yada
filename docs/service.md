@@ -63,6 +63,7 @@ Functions receive `{ identity, conversationId, runId, profileId, startedProvider
 | `limits`   | When a worker first runs it | The durable run, pricing included | Kept                               |
 | `quota`    | When the handler admits it  | The stored job                    | Kept                               |
 | `provider` | When a worker first runs it | Memory on that worker             | Resolved again                     |
+| `tools`    | Each time a worker runs it  | Memory on that worker             | Resolved again                     |
 
 An adapter can't be stored, so if a run moves to another process the `provider` function runs again with `startedProvider`, the name of the adapter the run started with. Return the same kind of adapter: a run resumed under a different adapter name fails with `retry_exhausted`. A changed model within the same adapter applies from that point on.
 

@@ -148,6 +148,14 @@ export async function createCodingAgent(options: {
       messages: [],
     };
   }
+  const confirm = async (tool: string, preview: string, automatic = false) => {
+    const answer =
+      automatic || allowed.has(tool) || mode === "auto"
+        ? "yes"
+        : await options.approve({ tool, preview });
+    if (answer === "always") allowed.add(tool);
+    return answer !== "no";
+  };
   const executeWrite: ActionExecutor = async (tool, call, signal, run) => {
     try {
       const { preview, version } = await tool.prepare(
@@ -160,15 +168,12 @@ export async function createCodingAgent(options: {
         protectedPath(
           relative(root, resolve(root, (call.args as { path: string }).path)),
         );
-      const automatic =
-        allowed.has(tool.spec.name) ||
-        mode === "auto" ||
-        (mode === "auto-edit" && tool.spec.name !== "bash" && !editsProtected);
-      const answer = automatic
-        ? "yes"
-        : await options.approve({ tool: tool.spec.name, preview });
-      if (answer === "always") allowed.add(tool.spec.name);
-      if (answer === "no")
+      const approved = await confirm(
+        tool.spec.name,
+        preview,
+        mode === "auto-edit" && tool.spec.name !== "bash" && !editsProtected,
+      );
+      if (!approved)
         return JSON.stringify({
           error: "denied",
           message:
@@ -201,14 +206,9 @@ export async function createCodingAgent(options: {
       (request.requestedSchema as { properties?: object }).properties ?? {},
     );
     if (fields.length || mode === "read-only") return { action: "decline" };
-    const answer =
-      allowed.has(call.name) || mode === "auto"
-        ? "yes"
-        : await options.approve({ tool: call.name, preview: request.message });
-    if (answer === "always") allowed.add(call.name);
-    return answer === "no"
-      ? { action: "decline" }
-      : { action: "accept", content: {} };
+    return (await confirm(call.name, request.message))
+      ? { action: "accept", content: {} }
+      : { action: "decline" };
   };
   const save = async () => {
     session.updatedAt = new Date().toISOString();
@@ -282,7 +282,7 @@ export async function createCodingAgent(options: {
             : tools,
         identity,
         input,
-        system: tools.some((tool) => tool.spec.native === "computer")
+        system: tools.some((tool) => tool.spec.native)
           ? `${system}\n\n${computerSystem}`
           : system,
         signal,

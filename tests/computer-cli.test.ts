@@ -108,7 +108,7 @@ it("starts a docker sandbox with a local noVNC port and removes it on close", as
   const docker = join(root, "docker");
   await writeFile(
     docker,
-    `#!/bin/sh\necho "$@" >> "${root}/log"\n[ "$1" = exec ] && echo "1280 800"\n[ "$1" = inspect ] && exit 1\nexit 0\n`,
+    `#!/bin/sh\necho "$@" >> "${root}/log"\n[ "$1" = exec ] && echo "1280 800"\n[ "$1" = inspect ] && echo "No such container" >&2 && exit 1\nexit 0\n`,
   );
   await chmod(docker, 0o755);
   const started = await startComputer("docker", { docker, image: "img" });
@@ -121,29 +121,43 @@ it("starts a docker sandbox with a local noVNC port and removes it on close", as
   expect(log).toMatch(/rm -f yada-cli-\w+/);
 });
 
-it("opens a browser with an open_url tool", { timeout: 30_000 }, async () => {
+it("opens a browser with the browser tool", { timeout: 30_000 }, async () => {
   const started = await startComputer("browser", { headless: true });
   try {
-    expect(started.tools.map((tool) => tool.spec.name)).toEqual([
-      "computer",
-      "open_url",
-    ]);
-    const open = started.tools[1];
-    if (open?.effect !== "write") throw new Error("open_url is not a write");
-    const { preview } = await open.prepare(
-      { url: "https://example.com/" },
-      { actorId: "a", tenantId: "t" },
-      AbortSignal.timeout(1000),
-    );
-    expect(preview).toBe("Open https://example.com/");
-    await expect(
-      open.prepare(
-        { url: "file:///etc/passwd" },
+    expect(started.tools.map((tool) => tool.spec.name)).toEqual(["browser"]);
+    const [browser] = started.tools;
+    if (browser?.effect !== "read") throw new Error("browser is not a read");
+    expect(
+      await browser.execute(
+        { action: "navigate", url: "file:///etc/passwd" },
         { actorId: "a", tenantId: "t" },
-        AbortSignal.timeout(1000),
+        AbortSignal.timeout(5000),
+        {
+          addUsage: () => undefined,
+          maxOutput: 1000,
+          ask: () => Promise.resolve({ action: "accept", content: {} }),
+        },
       ),
-    ).rejects.toThrow();
+    ).toContain('"error":"refused"');
   } finally {
     await started.close();
   }
+});
+
+it("reports a computer that fails to start", async () => {
+  const agent = await createCodingAgent({
+    root,
+    provider: createFakeProvider(() => ({
+      content: "",
+      toolCalls: [],
+      finishReason: "stop",
+    })),
+    approve: () => Promise.resolve("no"),
+  });
+  const handlers = commands(agent, { provider: "ollama", model: "m" }, () =>
+    Promise.reject(new Error("docker not found")),
+  );
+  expect(await handlers.run("/computer docker", "")).toBe(
+    "Could not start the computer: docker not found",
+  );
 });

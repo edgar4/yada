@@ -467,13 +467,15 @@ export function createWorker(options: {
       }
       const { screens } = options;
       tools = (await resolveSetting(profile.tools, context)).map((tool) =>
-        screens && tool.spec.native === "computer" && tool.effect === "read"
+        screens && tool.spec.native && tool.effect === "read"
           ? {
               ...tool,
               execute: async (...args: Parameters<typeof tool.execute>) => {
                 const content = await tool.execute(...args);
+                const zoom =
+                  (args[0] as { action?: unknown }).action === "zoom";
                 const image =
-                  typeof content === "string"
+                  typeof content === "string" || zoom
                     ? undefined
                     : content.filter((part) => part.type === "image").at(-1);
                 if (image) screens.set(busKey, image);
@@ -589,7 +591,10 @@ export function createWorker(options: {
       });
       await recording;
       if ("approvalId" in result) await traceFinished(result.status);
-      else await finalize(result);
+      else {
+        options.screens?.delete(busKey);
+        await finalize(result);
+      }
     } catch (error) {
       await handleFailure(error);
     }

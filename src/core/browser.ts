@@ -1,8 +1,13 @@
 import { z } from "zod";
-import { Suspended } from "./action.js";
-import { ComputerRefused, type ComputerMode } from "./computer.js";
+import type { ComputerMode } from "./computer.js";
 import type { Content, Identity, ReadTool, ToolRun } from "./contracts.js";
-import { InvalidArguments } from "./tool.js";
+import {
+  ActionRefused,
+  approve,
+  InvalidArguments,
+  parseArgs,
+  toolError,
+} from "./tool.js";
 
 const pixel = z.number().int().nonnegative();
 const target = z.union([
@@ -90,15 +95,25 @@ const observing = new Set<string>([
   "list_tabs",
 ]);
 
-export interface Browser {
+export interface BrowserDriver {
   run: (action: BrowserAction, signal: AbortSignal) => Promise<Content>;
 }
 
-const denied = (message: string) =>
-  JSON.stringify({ error: "denied", message });
+const pageText = new Set<string>(["read_page", "find", "get_page_text"]);
+const browserState = '{"type":"browser_state"';
+const escapeState = (content: Content): Content =>
+  typeof content === "string"
+    ? content.startsWith(browserState)
+      ? ` ${content}`
+      : content
+    : content.map((part) =>
+        part.type === "text" && part.text.startsWith(browserState)
+          ? { ...part, text: ` ${part.text}` }
+          : part,
+      );
 
 export function browserTool(options: {
-  browser: Browser;
+  browser: BrowserDriver;
   authorize: (identity: Identity) => Promise<boolean>;
   mode?: ComputerMode;
   name?: string;
@@ -150,42 +165,29 @@ export function browserTool(options: {
     },
     authorize: options.authorize,
     async execute(args, _identity, signal, run?: ToolRun): Promise<Content> {
-      const parsed = actionSchema.safeParse(args);
-      if (!parsed.success)
-        throw new InvalidArguments(
-          parsed.error.issues
-            .map(
-              (issue) =>
-                `${issue.path.join(".") || "(root)"}: ${issue.message}`,
-            )
-            .join("; "),
-        );
-      const action = parsed.data;
+      const action = parseArgs(actionSchema, args);
       if (!available.includes(action.action))
         throw new InvalidArguments(
           `action: "${action.action}" is not available`,
         );
-      if (mode === "ask" && !observing.has(action.action)) {
-        if (!run?.ask) {
-          run?.fail?.();
-          return denied("Approval is not available in this run.");
-        }
-        const answer = await run.ask({
-          message: `Allow the browser action ${JSON.stringify(action)}?`,
-          requestedSchema: { type: "object", properties: {} },
-        });
-        if ("approvalId" in answer) throw new Suspended(answer);
-        if (answer.action !== "accept") {
-          run.fail?.();
-          return denied("The user declined this action.");
-        }
+      const refused =
+        mode === "ask" && !observing.has(action.action)
+          ? await approve(
+              `Allow the browser action ${JSON.stringify(action)}?`,
+              run,
+            )
+          : undefined;
+      if (refused) {
+        run?.fail?.();
+        return toolError("denied", refused);
       }
       try {
-        return await options.browser.run(action, signal);
+        const content = await options.browser.run(action, signal);
+        return pageText.has(action.action) ? escapeState(content) : content;
       } catch (failure) {
-        if (!(failure instanceof ComputerRefused)) throw failure;
+        if (!(failure instanceof ActionRefused)) throw failure;
         run?.fail?.();
-        return failure.message;
+        return toolError("refused", failure.message);
       }
     },
   };

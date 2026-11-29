@@ -97,7 +97,7 @@ h2 { font:var(--yada-title-font,inherit); font-size:var(--yada-title-size,1.0667
 .error:empty { padding:0; }
 .approval-screen { position:relative; margin:8px 0; line-height:0; }
 .approval-screen img { width:100%; height:auto; border-radius:var(--_code-radius); }
-.approval-target { position:absolute; width:18px; height:18px; margin:-9px 0 0 -9px; border:3px solid #e11d48; border-radius:50%; box-shadow:0 0 0 2px #fff; pointer-events:none; }
+.approval-target { position:absolute; width:18px; height:18px; margin:-9px 0 0 -9px; border:3px solid var(--yada-target-color,#e11d48); border-radius:50%; box-shadow:0 0 0 2px #fff; pointer-events:none; }
 .remember { display:block; margin:8px 0 4px; font-size:.9em; }
 .activity { margin:0 var(--_spacing) 10px; font-size:.875em; opacity:.75; }
 .typing { position:relative; display:flex; gap:4px; align-self:flex-start; margin:0 var(--_spacing) 12px calc(var(--_spacing) + 34px); padding:13px 14px; width:max-content; border-radius:var(--_bubble-radius); border-bottom-left-radius:var(--_bubble-tail-radius); background:var(--_bubble-background); }

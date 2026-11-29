@@ -5,14 +5,13 @@ import { createServer } from "node:net";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
-import { z } from "zod";
-import { writeTool } from "../core/action.js";
+import { browserTool } from "../core/browser.js";
 import { computerTool } from "../core/computer.js";
 import type { Tool } from "../core/contracts.js";
 import {
-  playwrightComputer,
-  type BrowserPage,
-} from "../computer/playwright.js";
+  playwrightBrowser,
+  type BrowserContext,
+} from "../computer/playwright-browser.js";
 import { startDockerComputer } from "../computer/xdotool.js";
 import { optionalImport } from "../optional.js";
 
@@ -29,9 +28,9 @@ export type StartedComputer = Readonly<{
 type Chromium = {
   chromium: {
     launch(options: { headless: boolean }): Promise<{
-      newPage(options: {
+      newContext(options: {
         viewport: { width: number; height: number };
-      }): Promise<BrowserPage & { goto(url: string): Promise<unknown> }>;
+      }): Promise<BrowserContext>;
       close(): Promise<void>;
     }>;
   };
@@ -41,13 +40,14 @@ const allow = () => Promise.resolve(true);
 const viewport = { width: 1280, height: 800 };
 
 function playwrightPath() {
-  try {
-    return pathToFileURL(
-      createRequire(join(process.cwd(), "package.json")).resolve("playwright"),
-    ).href;
-  } catch {
-    return "playwright";
-  }
+  const require = createRequire(join(process.cwd(), "package.json"));
+  for (const name of ["playwright", "@playwright/test"])
+    try {
+      return pathToFileURL(require.resolve(name)).href;
+    } catch {
+      continue;
+    }
+  return "playwright";
 }
 
 async function freePort() {
@@ -62,8 +62,6 @@ export async function startComputer(
   kind: ComputerKind,
   options: { headless?: boolean; image?: string; docker?: string } = {},
 ): Promise<StartedComputer> {
-  const computer = (driver: Parameters<typeof computerTool>[0]["computer"]) =>
-    computerTool({ computer: driver, authorize: allow, mode: "ask" });
   if (kind === "browser") {
     const { chromium } = await optionalImport(
       () => import(playwrightPath()) as Promise<Chromium>,
@@ -73,27 +71,17 @@ export async function startComputer(
     const browser = await chromium.launch({
       headless: options.headless ?? false,
     });
-    const page = await browser.newPage({ viewport });
+    const context = await browser.newContext({ viewport });
     return {
       kind,
       tools: [
-        computer(await playwrightComputer({ page })),
-        writeTool({
-          name: "open_url",
-          description:
-            "Open a web page in the computer's browser, which has no address bar.",
-          version: "1",
-          input: z.strictObject({ url: z.url({ protocol: /^https?$/ }) }),
+        browserTool({
+          browser: await playwrightBrowser({ context }),
           authorize: allow,
-          prepare: ({ url }) =>
-            Promise.resolve({ preview: `Open ${url}`, version: "1" }),
-          execute: async ({ url }) => {
-            await page.goto(url);
-            return `Opened ${url}`;
-          },
+          mode: "ask",
         }),
       ],
-      note: "Opened a Chromium window for the computer tool.",
+      note: "Opened a Chromium window for the browser tool.",
       close: () => browser.close(),
     };
   }
@@ -109,7 +97,7 @@ export async function startComputer(
   });
   return {
     kind,
-    tools: [computer(driver)],
+    tools: [computerTool({ computer: driver, authorize: allow, mode: "ask" })],
     note: `Started container ${name}. Watch or take over at http://127.0.0.1:${String(port)}/vnc.html`,
     close: async () => {
       await promisify(execFile)(docker, ["rm", "-f", name]);

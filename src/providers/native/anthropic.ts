@@ -87,7 +87,7 @@ const thinkingBlocks = z.array(
   ]),
 );
 
-const claude5 = /claude-(?:opus|sonnet|haiku|fable|mythos)-5/;
+const claude5 = /claude-(?:opus|sonnet|haiku|fable|mythos)-5(?![0-9])/;
 const toolsets = {
   computer: {
     type: "computer_toolset_20260801",
@@ -133,12 +133,37 @@ function nativeToolset(name: Native, spec: ToolSpec): ToolUnion {
     ...(Object.keys(configs).length && { configs }),
   };
 }
-const browserState = (part: TextBlockParam | ImageBlockParam) =>
-  part.type === "text" && part.text.startsWith('{"type":"browser_state"')
-    ? (JSON.parse(part.text) as BrowserStateBlockParam)
-    : part;
+const browserStateSchema = z.strictObject({
+  type: z.literal("browser_state"),
+  tabs: z.array(
+    z.strictObject({
+      tab_id: z.string(),
+      url: z.string(),
+      title: z.string(),
+      active: z.boolean().optional(),
+    }),
+  ),
+  state_changes: z
+    .array(
+      z.strictObject({ type: z.literal("tab_opened"), tab_id: z.string() }),
+    )
+    .optional(),
+});
+const browserState = (
+  part: TextBlockParam | ImageBlockParam,
+): TextBlockParam | ImageBlockParam | BrowserStateBlockParam => {
+  if (part.type !== "text" || !part.text.startsWith('{"type":"browser_state"'))
+    return part;
+  try {
+    return browserStateSchema.parse(
+      JSON.parse(part.text),
+    ) as BrowserStateBlockParam;
+  } catch {
+    return part;
+  }
+};
 
-function toMessages(turns: readonly Turn[]) {
+function toMessages(turns: readonly Turn[], active: readonly string[]) {
   const messages: MessageParam[] = [];
   const members = new Map<string, string>();
   const add = (role: "user" | "assistant", content: ContentBlockParam[]) => {
@@ -180,19 +205,24 @@ function toMessages(turns: readonly Turn[]) {
           .array(z.looseObject({ type: z.string() }))
           .optional()
           .parse(turn.providerMetadata?.data["contentBlocks"]);
+        const sets = stored?.flatMap((block) =>
+          block.type === "tool_use" && typeof block["toolset_name"] === "string"
+            ? [block["toolset_name"]]
+            : [],
+        );
         let calls = 0;
-        const replayed: object[] | undefined = stored?.map((block) => {
-          if (block.type !== "tool_use") return block;
-          const id = turn.toolCalls[calls++]?.id ?? block["id"];
-          const set = block["toolset_name"];
-          if (
-            typeof set === "string" &&
-            set in toolsets &&
-            typeof id === "string"
-          )
-            members.set(id, set);
-          return { ...block, id };
-        });
+        const replayed: object[] | undefined = sets?.every((set) =>
+          active.includes(set),
+        )
+          ? stored?.map((block) => {
+              if (block.type !== "tool_use") return block;
+              const id = turn.toolCalls[calls++]?.id ?? block["id"];
+              const set = block["toolset_name"];
+              if (typeof set === "string" && typeof id === "string")
+                members.set(id, set);
+              return { ...block, id };
+            })
+          : undefined;
         add(
           "assistant",
           replayed
@@ -310,6 +340,7 @@ export function nativeAnthropicAdapter(
   const client = new Anthropic(clientOptions(settings));
   const params = (
     request: ProviderRequest,
+    natives: Partial<Record<Native, ToolSpec>>,
   ): MessageCreateParamsNonStreaming => {
     request.signal.throwIfAborted();
     const cache = settings.promptCache ?? "5m";
@@ -320,7 +351,6 @@ export function nativeAnthropicAdapter(
             type: "ephemeral" as const,
             ...(cache === "1h" && { ttl: cache }),
           };
-    const natives = nativeSpecs(settings.model, request.tools);
     const tools: ToolUnion[] = [
       ...request.tools
         .filter((tool) => !Object.values(natives).includes(tool))
@@ -361,7 +391,7 @@ export function nativeAnthropicAdapter(
             ]
           : request.system,
       ...(cacheControl && { cache_control: cacheControl }),
-      messages: toMessages(request.messages),
+      messages: toMessages(request.messages, Object.keys(natives)),
       ...(tools.length && { tools }),
       ...(settings.effort && { output_config: { effort: settings.effort } }),
       ...(settings.thinkingDisplay && {
@@ -407,7 +437,8 @@ export function nativeAnthropicAdapter(
   async function* generate(
     request: ProviderRequest,
   ): AsyncGenerator<ProviderDelta, ProviderResult> {
-    const base = params(request);
+    const natives = nativeSpecs(settings.model, request.tools);
+    const base = params(request, natives);
     const content: ContentBlock[] = [];
     const usage = {
       input_tokens: 0,
@@ -438,10 +469,7 @@ export function nativeAnthropicAdapter(
       for (const key of Object.keys(usage) as (keyof typeof usage)[])
         usage[key] += message.usage[key] ?? 0;
       if (message.stop_reason !== "pause_turn" || leg === maxContinuations)
-        return toResult(
-          { ...message, content, usage },
-          nativeNames(nativeSpecs(settings.model, request.tools)),
-        );
+        return toResult({ ...message, content, usage }, nativeNames(natives));
     }
   }
   return {

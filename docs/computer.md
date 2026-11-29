@@ -8,6 +8,8 @@ description: "Let a Yada agent look at a screen and use the mouse and keyboard t
 
 `computerTool` lets the model look at a screen and use the mouse and keyboard. You supply a `Computer` driver for the screen it controls; Yada scales screenshots, maps coordinates, asks for approval and keeps actions from repeating after a restart. Any provider with vision can use it.
 
+In the terminal agent, `yada --computer browser` or `--computer docker` sets this up for you; see [the terminal guide](terminal.md).
+
 Run the driver against a dedicated virtual machine, container or browser profile, never a machine with the user's sessions or credentials. Prefer typed tools, connectors and MCP servers whenever they can do the job; the screen is the slowest and least reliable route.
 
 ```ts
@@ -40,7 +42,15 @@ Screen tasks take many steps. Raise `maxRounds` and `maxToolCalls` and set `maxD
 | `ask`     | yes                             | each action asks for approval (default) |
 | `auto`    | yes                             | yes                                     |
 
-In `ask` mode each mutating action asks through the run's elicitation channel, the same one MCP elicitation uses, with the message `Allow the computer action {...}?` and an empty form. Under the worker the run suspends with `awaiting_approval` and continues once the user answers; a plain `run()` needs an `executeWrite` with an `ask`. A declined action, or a run that cannot ask, returns a `denied` error to the model and performs nothing.
+In `ask` mode each mutating action asks through the run's elicitation channel, the same one MCP elicitation uses, with an empty form and one of these messages:
+
+| Tool                       | Message                             |
+| -------------------------- | ----------------------------------- |
+| `computerTool`             | `Allow the computer action {...}?`  |
+| `computerTool`, as a batch | `Allow the computer actions [...]?` |
+| `browserTool`              | `Allow the browser action {...}?`   |
+
+Under the worker the run suspends with `awaiting_approval` and continues once the user answers; a plain `run()` needs an `executeWrite` with an `ask`. Errors reach the model as JSON with an `error` code: `denied` when the user declines or the run cannot ask, `refused` when the driver refuses the action (an app without permission, an unknown key, a blocked domain), and `invalid_arguments` for a bad call. In each case nothing is performed.
 
 ## Actions
 
@@ -63,15 +73,17 @@ The model calls one tool, `computer` by default, with an `action` and its fields
 
 `screenshot` and `zoom` return an image; `cursor_position` returns `[x, y]`; every other action returns `OK`, so the model takes a screenshot to see the result. `zoom` and `cursor_position` are offered only when the driver implements them.
 
+Every driver accepts the same key names, case-insensitive and joined with `+`: modifiers (`ctrl`, `alt` or `option`, `shift`, `cmd`, `super` or `meta`), `Enter` or `Return`, `Escape`, `BackSpace`, `Delete`, `Tab`, `space`, `Insert`, `Home`, `End`, `PageUp`, `PageDown`, the arrows `Up`, `Down`, `Left` and `Right`, `F1` to `F12`, letters, digits, and punctuation by character or xdotool name (`minus`, `slash`). Any other key returns a `refused` error.
+
 ## Providers
 
 With Anthropic Claude 5 models (`claude-opus-5*`, `claude-sonnet-5*`, `claude-haiku-5*`, Fable and Mythos 5), the adapter sends the tool as Anthropic's native `computer_toolset_20260801` instead of a function tool, disables the members the tool does not offer (for example every mutating action in `observe` mode), maps each member call back to your tool with its `action`, and echoes `toolset_name` on the results. Several member calls in one response run in order as described below. The native toolset allows `wait` and `hold_key` up to 300 seconds; Yada accepts up to 60 and returns `invalid_arguments` above that.
 
-With OpenAI `gpt-6*` models on the Responses API (`provider: "openai"`), the adapter declares OpenAI's native `computer` tool. Each `computer_call` becomes one call to your tool with an `actions` batch: the actions run in order, the batch stops at the first error, and a screenshot is always taken at the end and returned as the `computer_call_output`. Any error text is sent to the model as a user message next to it. In `ask` mode the whole batch is approved at once. When a call carries `pending_safety_checks`, Yada asks the user even in `auto` mode, with the checks' messages; only an approved batch acknowledges them. OpenAI key names (`CTRL`, `ENTER`) are converted to the xdotool names drivers receive.
+With OpenAI `gpt-6*` models on the Responses API (`provider: "openai"`), the adapter declares OpenAI's native `computer` tool. Each `computer_call` becomes one call to your tool with an `actions` batch: the whole batch is checked first, so a bad action or coordinate runs none of it; the actions then run in order and stop at the first error, which names the action as `actions[i]`. A screenshot is always taken at the end and returned as the `computer_call_output`, and any error text is sent to the model as a user message next to it. In `ask` mode a batch with any mutating action is approved once; a batch that only observes runs without asking. When a call carries `pending_safety_checks`, Yada asks the user even in `auto` mode, with the checks' messages; only an approved batch acknowledges them. OpenAI key names (`CTRL`, `ENTER`) are converted to the key names drivers accept.
 
 Older Claude and OpenAI models, Gemini, DeepSeek, local models and LangChain get the portable function tool, which works with any model that has vision. Gemini's own computer use runs through Google's separate Interactions API, which the Gemini adapter does not use.
 
-Claude 5 models bind their thinking blocks to an unchanged history, and Yada's context compaction replaces older screenshots with `[image omitted]`. Screenshot-heavy runs reach `maxContextChars` sooner (each image counts as 6,400 characters), so raise it for computer runs on Claude, for example `limits: { maxContextChars: 2_000_000 }`, to keep compaction rare.
+Native member calls are replayed as they were only to a model that has the same toolset; after a switch to another model they are sent as ordinary calls to your tool. Claude 5 models bind their thinking blocks to an unchanged history, and Yada's context compaction replaces older screenshots with `[image omitted]`. Screenshot-heavy runs reach `maxContextChars` sooner (each image counts as 6,400 characters), so raise it for computer runs on Claude, for example `limits: { maxContextChars: 2_000_000 }`, to keep compaction rare.
 
 ## Coordinates and scaling
 
@@ -101,8 +113,8 @@ const tool = computerTool({ computer, authorize, mode: "ask" });
 
 - Give the page a fixed viewport whose long edge is at most `maxLongEdge`; the driver does not resize screenshots and fails with a message naming the size it needs.
 - The page has no address bar. Open the start page with `page.goto` before the run; the model moves on through links and forms.
-- `allowedDomains` aborts page navigations to any other host (a domain also allows its subdomains; `[]` blocks every web navigation). Images, scripts and other subresources still load. Leave it out only for pages you fully trust.
-- Key names follow xdotool, as Claude sends them (`ctrl+s`, `Return`, `BackSpace`, `super`), and are mapped to Playwright keys. Use a fresh browser context without the user's cookies, and one page per run.
+- `allowedDomains` aborts page navigations to any other host (a domain also allows its subdomains; `[]` blocks every web navigation) and to any scheme except `http`, `https` and `about:`. Images, scripts and other subresources still load. Leave it out only for pages you fully trust.
+- Use a fresh browser context without the user's cookies, and one page per run.
 
 `examples/computer.ts` fills in a form on a local page with your configured provider: `node --env-file=.env --import tsx examples/computer.ts`.
 
@@ -127,7 +139,8 @@ const tool = browserTool({ browser, authorize, mode: "ask" });
 ```
 
 - Modes work as for `computerTool`: `observe` offers `screenshot`, `zoom`, `wait`, `read_page`, `find`, `get_page_text` and `list_tabs`; `ask` asks before every other member with `Allow the browser action {...}?`.
-- `navigate` accepts only `http` and `https` URLs (a URL without a scheme gets `https://`) and, with `allowedDomains`, only those hosts; navigations started by the page are blocked the same way. Errors such as a stale ref come back as text starting with `Error:`.
+- `navigate` accepts only `http` and `https` URLs (a URL without a scheme, such as `localhost:3000`, gets `https://`) and, with `allowedDomains`, only those hosts. Navigations started by the page are blocked the same way, and a tab that a redirect takes to another host is reset to `about:blank` with a `refused` error. A stale ref and other driver errors are `refused` errors too.
+- Refs live in the page's memory, not in its markup, so the page cannot redirect a ref to another element by editing attributes. Page text that starts like a `browser_state` block is prefixed with a space, so a page cannot forge tab state.
 - With Claude 5 models and Claude Opus 4.8, the adapter sends Anthropic's native `browser_toolset_20260801`, maps each member call back to your tool and returns tab changes as `browser_state` blocks. Other providers get the portable function tool. Script, upload, console and network members are not offered.
 - Screenshots are not resized: keep the viewport's long edge at most 1,280 pixels.
 
@@ -139,7 +152,7 @@ const tool = browserTool({ browser, authorize, mode: "ask" });
 docker build -t yada-computer deploy/computer
 ```
 
-The screen is 1280×800 by default (`-e WIDTH=… -e HEIGHT=…`) and Firefox opens `START_URL`. Port 6080 serves noVNC without a password, so publish it only on localhost (`-p 127.0.0.1:6080:6080`) and open `http://127.0.0.1:6080/vnc.html` to watch or take over.
+The screen is 1280×800 by default (`-e WIDTH=… -e HEIGHT=…`) and Firefox opens `START_URL`. Port 6080 serves noVNC, without a password unless you pass `-e VNC_PASSWORD=…`, so publish it only on localhost (`-p 127.0.0.1:6080:6080`) and open `http://127.0.0.1:6080/vnc.html` to watch or take over.
 
 In the worker, give each run its own container. Profile `tools` can be a function that runs whenever the worker picks the run up, so a run that resumes after an approval reattaches to its container by name:
 
@@ -174,7 +187,7 @@ const profiles = {
 };
 ```
 
-`startDockerComputer` starts a stopped container, creates a missing one with `docker run -d --name {name} {args} {image}` and waits until the display answers. Yada does not remove containers: delete them with `docker rm -f` when the run ends, and on a schedule for runs left waiting for an approval. For a display you run yourself, `xdotoolComputer({ display })` runs `xdotool` and ImageMagick's `convert` locally.
+`startDockerComputer` starts a stopped container, creates a missing one with `docker run -d --name {name} {args} {image}` and waits until the display answers; a container it created that never becomes ready is removed. Otherwise Yada does not remove containers: delete them with `docker rm -f` when the run ends, and on a schedule for runs left waiting for an approval. For a display you run yourself, `xdotoolComputer({ display })` runs `xdotool` and ImageMagick's `convert` locally.
 
 ## macOS desktop
 
@@ -193,24 +206,31 @@ const tool = computerTool({ computer, authorize, mode: "ask" });
 // run({ ..., tools: [tool], signal: controller.signal }), then computer.close()
 ```
 
-- `apps` names apps as the Dock shows them, each with a tier: `view` (visible on screenshots only), `click` (mouse actions too) or `full` (typing and keys as well). A mouse action checks the app owning the window under the target point; typing and keys check the frontmost app. Anything else, including the Dock and menu bar extras, returns a `denied` error that asks the model to get the user's permission.
-- `hideOthers` hides every app not in `apps` before the first action, so screenshots show only what the model may see.
+- `apps` names apps as the Dock shows them, each with a tier: `view` (visible on screenshots only), `click` (mouse actions too) or `full` (typing and keys as well). A mouse action checks the app owning the window under the target point; typing and keys check the frontmost app. Anything else, including the Dock and menu bar extras, returns a `refused` error that asks the model to get the user's permission.
+- `hideOthers` hides every app not in `apps` before the first action, so screenshots show only what the model may see. Without it, screenshots show every app on screen, whatever its tier.
 - `onEscape` is called whenever the Escape key is pressed on the physical keyboard; abort the run there. `close()` stops listening.
 - Grant the process that runs Node (Terminal, iTerm or your service) Screen Recording and Accessibility in System Settings → Privacy & Security. Coordinates are in points of the main display; Retina screenshots are scaled to the size `computerTool` asks for.
-- Drivers you write can throw `ComputerRefused` the same way to deny an action with a message the model sees.
+- Drivers you write, for `computerTool` or `browserTool`, can throw `ActionRefused` the same way to refuse an action with a message the model sees.
 
 ## Service and widget
 
-Pass one `createScreenStore()` to `createWorker` and `createHandler`, as with the event bus. The worker keeps the latest screenshot of each run's computer tool there, and `GET /v1/conversations/{conversationId}/runs/{runId}/screen` returns it as an image (404 when there is none). Screenshots stay in memory only: run events and the database never hold them, the store keeps the 256 most recent runs, and a restart empties it. Worker and handler must share the process, or a store you implement over shared memory such as Redis.
+Pass one `createScreenStore()` to `createWorker` and `createHandler`, as with the event bus. The worker keeps the latest screenshot of each run's computer or browser tool there (zoomed images excluded) until the run ends, and `GET /v1/conversations/{conversationId}/runs/{runId}/screen` returns it as an image (404 when there is none). Screenshots stay in memory only: run events and the database never hold them, `createScreenStore(max)` keeps the `max` most recent runs (256 by default), and a restart empties it. Worker and handler must share the process, or a store you implement over shared memory such as Redis.
 
 ```ts
+import {
+  createEventBus,
+  createHandler,
+  createScreenStore,
+  createWorker,
+} from "@edgaralochi/yada";
+
 const bus = createEventBus();
 const screens = createScreenStore();
 const worker = createWorker({ storage, profiles, bus, screens });
 const handler = createHandler({ storage, bus, screens /* , ... */ });
 ```
 
-`BrowserClient.getScreen(conversationId, runId)` returns the screenshot as a `Blob`, or `undefined`; poll it while the run is active to show a live view. When the widget shows a computer approval, it loads the screenshot into the approval card and circles each coordinate the action targets (part `approval-screen`, label `approvalScreen`). Allow `blob:` images in your Content Security Policy (`img-src 'self' blob:`).
+`BrowserClient.getScreen(conversationId, runId)` returns the screenshot as a `Blob`, or `undefined`; poll it while the run is active to show a live view. When the widget shows a pending computer or browser approval, it loads the screenshot into the approval card and circles each coordinate the action targets (part `approval-screen`, label `approvalScreen`, color `--yada-target-color`). Allow `blob:` images in your Content Security Policy (`img-src 'self' blob:`).
 
 To take over, open the sandbox's noVNC page (`/vnc.html` on port 6080, served only to the user who owns the run, for example through your authenticated proxy). Do the step yourself, send a steering message describing what you did, then decline the pending action. The model receives the denial and your message together and continues from the new screen.
 

@@ -1,78 +1,11 @@
-import { execFile } from "node:child_process";
 import type { Computer, ScreenAction } from "../core/computer.js";
+import { clicks, parseKeys, run, sleep, type Exec } from "./shared.js";
 
-export type Exec = (
-  argv: readonly string[],
-  signal: AbortSignal,
-) => Promise<Buffer>;
-
-export const run = (
-  command: string,
-  args: readonly string[],
-  signal: AbortSignal,
-  env?: NodeJS.ProcessEnv,
-) =>
-  new Promise<Buffer>((resolve, reject) => {
-    execFile(
-      command,
-      args,
-      { encoding: "buffer", signal, maxBuffer: 64_000_000, env },
-      (error, stdout, stderr) => {
-        if (error)
-          reject(
-            new Error(
-              `${command} failed: ${stderr.toString().trim() || error.message}`,
-            ),
-          );
-        else resolve(stdout);
-      },
-    );
-  });
-
-const buttons = {
-  left_click: [1, 1],
-  right_click: [3, 1],
-  middle_click: [2, 1],
-  double_click: [1, 2],
-  triple_click: [1, 3],
-} as const;
+const buttons = { left: 1, middle: 2, right: 3 } as const;
 const wheel = { up: 4, down: 5, left: 6, right: 7 } as const;
-const names: Record<string, string> = {
-  enter: "Return",
-  return: "Return",
-  esc: "Escape",
-  escape: "Escape",
-  backspace: "BackSpace",
-  delete: "Delete",
-  del: "Delete",
-  tab: "Tab",
-  space: "space",
-  insert: "Insert",
-  home: "Home",
-  end: "End",
-  pageup: "Page_Up",
-  page_up: "Page_Up",
-  pagedown: "Page_Down",
-  page_down: "Page_Down",
-  up: "Up",
-  down: "Down",
-  left: "Left",
-  right: "Right",
-  cmd: "super",
-  command: "super",
-  meta: "super",
-  win: "super",
-  option: "alt",
-  control: "ctrl",
-};
 const keys = (combo: string) =>
-  combo
-    .split("+")
-    .map((key) =>
-      /^f\d{1,2}$/i.test(key.trim())
-        ? key.trim().toUpperCase()
-        : (names[key.trim().toLowerCase()] ?? key.trim()),
-    )
+  parseKeys(combo)
+    .map((key) => key.xdotool)
     .join("+");
 
 function xdotool(action: ScreenAction): string[] {
@@ -92,10 +25,10 @@ function xdotool(action: ScreenAction): string[] {
     case "middle_click":
     case "double_click":
     case "triple_click": {
-      const [button, repeat] = buttons[action.action];
+      const [button, repeat] = clicks[action.action];
       return [
         ...move(action.coordinate),
-        ...hold(action.text, click(button, repeat)),
+        ...hold(action.text, click(buttons[button], repeat)),
       ];
     }
     case "left_click_drag":
@@ -196,7 +129,22 @@ export function xdotoolComputer(
     },
     act: async (action, signal) => {
       const args = xdotool(action);
-      if (args.length) await exec(["xdotool", ...args], signal);
+      if (!args.length) return;
+      try {
+        await exec(["xdotool", ...args], signal);
+      } catch (error) {
+        const release = [
+          ...(action.action === "left_click_drag" ? ["mouseup", "1"] : []),
+          ...("text" in action && action.text && action.action !== "type"
+            ? ["keyup", keys(action.text)]
+            : []),
+        ];
+        if (release.length)
+          await exec(["xdotool", ...release], AbortSignal.timeout(2000)).catch(
+            () => undefined,
+          );
+        throw error;
+      }
     },
   };
 }
@@ -230,11 +178,15 @@ export async function startDockerComputer(options: {
   const docker = options.docker ?? "docker";
   const running = await run(
     docker,
-    ["inspect", "-f", "{{.State.Running}}", name],
+    ["inspect", "--type", "container", "-f", "{{.State.Running}}", name],
     signal,
   ).then(
     (output) => output.toString().trim(),
-    () => undefined,
+    (error: unknown) => {
+      if (error instanceof Error && /no such/i.test(error.message))
+        return undefined;
+      throw error;
+    },
   );
   if (running === undefined)
     await run(
@@ -248,13 +200,21 @@ export async function startDockerComputer(options: {
     docker,
     ...(options.display ? { display: options.display } : {}),
   });
-  for (let attempt = 1; ; attempt++)
-    try {
-      await computer.size(signal);
-      return computer;
-    } catch (error) {
-      signal.throwIfAborted();
-      if (attempt >= 50) throw error;
-      await new Promise((resolve) => setTimeout(resolve, 200));
-    }
+  try {
+    for (let attempt = 1; ; attempt++)
+      try {
+        await computer.size(signal);
+        return computer;
+      } catch (error) {
+        signal.throwIfAborted();
+        if (attempt >= 50) throw error;
+        await sleep(0.2, signal);
+      }
+  } catch (error) {
+    if (running === undefined)
+      await run(docker, ["rm", "-f", name], AbortSignal.timeout(10_000)).catch(
+        () => undefined,
+      );
+    throw error;
+  }
 }

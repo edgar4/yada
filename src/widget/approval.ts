@@ -157,8 +157,11 @@ export class ApprovalPanel {
     this.screen.hidden = true;
     const options = this.host.options();
     const input = this.host.input();
-    if (!options || !input || !approval.preview.includes("computer action"))
-      return;
+    const actions =
+      /Allow the (?:computer|browser) actions? (.*?[\]}])\?/s.exec(
+        approval.preview,
+      )?.[1];
+    if (!options || !input || !actions || approval.status !== "pending") return;
     const blob = await options.client
       .getScreen(options.conversationId, input.id)
       .catch(() => undefined);
@@ -173,8 +176,12 @@ export class ApprovalPanel {
     }
     if (this.id !== approval.id) return;
     const targets = [
-      ...approval.preview.matchAll(/coordinate\\?":\[(\d+),(\d+)\]/g),
-    ].map(([, x, y]) => {
+      ...actions.matchAll(
+        /coordinate\\?":\[(\d+),(\d+)\]|\\?"x\\?":(\d+),\\?"y\\?":(\d+)/g,
+      ),
+    ].map(([, cx, cy, bx, by]) => {
+      const x = cx ?? bx;
+      const y = cy ?? by;
       const target = document.createElement("span");
       target.className = "approval-target";
       target.style.left = `${String((Number(x) / image.naturalWidth) * 100)}%`;

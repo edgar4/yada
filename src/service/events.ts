@@ -31,6 +31,7 @@ export function createEventBus(): EventBus {
 export interface ScreenStore {
   set(key: string, image: Screenshot): void;
   get(key: string): Screenshot | undefined;
+  delete(key: string): void;
 }
 export function createScreenStore(max = 256): ScreenStore {
   const screens = new Map<string, Screenshot>();
@@ -44,5 +45,8 @@ export function createScreenStore(max = 256): ScreenStore {
       }
     },
     get: (key) => screens.get(key),
+    delete: (key) => {
+      screens.delete(key);
+    },
   };
 }

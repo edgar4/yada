@@ -59,16 +59,16 @@ Import the runtime from `@edgaralochi/yada`, the browser client from `@edgaraloc
 
 The core and the Anthropic and OpenAI-compatible providers need nothing else. Install only what you use:
 
-| Feature                                            | Install                          |
-| -------------------------------------------------- | -------------------------------- |
-| SQLite storage (default)                           | `npm install better-sqlite3`     |
-| PostgreSQL storage                                 | `npm install pg`                 |
-| MySQL storage                                      | `npm install mysql2`             |
-| Gemini                                             | `npm install @google/genai`      |
-| Browser computer use (`playwrightComputer`)        | `npm install playwright`         |
-| Desktop sandbox (`startDockerComputer`)            | Docker                           |
-| `chatModelAdapter` (`@edgaralochi/yada/langchain`) | `npm install @langchain/core`    |
-| `otelTracer` (`@edgaralochi/yada/otel`)            | `npm install @opentelemetry/api` |
+| Feature                                                 | Install                          |
+| ------------------------------------------------------- | -------------------------------- |
+| SQLite storage (default)                                | `npm install better-sqlite3`     |
+| PostgreSQL storage                                      | `npm install pg`                 |
+| MySQL storage                                           | `npm install mysql2`             |
+| Gemini                                                  | `npm install @google/genai`      |
+| Browser use (`playwrightComputer`, `playwrightBrowser`) | `npm install playwright`         |
+| Desktop sandbox (`startDockerComputer`)                 | Docker                           |
+| `chatModelAdapter` (`@edgaralochi/yada/langchain`)      | `npm install @langchain/core`    |
+| `otelTracer` (`@edgaralochi/yada/otel`)                 | `npm install @opentelemetry/api` |
 
 ### Use Yada in your backend
 

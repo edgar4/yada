@@ -84,8 +84,12 @@ export function commands(
           agent.mode = arg;
           return `Mode set to ${arg}.`;
         case "computer":
-          if (arg === "off") return setComputer();
-          if (isComputerKind(arg)) return setComputer(arg);
+          if (arg === "off" || isComputerKind(arg))
+            try {
+              return await setComputer(arg === "off" ? undefined : arg);
+            } catch (error) {
+              return `Could not start the computer: ${error instanceof Error ? error.message : String(error)}`;
+            }
           return `Computer is ${computer?.kind ?? "off"}. Choose one of: ${computerKinds.join(", ")}, off`;
         case "model":
           if (!arg) return "Usage: /model <name>";

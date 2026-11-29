@@ -4,15 +4,11 @@ export { composeHooks } from "./core/hooks.js";
 export type { AgentEvent, ModelCall, RunHooks } from "./core/hooks.js";
 export { tracingHooks } from "./core/telemetry.js";
 export type { Span, Tracer } from "./core/telemetry.js";
-export { readTool, ToolCallError } from "./core/tool.js";
+export { ActionRefused, readTool, ToolCallError } from "./core/tool.js";
 export type { ToolCallDelivery, ToolCallErrorCode } from "./core/tool.js";
 export { agentTool } from "./core/agent-tool.js";
 export { researchTool, researchSystem } from "./core/research.js";
-export {
-  computerTool,
-  computerSystem,
-  ComputerRefused,
-} from "./core/computer.js";
+export { computerTool, computerSystem } from "./core/computer.js";
 export type {
   Computer,
   ComputerAction,
@@ -27,7 +23,11 @@ export { createFakeComputer } from "./core/fake-computer.js";
 export { playwrightComputer, type BrowserPage } from "./computer/playwright.js";
 export { macosComputer, type AppTier } from "./computer/macos.js";
 export { browserTool, browserActions } from "./core/browser.js";
-export type { Browser, BrowserAction, BrowserTarget } from "./core/browser.js";
+export type {
+  BrowserAction,
+  BrowserDriver,
+  BrowserTarget,
+} from "./core/browser.js";
 export {
   playwrightBrowser,
   type BrowserContext,
@@ -37,8 +37,8 @@ export {
   dockerComputer,
   startDockerComputer,
   xdotoolComputer,
-  type Exec,
 } from "./computer/xdotool.js";
+export type { Exec } from "./computer/shared.js";
 export { httpReadTool, reviewedOpenApiGet } from "./connectors/http.js";
 export { createReadDatabase } from "./connectors/database.js";
 export type { ReadDatabaseConfig } from "./connectors/database.js";

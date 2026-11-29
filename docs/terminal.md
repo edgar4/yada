@@ -87,7 +87,7 @@ Skills in `.claude/skills`, `.agents/skills` and `~/.yada/skills` are loaded too
 
 `--computer` or `/computer` gives the agent a screen through [`computerTool`](computer.md). Screenshots never need approval; clicks, typing and key presses follow the permission mode, and in `read-only` they are declined. The computer stops when you quit or switch.
 
-- `browser` opens a Chromium window with Playwright, which must be installed in the project or next to yada (`npm install playwright && npx playwright install chromium`). The page has no address bar, so the agent opens pages with an `open_url` tool that asks like a file edit.
+- `browser` opens a Chromium window with Playwright, which must be installed in the project or next to yada (`npm install playwright && npx playwright install chromium`), and gives the agent the [browser tool](computer.md#browser-tool): it reads pages, navigates and manages tabs. Reading needs no approval; navigating, clicking and typing follow the permission mode.
 - `docker` starts a container from the `yada-computer` image, built from [`deploy/computer`](https://github.com/edgar4/yada/tree/main/deploy/computer) with `docker build -t yada-computer deploy/computer`. yada prints a local noVNC address to watch or take over, and removes the container when it stops.
 
 ## Context and sessions
