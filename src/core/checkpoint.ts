@@ -60,6 +60,7 @@ export const checkpointSchema = z.object({
   roundFailures: z.number().int().nonnegative().optional(),
   outputRetries: z.number().int().nonnegative().optional(),
   steered: z.array(z.string()).optional(),
+  started: z.array(z.string()).optional(),
   reservedCostMicros: z.number().int().nonnegative().optional(),
   usage: z
     .object({

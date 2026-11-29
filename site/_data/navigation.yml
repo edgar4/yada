@@ -24,6 +24,8 @@
       url: /mcp-oauth.html
     - title: Approved actions
       url: /actions.html
+    - title: Computer use
+      url: /computer.html
 - title: Run and operate
   pages:
     - title: Service API

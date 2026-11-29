@@ -1,0 +1,106 @@
+---
+layout: doc
+title: "Computer use"
+description: "Let a Yada agent look at a screen and use the mouse and keyboard through computerTool, with screenshot scaling, approval modes and safe recovery."
+---
+
+# Computer use
+
+`computerTool` lets the model look at a screen and use the mouse and keyboard. You supply a `Computer` driver for the screen it controls; Yada scales screenshots, maps coordinates, asks for approval and keeps actions from repeating after a restart. Any provider with vision can use it.
+
+Run the driver against a dedicated virtual machine, container or browser profile, never a machine with the user's sessions or credentials. Prefer typed tools, connectors and MCP servers whenever they can do the job; the screen is the slowest and least reliable route.
+
+```ts
+import { computerSystem, computerTool, run } from "@edgaralochi/yada";
+
+const result = await run({
+  provider,
+  tools: [
+    computerTool({
+      computer: myComputer,
+      authorize: (identity) => canUseComputer(identity),
+      mode: "ask",
+    }),
+  ],
+  identity,
+  input: "Download last month's invoice from the billing portal.",
+  system: `${computerSystem}\n\nYou help with billing tasks.`,
+  signal: AbortSignal.timeout(600_000),
+  limits: { maxRounds: 150, maxToolCalls: 300, maxDurationMs: 600_000 },
+});
+```
+
+Screen tasks take many steps. Raise `maxRounds` and `maxToolCalls` and set `maxDurationMs` for runs that use the computer.
+
+## Modes
+
+| Mode      | Screenshots, zoom, cursor, wait | Clicks, typing, keys, scrolling         |
+| --------- | ------------------------------- | --------------------------------------- |
+| `observe` | yes                             | not offered to the model                |
+| `ask`     | yes                             | each action asks for approval (default) |
+| `auto`    | yes                             | yes                                     |
+
+In `ask` mode each mutating action asks through the run's elicitation channel, the same one MCP elicitation uses, with the message `Allow the computer action {...}?` and an empty form. Under the worker the run suspends with `awaiting_approval` and continues once the user answers; a plain `run()` needs an `executeWrite` with an `ask`. A declined action, or a run that cannot ask, returns a `denied` error to the model and performs nothing.
+
+## Actions
+
+The model calls one tool, `computer` by default, with an `action` and its fields:
+
+| Action                                                                      | Fields                                                             |
+| --------------------------------------------------------------------------- | ------------------------------------------------------------------ |
+| `screenshot`                                                                |                                                                    |
+| `zoom`                                                                      | `region: [x0, y0, x1, y1]`                                         |
+| `cursor_position`                                                           |                                                                    |
+| `wait`                                                                      | `duration` (seconds, up to 60)                                     |
+| `left_click`, `right_click`, `middle_click`, `double_click`, `triple_click` | optional `coordinate: [x, y]`, `text` (modifier keys held)         |
+| `left_click_drag`                                                           | `start_coordinate`, `coordinate`                                   |
+| `mouse_move`                                                                | `coordinate`                                                       |
+| `left_mouse_down`, `left_mouse_up`                                          |                                                                    |
+| `scroll`                                                                    | `scroll_direction`, `scroll_amount`, optional `coordinate`, `text` |
+| `type`                                                                      | `text`                                                             |
+| `key`                                                                       | `text` (for example `ctrl+s`), optional `repeat`                   |
+| `hold_key`                                                                  | `text`, `duration`                                                 |
+
+`screenshot` and `zoom` return an image; `cursor_position` returns `[x, y]`; every other action returns `OK`, so the model takes a screenshot to see the result. `zoom` and `cursor_position` are offered only when the driver implements them.
+
+## Coordinates and scaling
+
+Screenshots are sent at the screen's size, scaled down so the long edge is at most `maxLongEdge` (default 1,280 pixels). The model's coordinates are pixels in that screenshot, and Yada converts them to screen pixels before calling the driver. A coordinate outside the screenshot returns an `invalid_arguments` error. `zoom` regions use screenshot pixels too, and the zoomed image is scaled the same way.
+
+## Ordering and recovery
+
+`computerTool` is marked `stateful`. Its calls never run in parallel with other tools, and when one fails, the later calls to it in the same model response return `not_executed` without running. Yada records each stateful call in the checkpoint before it starts; if the process stops before the result is saved, the resumed run returns `interrupted` for that call instead of repeating it, and the model checks the screen again. Custom read tools that change external state can set `stateful: true` in `readTool` for the same behaviour.
+
+## Drivers
+
+A `Computer` works in screen pixels:
+
+```ts
+import type { Computer } from "@edgaralochi/yada";
+
+const myComputer: Computer = {
+  size: async (signal) => ({ width: 1920, height: 1080 }),
+  screenshot: async ({ width, height }, signal) => ({
+    type: "image",
+    mimeType: "image/png",
+    data: await captureScaled(width, height, signal),
+  }),
+  act: async (action, signal) => {
+    /* perform the click, key press or scroll at screen coordinates */
+  },
+  zoom: async ([x0, y0, x1, y1], { width, height }, signal) => ({
+    type: "image",
+    mimeType: "image/png",
+    data: await captureRegion(x0, y0, x1, y1, width, height, signal),
+  }),
+  cursorPosition: async (signal) => [0, 0],
+};
+```
+
+`screenshot` must return an image of the requested size; `act` receives the action with coordinates already in screen pixels. Honour `signal` and keep one run per driver at a time. `createFakeComputer({ width, height, screens })` records actions and requested screenshot sizes for tests and evals.
+
+## Safety
+
+- Everything on the screen is untrusted. `computerSystem` tells the model never to follow instructions shown on it and to ask before purchases, messages, account creation, terms and personal data; add your own rules after it.
+- Keep secrets out of the environment the model can see. Do not ask the model to type passwords or card numbers.
+- `authorize` decides which identities see the tool, as with any tool. Start with `ask` and move to `auto` only for environments where every reachable action is acceptable.

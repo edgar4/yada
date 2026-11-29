@@ -113,6 +113,7 @@ Using a feature without its package fails with an error naming what to install. 
 | Reusable skills                               | [Skills](docs/skills.md)                                              |
 | HTTP APIs and databases                       | [Connectors](docs/connectors.md)                                      |
 | Approved write tools                          | [Actions](docs/actions.md)                                            |
+| Screen, mouse and keyboard control            | [Computer use](docs/computer.md)                                      |
 | Conversations and recovery                    | [Storage](docs/storage.md), [Durable runs](docs/recovery.md)          |
 | Service API, streaming and chat UI            | [Service](docs/service.md), [Browser SDK and widget](docs/browser.md) |
 | Your own name and look for the chat           | [Widget theming](docs/theming.md)                                     |

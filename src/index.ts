@@ -8,6 +8,18 @@ export { readTool, ToolCallError } from "./core/tool.js";
 export type { ToolCallDelivery, ToolCallErrorCode } from "./core/tool.js";
 export { agentTool } from "./core/agent-tool.js";
 export { researchTool, researchSystem } from "./core/research.js";
+export { computerTool, computerSystem } from "./core/computer.js";
+export type {
+  Computer,
+  ComputerAction,
+  ComputerMode,
+  Point,
+  Region,
+  ScreenAction,
+  Screenshot,
+  Size,
+} from "./core/computer.js";
+export { createFakeComputer } from "./core/fake-computer.js";
 export { httpReadTool, reviewedOpenApiGet } from "./connectors/http.js";
 export { createReadDatabase } from "./connectors/database.js";
 export type { ReadDatabaseConfig } from "./connectors/database.js";
