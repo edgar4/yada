@@ -3,13 +3,14 @@
 [![npm](https://img.shields.io/npm/v/@edgaralochi/yada.svg)](https://www.npmjs.com/package/@edgaralochi/yada)
 [![check](https://github.com/edgar4/yada/actions/workflows/check.yml/badge.svg)](https://github.com/edgar4/yada/actions/workflows/check.yml)
 
-An AI agent harness for TypeScript backends. Bring any model, any MCP server and Agent Skills from Claude, Codex or Cursor; Yada runs the tool loop, asks before it acts, and picks up where it left off after a restart.
+Yada is an open-source agent harness for TypeScript. Plug in any model, MCP server or Agent Skill from Claude, Codex or Cursor, and Yada handles the rest: it runs the tool loop, asks before it changes anything, and picks up right where it left off after a restart. The same engine powers `yada`, a coding agent for your terminal that plans before it codes and can use a screen even when there's no API.
 
 - **Any model:** Anthropic and OpenAI on their official SDKs, Gemini, DeepSeek, Ollama, llama.cpp or any OpenAI-compatible endpoint.
 - **Any tools:** typed tools, MCP servers (stdio or HTTP, OAuth), HTTP APIs, business databases and reusable `SKILL.md` skills.
 - **Safe actions:** writes need explicit approval, run at most once and keep durable receipts.
 - **Durable by default:** conversations, runs and approvals survive restarts on SQLite, PostgreSQL or MySQL.
 - **Ready for users:** streaming service API, browser client and an accessible chat widget.
+- **Coding agent:** `yada` in your terminal, with approvals, plan mode and computer use.
 
 ## Used by
 
@@ -22,7 +23,7 @@ Using Yada in production? Open a pull request to add your project here.
 
 ## Get started
 
-All on Node 24 or newer.
+The terminal installers ship a native binary; everything else needs Node 24 or newer.
 
 ### Code in your terminal
 
@@ -32,11 +33,23 @@ curl -fsSL https://yada.edgar.co.ke/install.sh | sh
 
 On Windows, `irm https://yada.edgar.co.ke/install.ps1 | iex`. Homebrew, WinGet and npm work too.
 
-Tell yada what you want changed. It finds the code, writes the diff and checks its own work, then waits for your yes. Open source, and it runs on any model you bring. See the [terminal guide](docs/terminal.md).
+Tell yada what you want changed. It finds the code, writes the diff and checks its own work, then waits for your yes. See the [terminal guide](docs/terminal.md).
 
 ![yada installs with curl, then edits a file after showing the diff and asking for approval](site/assets/demo/yada-terminal.gif)
 
-_The model's replies in this demo are scripted._
+#### Plan first
+
+`yada --mode plan` reads the code and proposes the changes and the checks before touching anything. Approve the plan and choose how often it asks; it then makes the edits and runs the tests.
+
+![yada plans a multiply function and its test, then edits both files and runs node --test after the plan is approved](site/assets/demo/yada-plan-mode.gif)
+
+#### Give it a screen
+
+When there is no API, `yada --computer browser` or `--computer docker` lets it use a screen. Looking needs no approval; clicks and typing ask first. See [computer use](docs/computer.md).
+
+![A Gemini model opens the yada GitHub repository in a Docker desktop, finds release v0.8.0 and lists the systems it ships for](site/assets/demo/yada-computer-use.gif)
+
+_A real Gemini run, sped up._
 
 ### Start a new agent app
 
@@ -70,6 +83,8 @@ The core and the Anthropic and OpenAI-compatible providers need nothing else. In
 | `chatModelAdapter` (`@edgaralochi/yada/langchain`)      | `npm install @langchain/core`    |
 | `otelTracer` (`@edgaralochi/yada/otel`)                 | `npm install @opentelemetry/api` |
 
+Using a feature without its package fails with an error naming what to install.
+
 ### Use Yada in your backend
 
 ```ts
@@ -101,16 +116,14 @@ const result = await run({
 if (result.status === "completed") console.log(result.text);
 ```
 
-Set `YADA_LLM_PROVIDER`, `YADA_LLM_API_KEY` and optionally `YADA_LLM_MODEL`. For durable runs, approvals and an HTTP API, see the [worker and handler example](docs/service.md).
-
-Using a feature without its package fails with an error naming what to install. See [provider configuration](docs/configuration.md) to choose a model.
+Set `YADA_LLM_PROVIDER`, `YADA_LLM_API_KEY` and optionally `YADA_LLM_MODEL`; see [provider configuration](docs/configuration.md) to choose a model. For durable runs, approvals and an HTTP API, see the [worker and handler example](docs/service.md).
 
 ## Documentation
 
 | Topic                                         | Guide                                                                 |
 | --------------------------------------------- | --------------------------------------------------------------------- |
 | Runtime, limits and termination               | [Architecture](docs/architecture.md)                                  |
-| Coding agent in the terminal                  | [Terminal](docs/terminal.md)                                          |
+| Coding agent, plan mode and approvals         | [Terminal](docs/terminal.md)                                          |
 | External tool servers                         | [MCP](docs/mcp.md), [MCP OAuth](docs/mcp-oauth.md)                    |
 | Reusable skills                               | [Skills](docs/skills.md)                                              |
 | HTTP APIs and databases                       | [Connectors](docs/connectors.md)                                      |
@@ -140,7 +153,7 @@ YADA_LLM_MODEL=claude-opus-5-5
 YADA_LLM_API_KEY=your-anthropic-api-key
 ```
 
-That is all Yada needs. `.env.example` also lists the optional settings (effort, temperature, prompt caching, provider-hosted web search and code execution) with their allowed values; see [configuration](docs/configuration.md#model-settings). Live requests use your provider account and may incur charges; keep `.env` private. For the full starter, run `npm run starter:init`, add credentials to `.env`, then `npm run starter`.
+`.env.example` lists the optional settings, such as effort, temperature, prompt caching, web search and code execution; see [configuration](docs/configuration.md#model-settings). Live requests are billed to your provider account, so keep `.env` private. For the full starter, run `npm run starter:init`, add credentials to `.env`, then `npm run starter`.
 
 Before opening a pull request, read [CONTRIBUTING.md](CONTRIBUTING.md). Report security issues as described in [SECURITY.md](SECURITY.md).
 

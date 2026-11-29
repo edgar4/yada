@@ -22,7 +22,7 @@ Persist operation receipts in the system that owns the mutation. If the backend 
 
 `actionTransitions` in `src/storage/actions.ts` is the only source of these moves; the store throws on any other.
 
-```
+```text
 pending ─┬─► approved ─┬─► executing ─┬─► completed
          ├─► declined  └─► expired    ├─► unknown
          └─► expired                  └─► undelivered

@@ -124,7 +124,7 @@
     "!examples/starter/**/*.db*",
     "!examples/starter/data"
   ],
-  "description": "TypeScript runtime for in-app AI agents, with typed tools, configurable providers, approvals, and durable conversations.",
+  "description": "Build AI agents into your TypeScript backend, or run one in your terminal. Any model, approval before every change, and runs that survive restarts.",
   "license": "MIT",
   "author": "Edgar Alochi",
   "repository": {
