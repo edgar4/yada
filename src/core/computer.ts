@@ -120,6 +120,7 @@ const batchSchema = z.object({
   actions: z.array(z.unknown()).min(1),
   confirm: z.string().optional(),
 });
+export class ComputerRefused extends Error {}
 export const computerDenied = (content: Content) =>
   typeof content !== "string" &&
   content.some(
@@ -325,7 +326,13 @@ export function computerTool(options: {
             return toolError("denied", refused);
           }
         }
-        await computer.act(mapped, signal);
+        try {
+          await computer.act(mapped, signal);
+        } catch (failure) {
+          if (!(failure instanceof ComputerRefused)) throw failure;
+          run?.fail?.();
+          return toolError("denied", failure.message);
+        }
         return "OK";
       }
     }

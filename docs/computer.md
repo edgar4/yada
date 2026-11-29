@@ -151,6 +151,29 @@ const profiles = {
 
 `startDockerComputer` starts a stopped container, creates a missing one with `docker run -d --name {name} {args} {image}` and waits until the display answers. Yada does not remove containers: delete them with `docker rm -f` when the run ends, and on a schedule for runs left waiting for an approval. For a display you run yourself, `xdotoolComputer({ display })` runs `xdotool` and ImageMagick's `convert` locally.
 
+## macOS desktop
+
+`macosComputer({ apps, hideOthers, onEscape })` drives the Mac it runs on with `screencapture`, `sips` and JavaScript for Automation, without extra packages. Use it only on a Mac set aside for the agent: it moves the real pointer and types into real apps.
+
+```ts
+import { computerTool, macosComputer } from "@edgaralochi/yada";
+
+const controller = new AbortController();
+const computer = macosComputer({
+  apps: { Calculator: "full", Preview: "click", Safari: "view" },
+  hideOthers: true,
+  onEscape: () => controller.abort(),
+});
+const tool = computerTool({ computer, authorize, mode: "ask" });
+// run({ ..., tools: [tool], signal: controller.signal }), then computer.close()
+```
+
+- `apps` names apps as the Dock shows them, each with a tier: `view` (visible on screenshots only), `click` (mouse actions too) or `full` (typing and keys as well). A mouse action checks the app owning the window under the target point; typing and keys check the frontmost app. Anything else, including the Dock and menu bar extras, returns a `denied` error that asks the model to get the user's permission.
+- `hideOthers` hides every app not in `apps` before the first action, so screenshots show only what the model may see.
+- `onEscape` is called whenever the Escape key is pressed on the physical keyboard; abort the run there. `close()` stops listening.
+- Grant the process that runs Node (Terminal, iTerm or your service) Screen Recording and Accessibility in System Settings → Privacy & Security. Coordinates are in points of the main display; Retina screenshots are scaled to the size `computerTool` asks for.
+- Drivers you write can throw `ComputerRefused` the same way to deny an action with a message the model sees.
+
 ## Service and widget
 
 Pass one `createScreenStore()` to `createWorker` and `createHandler`, as with the event bus. The worker keeps the latest screenshot of each run's computer tool there, and `GET /v1/conversations/{conversationId}/runs/{runId}/screen` returns it as an image (404 when there is none). Screenshots stay in memory only: run events and the database never hold them, the store keeps the 256 most recent runs, and a restart empties it. Worker and handler must share the process, or a store you implement over shared memory such as Redis.

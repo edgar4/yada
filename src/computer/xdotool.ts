@@ -6,7 +6,7 @@ export type Exec = (
   signal: AbortSignal,
 ) => Promise<Buffer>;
 
-const run = (
+export const run = (
   command: string,
   args: readonly string[],
   signal: AbortSignal,
