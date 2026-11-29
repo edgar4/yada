@@ -26,6 +26,13 @@ export type {
 export { createFakeComputer } from "./core/fake-computer.js";
 export { playwrightComputer, type BrowserPage } from "./computer/playwright.js";
 export { macosComputer, type AppTier } from "./computer/macos.js";
+export { browserTool, browserActions } from "./core/browser.js";
+export type { Browser, BrowserAction, BrowserTarget } from "./core/browser.js";
+export {
+  playwrightBrowser,
+  type BrowserContext,
+  type BrowserTab,
+} from "./computer/playwright-browser.js";
 export {
   dockerComputer,
   startDockerComputer,

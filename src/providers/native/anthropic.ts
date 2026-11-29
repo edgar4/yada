@@ -1,5 +1,6 @@
 import Anthropic from "@anthropic-ai/sdk";
 import type {
+  BrowserStateBlockParam,
   ContentBlock,
   ContentBlockParam,
   ImageBlockParam,
@@ -19,6 +20,7 @@ import type {
   ServerToolSettings,
   ThinkingDisplay,
 } from "../options.js";
+import { browserActions } from "../../core/browser.js";
 import { computerActions } from "../../core/computer.js";
 import { uniqueSources } from "../../core/content.js";
 import { clientOptions, objectArgs } from "../shared.js";
@@ -85,12 +87,34 @@ const thinkingBlocks = z.array(
   ]),
 );
 
-const toolset = "computer";
-const computerSpec = (model: string, tools: readonly ToolSpec[]) =>
-  /claude-(?:opus|sonnet|haiku|fable|mythos)-5/.test(model)
-    ? tools.find((tool) => tool.native === "computer")
-    : undefined;
-function computerToolset(spec: ToolSpec): ToolUnion {
+const claude5 = /claude-(?:opus|sonnet|haiku|fable|mythos)-5/;
+const toolsets = {
+  computer: {
+    type: "computer_toolset_20260801",
+    members: computerActions,
+    models: claude5,
+  },
+  browser: {
+    type: "browser_toolset_20260801",
+    members: browserActions,
+    models: new RegExp(`${claude5.source}|claude-opus-4-8`),
+  },
+} as const;
+type Native = keyof typeof toolsets;
+const nativeSpecs = (model: string, tools: readonly ToolSpec[]) =>
+  Object.fromEntries(
+    (Object.keys(toolsets) as Native[]).flatMap((name) => {
+      const spec = toolsets[name].models.test(model)
+        ? tools.find((tool) => tool.native === name)
+        : undefined;
+      return spec ? [[name, spec]] : [];
+    }),
+  ) as Partial<Record<Native, ToolSpec>>;
+const nativeNames = (specs: Partial<Record<Native, ToolSpec>>) =>
+  Object.fromEntries(
+    Object.entries(specs).map(([name, spec]) => [name, spec.name]),
+  );
+function nativeToolset(name: Native, spec: ToolSpec): ToolUnion {
   const offered =
     z
       .object({
@@ -100,19 +124,23 @@ function computerToolset(spec: ToolSpec): ToolUnion {
       })
       .safeParse(spec.parameters).data?.properties.action.enum ?? [];
   const configs = Object.fromEntries(
-    computerActions
-      .filter((name) => !offered.includes(name))
-      .map((name) => [name, { enabled: false }]),
+    toolsets[name].members
+      .filter((member) => !offered.includes(member))
+      .map((member) => [member, { enabled: false }]),
   );
   return {
-    type: "computer_toolset_20260801",
+    type: toolsets[name].type,
     ...(Object.keys(configs).length && { configs }),
   };
 }
+const browserState = (part: TextBlockParam | ImageBlockParam) =>
+  part.type === "text" && part.text.startsWith('{"type":"browser_state"')
+    ? (JSON.parse(part.text) as BrowserStateBlockParam)
+    : part;
 
 function toMessages(turns: readonly Turn[]) {
   const messages: MessageParam[] = [];
-  const members = new Set<string>();
+  const members = new Map<string, string>();
   const add = (role: "user" | "assistant", content: ContentBlockParam[]) => {
     if (!content.length) return;
     const last = messages.at(-1);
@@ -130,11 +158,15 @@ function toMessages(turns: readonly Turn[]) {
           {
             type: "tool_result",
             tool_use_id: turn.toolCallId,
-            ...(members.has(turn.toolCallId) && { toolset_name: toolset }),
+            ...(members.has(turn.toolCallId) && {
+              toolset_name: members.get(turn.toolCallId) ?? null,
+            }),
             content:
               typeof turn.content === "string"
                 ? turn.content
-                : blocksOf(turn.content),
+                : members.get(turn.toolCallId) === "browser"
+                  ? blocksOf(turn.content).map(browserState)
+                  : blocksOf(turn.content),
           },
         ]);
         break;
@@ -152,8 +184,13 @@ function toMessages(turns: readonly Turn[]) {
         const replayed: object[] | undefined = stored?.map((block) => {
           if (block.type !== "tool_use") return block;
           const id = turn.toolCalls[calls++]?.id ?? block["id"];
-          if (block["toolset_name"] === toolset && typeof id === "string")
-            members.add(id);
+          const set = block["toolset_name"];
+          if (
+            typeof set === "string" &&
+            set in toolsets &&
+            typeof id === "string"
+          )
+            members.set(id, set);
           return { ...block, id };
         });
         add(
@@ -201,7 +238,7 @@ function toResult(
       cache_read_input_tokens?: number | null;
     };
   },
-  computer?: string,
+  natives: Record<string, string> = {},
 ): ProviderResult {
   const replay = message.content.some(
     (block) =>
@@ -242,11 +279,11 @@ function toResult(
     toolCalls: message.content.flatMap((block) =>
       block.type !== "tool_use"
         ? []
-        : computer && block.toolset_name === toolset
+        : block.toolset_name && natives[block.toolset_name]
           ? [
               {
                 id: block.id,
-                name: computer,
+                name: natives[block.toolset_name] ?? "",
                 args: { ...objectArgs(block.input), action: block.name },
               },
             ]
@@ -283,16 +320,18 @@ export function nativeAnthropicAdapter(
             type: "ephemeral" as const,
             ...(cache === "1h" && { ttl: cache }),
           };
-    const computer = computerSpec(settings.model, request.tools);
+    const natives = nativeSpecs(settings.model, request.tools);
     const tools: ToolUnion[] = [
       ...request.tools
-        .filter((tool) => tool !== computer)
+        .filter((tool) => !Object.values(natives).includes(tool))
         .map((tool) => ({
           name: tool.name,
           description: tool.description,
           input_schema: tool.parameters as { type: "object" },
         })),
-      ...(computer ? [computerToolset(computer)] : []),
+      ...(Object.entries(natives) as [Native, ToolSpec][]).map(([name, spec]) =>
+        nativeToolset(name, spec),
+      ),
       ...(settings.serverTools ?? []).map((name): ToolUnion =>
         name === "web_search"
           ? {
@@ -401,7 +440,7 @@ export function nativeAnthropicAdapter(
       if (message.stop_reason !== "pause_turn" || leg === maxContinuations)
         return toResult(
           { ...message, content, usage },
-          computerSpec(settings.model, request.tools)?.name,
+          nativeNames(nativeSpecs(settings.model, request.tools)),
         );
     }
   }

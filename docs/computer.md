@@ -106,6 +106,31 @@ const tool = computerTool({ computer, authorize, mode: "ask" });
 
 `examples/computer.ts` fills in a form on a local page with your configured provider: `node --env-file=.env --import tsx examples/computer.ts`.
 
+## Browser tool
+
+`browserTool` gives the model a browser it reads through the page's structure instead of pixels: `read_page` and `find` return elements with refs such as `button "Buy" [ref_5]`, and clicks, `scroll_to` and `form_input` take `{ type: "ref", ref }` or `{ type: "coordinate", x, y }`. It is usually faster and more reliable than `computerTool` for web tasks. `playwrightBrowser({ context, allowedDomains })` drives a Playwright browser context with tabs (`new_tab`, `list_tabs`, `switch_tab`, `close_tab`).
+
+```ts
+import { chromium } from "playwright";
+import { browserTool, playwrightBrowser } from "@edgaralochi/yada";
+
+const context = await (
+  await chromium.launch()
+).newContext({
+  viewport: { width: 1280, height: 800 },
+});
+const browser = await playwrightBrowser({
+  context,
+  allowedDomains: ["billing.example.com"],
+});
+const tool = browserTool({ browser, authorize, mode: "ask" });
+```
+
+- Modes work as for `computerTool`: `observe` offers `screenshot`, `zoom`, `wait`, `read_page`, `find`, `get_page_text` and `list_tabs`; `ask` asks before every other member with `Allow the browser action {...}?`.
+- `navigate` accepts only `http` and `https` URLs (a URL without a scheme gets `https://`) and, with `allowedDomains`, only those hosts; navigations started by the page are blocked the same way. Errors such as a stale ref come back as text starting with `Error:`.
+- With Claude 5 models and Claude Opus 4.8, the adapter sends Anthropic's native `browser_toolset_20260801`, maps each member call back to your tool and returns tab changes as `browser_state` blocks. Other providers get the portable function tool. Script, upload, console and network members are not offered.
+- Screenshots are not resized: keep the viewport's long edge at most 1,280 pixels.
+
 ## Desktop sandbox
 
 `deploy/computer/Dockerfile` builds a Debian desktop (Xvfb, Openbox, Firefox) that `dockerComputer` drives with xdotool through `docker exec`:

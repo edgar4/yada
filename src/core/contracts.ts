@@ -34,7 +34,7 @@ export type ToolSpec = Readonly<{
   name: string;
   description: string;
   parameters: Readonly<Record<string, unknown>>;
-  native?: "computer";
+  native?: "computer" | "browser";
 }>;
 export type ProviderRequest = Readonly<{
   system: string;
