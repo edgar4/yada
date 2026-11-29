@@ -117,7 +117,7 @@ for (const driver of drivers)
         )?.value as { jobs: Record<string, unknown>[] };
         expect(raw.jobs).toHaveLength(20);
         expect(raw.jobs[0]).toMatchObject({ id: "job-3" });
-        expect(raw.jobs.at(-1)?.["events"]).not.toEqual([]);
+        expect(raw.jobs.at(-1)?.["events"]).toEqual([]);
         expect(raw.jobs.at(-1)).not.toHaveProperty("history");
       } finally {
         await db.destroy();

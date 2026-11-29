@@ -118,13 +118,16 @@ describe("corrupt records", () => {
   };
   const badEvent = (value: Record<string, unknown>) => {
     const jobs = value["jobs"] as { events: unknown[] }[];
-    jobs[0]?.events.push({
-      version: 1,
-      sequence: 2,
-      type: "usage",
-      at: 1,
-      inputTokens: "bogus",
-    });
+    jobs[0]?.events.push(
+      { version: 1, sequence: 1, type: "queued", at: 1 },
+      {
+        version: 1,
+        sequence: 2,
+        type: "usage",
+        at: 1,
+        inputTokens: "bogus",
+      },
+    );
     return value;
   };
 
