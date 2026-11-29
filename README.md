@@ -65,6 +65,7 @@ The core and the Anthropic and OpenAI-compatible providers need nothing else. In
 | PostgreSQL storage                                 | `npm install pg`                 |
 | MySQL storage                                      | `npm install mysql2`             |
 | Gemini                                             | `npm install @google/genai`      |
+| Browser computer use (`playwrightComputer`)        | `npm install playwright`         |
 | `chatModelAdapter` (`@edgaralochi/yada/langchain`) | `npm install @langchain/core`    |
 | `otelTracer` (`@edgaralochi/yada/otel`)            | `npm install @opentelemetry/api` |
 

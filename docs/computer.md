@@ -77,6 +77,31 @@ Screenshots are sent at the screen's size, scaled down so the long edge is at mo
 
 `computerTool` is marked `stateful`. Its calls never run in parallel with other tools, and when one fails, the later calls to it in the same model response return `not_executed` without running. Yada records each stateful call in the checkpoint before it starts; if the process stops before the result is saved, the resumed run returns `interrupted` for that call instead of repeating it, and the model checks the screen again. Custom read tools that change external state can set `stateful: true` in `readTool` for the same behaviour.
 
+## Browser driver
+
+`playwrightComputer({ page, allowedDomains })` drives a Playwright page you create, so install `playwright` (or `@playwright/test`) yourself; Yada does not import it.
+
+```ts
+import { chromium } from "playwright";
+import { computerTool, playwrightComputer } from "@edgaralochi/yada";
+
+const browser = await chromium.launch();
+const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
+const computer = await playwrightComputer({
+  page,
+  allowedDomains: ["billing.example.com"],
+});
+await page.goto("https://billing.example.com/");
+const tool = computerTool({ computer, authorize, mode: "ask" });
+```
+
+- Give the page a fixed viewport whose long edge is at most `maxLongEdge`; the driver does not resize screenshots and fails with a message naming the size it needs.
+- The page has no address bar. Open the start page with `page.goto` before the run; the model moves on through links and forms.
+- `allowedDomains` aborts page navigations to any other host (a domain also allows its subdomains; `[]` blocks every web navigation). Images, scripts and other subresources still load. Leave it out only for pages you fully trust.
+- Key names follow xdotool, as Claude sends them (`ctrl+s`, `Return`, `BackSpace`, `super`), and are mapped to Playwright keys. Use a fresh browser context without the user's cookies, and one page per run.
+
+`examples/computer.ts` fills in a form on a local page with your configured provider: `node --env-file=.env --import tsx examples/computer.ts`.
+
 ## Drivers
 
 A `Computer` works in screen pixels:
