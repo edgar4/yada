@@ -87,7 +87,7 @@ A conversation record that can't be read as valid state no longer blocks the que
 
 1. Stores an exact copy in quarantine, with the validation issues.
 2. Repairs the record, keeping what is valid.
-3. Fails its unfinished run with the code `corrupt_record`, which the widget shows as a readable message. This also releases any held quota and sends the run's `failed` webhook if a worker did the repair.
+3. Fails its unfinished run with the code `corrupt_record`, which the widget shows as a readable message. This also releases any held quota and queues the run's `failed` webhook.
 4. Traces `record_quarantined` and `run_finished` once.
 
 The run is never retried. Other jobs carry on.

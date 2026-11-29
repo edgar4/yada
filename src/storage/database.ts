@@ -7,6 +7,7 @@ import { storageConfig, type StorageConfig } from "./config.js";
 import { storageCipher } from "./crypto.js";
 import { conversationKey } from "./conversations.js";
 import { conversationStateSchema } from "./jobs.js";
+import { outboxKey, outboxSchema } from "./outbox.js";
 import { scopeFor } from "./records.js";
 const rowSchema = z.array(
   z.object({
@@ -33,7 +34,13 @@ export async function backfillRecords(db: Knex, config: StorageConfig) {
       }),
     (query: Knex.QueryBuilder) =>
       query
-        .whereIn("kind", ["conversation", "retired", "event", "grant"])
+        .whereIn("kind", [
+          "conversation",
+          "retired",
+          "event",
+          "grant",
+          "outbox",
+        ])
         .whereNull("scope"),
     (query: Knex.QueryBuilder) => query.where({ kind: "legacy" }),
   ];
@@ -63,7 +70,11 @@ export async function backfillRecords(db: Knex, config: StorageConfig) {
         const kind = row.kind ?? (conversation ? "conversation" : "legacy");
         const key = state.success
           ? conversationKey(state.data.identity, state.data.id)
-          : retiredSchema.safeParse(value).data?.key;
+          : kind === "outbox"
+            ? (({ data }) => data && outboxKey(data))(
+                outboxSchema.safeParse(value),
+              )
+            : retiredSchema.safeParse(value).data?.key;
         await db("yada_records")
           .where({ id: row.id, revision: row.revision })
           .update({
@@ -71,7 +82,8 @@ export async function backfillRecords(db: Knex, config: StorageConfig) {
             ...(kind === "conversation" ||
             kind === "retired" ||
             kind === "event" ||
-            kind === "grant"
+            kind === "grant" ||
+            kind === "outbox"
               ? { scope: (key && scopeFor(key)) ?? "" }
               : {}),
             ...(kind === "conversation" && row.updated_at == null

@@ -45,9 +45,13 @@ const oauthOwner = (id: string) => {
 };
 export function scopeFor(key: string) {
   const [kind, ...parts] = z.array(z.string()).parse(JSON.parse(key));
-  const length = { conversation: 2, retired: 3, event: 4, quarantine: 1 }[
-    kind ?? ""
-  ];
+  const length = {
+    conversation: 2,
+    retired: 3,
+    event: 4,
+    outbox: 3,
+    quarantine: 1,
+  }[kind ?? ""];
   const owner =
     kind === "oauth"
       ? oauthOwner(parts[0] ?? "")

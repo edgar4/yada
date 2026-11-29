@@ -293,7 +293,6 @@ describe("runtime settings", () => {
     const quota: QuotaOptions = {
       costMicros: { limit: 1_000_000, windowMs: 60_000 },
     };
-    const settle = vi.spyOn(s.storage.quota, "settle");
     let round = 0;
     const adapter = createFakeProvider(() =>
       round++
@@ -348,7 +347,13 @@ describe("runtime settings", () => {
         "completed",
       );
     });
-    const billed = settle.mock.calls.at(-1)?.[3] ?? 0;
+    const db = await openDatabase(s.config);
+    const record = await recordStore(db, s.config.encryptionKey)
+      .read(JSON.stringify(["quota", s.identity.tenantId]))
+      .finally(() => db.destroy());
+    const billed =
+      (record?.value as { cost?: { used: number } } | undefined)?.cost?.used ??
+      0;
     const stored = await s.storage.runs.load(s.identity, '["c","r"]');
     expect(stored?.request.limits.pricing?.inputMicrosPer1k).toBe(1000);
     expect(billed).toBeLessThan(10_000);
@@ -446,7 +451,6 @@ describe("runtime settings", () => {
     limit = 5;
     expect((await post("c2", "r2")).status).toBe(202);
 
-    const settle = vi.spyOn(s.storage.quota, "settle");
     limit = 99;
     const worker = createWorker({
       storage: s.storage,
@@ -459,9 +463,14 @@ describe("runtime settings", () => {
       },
     });
     await worker.tick();
-    await vi.waitFor(() => {
-      expect(settle).toHaveBeenCalled();
-    });
+    expect(
+      await s.storage.quota.consume(
+        JSON.stringify(["quota", s.identity.tenantId]),
+        {
+          costMicros: { limit: 1, windowMs: 60_000 },
+        },
+      ),
+    ).toBeDefined();
     expect(settings.mock.calls.length).toBe(3);
     await worker.stop();
   });

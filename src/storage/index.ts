@@ -15,6 +15,7 @@ import { createRunStore, type RunStore } from "./runs.js";
 import { createOAuthStore, type OAuthRecordStore } from "./oauth.js";
 import { createMemoryStore } from "./memory.js";
 import type { MemoryStore } from "../core/memory.js";
+import { createOutbox, type OutboxStore } from "./outbox.js";
 import { createQuotaStore, type QuotaStore } from "./quota.js";
 import { openDatabase } from "./database.js";
 import { recordStore } from "./records.js";
@@ -31,6 +32,7 @@ export interface YadaStorage {
   oauth: OAuthRecordStore;
   memory: MemoryStore;
   quota: QuotaStore;
+  outbox: OutboxStore;
   close: () => Promise<void>;
 }
 export async function createStorage(
@@ -53,6 +55,7 @@ export async function createStorage(
     oauth: createOAuthStore(records),
     memory: createMemoryStore(records),
     quota: createQuotaStore(records),
+    outbox: createOutbox(records),
     close: () => db.destroy(),
   };
 }
