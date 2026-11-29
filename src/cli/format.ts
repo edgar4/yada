@@ -23,6 +23,7 @@ export const help = `Commands:
   /resume [n]       list sessions for this project, or resume number n
   /mode <mode>      ${modes.join(", ")}
   /model <name>     switch model
+  /computer [kind]  browser, docker or off: let the agent use a screen
   /exit             quit
 Ctrl+C stops the current turn; press it again on an empty prompt to quit.`;
 

@@ -11,12 +11,20 @@ import {
 } from "../coding/agent.js";
 import { createProvider, providerConfigFromEnv } from "../providers/config.js";
 import { chat, printer, printOnce } from "./chat.js";
+import {
+  computerKinds,
+  isComputerKind,
+  startComputer,
+  type ComputerKind,
+  type StartedComputer,
+} from "./computer.js";
 import { isMode, modes } from "./format.js";
 
 export type Commands = {
   approve: (request: ApprovalRequest) => Promise<Approval>;
   setApprover: (approver: Commands["approve"]) => void;
   run: (input: string, help: string) => Promise<string | null>;
+  computer: (kind?: ComputerKind) => Promise<string>;
 };
 
 export const codingUsage = `Usage: yada [prompt] [options]
@@ -25,15 +33,29 @@ Starts the coding agent in the current directory.
   -c, --continue        resume the latest session for this directory
   --resume <id>         resume a session by id
   --mode <mode>         ${modes.join(", ")} (default: ask)
+  --computer <kind>     ${computerKinds.join(" or ")}: let the agent use a screen
   --plain               use the line interface instead of the full-screen one
 Configure the model with YADA_LLM_PROVIDER, YADA_LLM_MODEL and YADA_LLM_API_KEY, in the environment or ~/.yada/.env.`;
 
 export function commands(
   agent: CodingAgent,
   config: ReturnType<typeof providerConfigFromEnv>,
+  start: typeof startComputer = startComputer,
 ): Commands {
   let approver: Commands["approve"] = () => Promise.resolve("no");
+  let computer: StartedComputer | undefined;
+  const setComputer = async (kind?: ComputerKind) => {
+    agent.tools = [];
+    const previous = computer;
+    computer = undefined;
+    await previous?.close();
+    if (!kind) return "Computer off.";
+    computer = await start(kind);
+    agent.tools = computer.tools;
+    return computer.note;
+  };
   return {
+    computer: setComputer,
     approve: (request) => approver(request),
     setApprover(next) {
       approver = next;
@@ -61,6 +83,10 @@ export function commands(
             return `Mode is ${agent.mode}. Choose one of: ${modes.join(", ")}`;
           agent.mode = arg;
           return `Mode set to ${arg}.`;
+        case "computer":
+          if (arg === "off") return setComputer();
+          if (isComputerKind(arg)) return setComputer(arg);
+          return `Computer is ${computer?.kind ?? "off"}. Choose one of: ${computerKinds.join(", ")}, off`;
         case "model":
           if (!arg) return "Usage: /model <name>";
           agent.provider = createProvider({ ...config, model: arg });
@@ -100,6 +126,7 @@ export async function startCoding(argv: readonly string[]) {
           continue: { type: "boolean", short: "c" },
           resume: { type: "string" },
           mode: { type: "string" },
+          computer: { type: "string" },
           plain: { type: "boolean" },
         },
       });
@@ -109,6 +136,8 @@ export async function startCoding(argv: readonly string[]) {
   })();
   const mode = values.mode ?? (values.print ? "read-only" : "ask");
   if (!isMode(mode)) throw new Error(codingUsage);
+  if (values.computer !== undefined && !isComputerKind(values.computer))
+    throw new Error(codingUsage);
   const envFile = join(defaultHome(), ".env");
   if (existsSync(envFile)) process.loadEnvFile(envFile);
   const config = providerConfigFromEnv(process.env);
@@ -135,28 +164,33 @@ export async function startCoding(argv: readonly string[]) {
   });
   for (const warning of agent.warnings) console.error(warning);
   const handlers = (ref.handlers = commands(agent, config));
-  const prompt =
-    values.print ?? (positionals.length ? positionals.join(" ") : undefined);
-  if (values.print !== undefined || (prompt && !process.stdin.isTTY))
-    return printOnce(agent, prompt ?? "", out);
-  if (!values.plain && process.stdout.isTTY && process.stdin.isTTY) {
-    const tui = await import("./tui.js").catch((error: unknown) => {
-      if (
-        error instanceof Error &&
-        "code" in error &&
-        error.code === "ERR_MODULE_NOT_FOUND"
-      )
-        return undefined;
-      throw error;
-    });
-    if (tui) {
-      listener = undefined;
-      await tui.runTui(agent, handlers, prompt, (next) => {
-        listener = next;
+  if (values.computer) console.error(await handlers.computer(values.computer));
+  try {
+    const prompt =
+      values.print ?? (positionals.length ? positionals.join(" ") : undefined);
+    if (values.print !== undefined || (prompt && !process.stdin.isTTY))
+      return await printOnce(agent, prompt ?? "", out);
+    if (!values.plain && process.stdout.isTTY && process.stdin.isTTY) {
+      const tui = await import("./tui.js").catch((error: unknown) => {
+        if (
+          error instanceof Error &&
+          "code" in error &&
+          error.code === "ERR_MODULE_NOT_FOUND"
+        )
+          return undefined;
+        throw error;
       });
-      return 0;
+      if (tui) {
+        listener = undefined;
+        await tui.runTui(agent, handlers, prompt, (next) => {
+          listener = next;
+        });
+        return 0;
+      }
     }
+    await chat(agent, out, handlers, prompt);
+    return 0;
+  } finally {
+    await handlers.computer();
   }
-  await chat(agent, out, handlers, prompt);
-  return 0;
 }
