@@ -208,9 +208,14 @@ for (const driver of drivers)
         input: z.strictObject({}),
         authorize: () => Promise.resolve(true),
         prepare: () => Promise.resolve({ preview: "Change", version: "1" }),
-        execute: () => new Promise<never>(() => {}),
+        execute: () => {
+          runTimeout?.abort(new DOMException("timeout", "TimeoutError"));
+          return new Promise<never>(() => {});
+        },
         reconcile: () => Promise.resolve(undefined),
       });
+      let runTimeout: AbortController | undefined;
+      const profileTimeoutMs = 123_456;
       const profiles = {
         v1: {
           provider: createFakeProvider(() => ({
@@ -220,7 +225,7 @@ for (const driver of drivers)
           })),
           tools: [tool],
           system: "Help",
-          timeoutMs: 200,
+          timeoutMs: profileTimeoutMs,
         },
       };
       await s.storage.jobs.submit(s.identity, "chat", input("one"));
@@ -235,6 +240,12 @@ for (const driver of drivers)
         type: "queued",
       });
       const clock = vi.spyOn(Date, "now");
+      const timeout = AbortSignal.timeout.bind(AbortSignal);
+      vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) => {
+        if (ms !== profileTimeoutMs) return timeout(ms);
+        runTimeout = new AbortController();
+        return runTimeout.signal;
+      });
       try {
         await suspend.tick();
         await suspend.tick();
