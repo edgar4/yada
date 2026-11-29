@@ -78,7 +78,7 @@ const completeOnly = (provider: ProviderAdapter): ProviderAdapter => ({
   complete: (request) => provider.complete(request),
 });
 export type Trace = Readonly<{
-  event: "run_finished" | "run_retry" | "record_quarantined";
+  event: "run_finished" | "run_retry" | "record_quarantined" | "webhook_failed";
   status: string;
   elapsedMs: number;
   attempt?: number;
@@ -151,16 +151,26 @@ export function createWorker(options: {
     const delivered =
       !deliver ||
       (await deliver({ type, conversationId, runId, status: type }, claim.id));
-    if (delivered || tries >= maxDeliveries) await outbox.complete(claim);
-    else await retry();
+    if (delivered || tries >= maxDeliveries) {
+      await outbox.complete(claim);
+      if (!delivered)
+        trace({
+          event: "webhook_failed",
+          status: type,
+          elapsedMs: 0,
+          attempt: tries,
+        });
+    } else await retry();
   };
   async function drain() {
-    while (!shutdown.signal.aborted) {
+    for (let after = ""; !shutdown.signal.aborted;) {
       const claim = await options.storage.outbox.claim(
         Date.now(),
         outboxLeaseMs,
+        after,
       );
       if (!claim) return;
+      after = claim.id;
       await dispatch(claim).catch(() => undefined);
     }
   }
@@ -581,7 +591,8 @@ export function createWorker(options: {
       loop = (async () => {
         while (!shutdown.signal.aborted) {
           try {
-            await Promise.all([scan(), draining()]);
+            void draining().catch(() => undefined);
+            await scan();
           } catch {
             trace({
               event: "run_retry",

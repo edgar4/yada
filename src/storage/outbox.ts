@@ -58,9 +58,10 @@ export function createOutbox(records: Records) {
     async claim(
       now: number,
       leaseMs: number,
+      after = "",
     ): Promise<OutboxClaim | undefined> {
-      for (let after = ""; ;) {
-        const rows = await records.scan("outbox", after, 100);
+      for (;;) {
+        const rows = await records.scanReadable("outbox", after, 100);
         for (const row of rows) {
           const entry = outboxSchema.safeParse(row.value).data;
           if (!entry || entry.nextAt > now) continue;

@@ -10,9 +10,9 @@ Each section lists what changed in that release and what you may need to change.
 
 ## Unreleased
 
-- Stop every 0.7 worker and service process before starting this version. Run events now live in their own records, which 0.7 cannot read; existing conversations migrate on their next write.
-- Webhooks are delivered at least once from a durable outbox and retry with backoff for about 17 minutes. Deduplicate on the new `x-yada-delivery` header. Run cost is charged exactly once per run.
-- Any worker may deliver any webhook or charge any run, so give every worker the same `webhooks` and `quota` options.
+- Stop every 0.7 worker and service process before starting this version. Run events now live in their own records, which 0.7 cannot read; existing conversations migrate on their next write. A 0.7 process left running shows migrated runs without events, may accept pruned run ids again, and sends webhooks and charges cost outside the outbox. Rolling back to 0.7 loses no data: this version reads what 0.7 wrote.
+- Webhooks are delivered at least once from a durable outbox and retry with backoff for about 17 minutes. Deduplicate on the new `x-yada-delivery` header. Run cost is charged exactly once per run. `Trace` has a new `webhook_failed` event.
+- Any worker may deliver any webhook or charge any run, so give every worker the same `webhooks` and `quota` options. A worker without `webhooks` completes entries without sending them, so those events are lost; a worker with different `quota` settles runs against its own limits.
 
 ## From 0.6 to 0.7
 

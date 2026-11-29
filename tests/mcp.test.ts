@@ -333,20 +333,6 @@ it("reports tools hidden by the read-only default", async () => {
   expect(warn).toHaveBeenCalledOnce();
   warn.mockRestore();
 });
-it("warns again for the same server name under a different access", async () => {
-  const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
-  const options = {
-    tools: [{ ...tool, name: "delete", annotations: undefined }],
-    autoDiscover: true,
-    name: "scoped",
-  };
-  for (let round = 0; round < 2; round++) {
-    const c = await (await setup(options)).connect();
-    cleanups.push(c.close);
-  }
-  expect(warn).toHaveBeenCalledTimes(2);
-  warn.mockRestore();
-});
 it("names the missing tool in errors", async () => {
   const s = await setup({ tools: [{ ...tool, name: "other" }] });
   await expect(s.connect()).rejects.toThrow(

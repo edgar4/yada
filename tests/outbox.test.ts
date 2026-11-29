@@ -131,7 +131,14 @@ describe.each(drivers)("run outbox on %s", (driver) => {
     );
     const s = await storageFixture(driver);
     await finished(s);
-    const w = worker(s.storage);
+    const traces: unknown[] = [];
+    const w = createWorker({
+      storage: s.storage,
+      quota,
+      webhooks,
+      profiles,
+      trace: (event) => void traces.push(event),
+    });
     await w.tick();
     await w.tick();
     expect(fetchMock).toHaveBeenCalledTimes(1);
@@ -147,6 +154,25 @@ describe.each(drivers)("run outbox on %s", (driver) => {
       new Set(bodies().map((call) => call.headers["x-yada-delivery"])).size,
     ).toBe(1);
     expect(await charged(s)).toBe(100);
+    expect(traces).toContainEqual(
+      expect.objectContaining({ event: "webhook_failed", attempt: 10 }),
+    );
+  });
+
+  it("skips undecryptable entries", async () => {
+    const s = await storageFixture(driver);
+    await finished(s);
+    const db = await openDatabase(s.config);
+    try {
+      await db("yada_records")
+        .where({ kind: "outbox" })
+        .update({ value: "v2.bad.x.y.z" });
+    } finally {
+      await db.destroy();
+    }
+    await finished(s, "c2");
+    await worker(s.storage).tick();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
   it("erases and backs up outbox entries", async () => {

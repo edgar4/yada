@@ -1,8 +1,8 @@
 import { part } from "./dom.js";
 import type { Approval, JobInput } from "../client/index.js";
 import type { WidgetLabels } from "./labels.js";
-import type { Emit } from "./messages.js";
 import type {
+  Emit,
   WidgetOptions,
   WidgetRenderHelpers,
   WidgetRendered,

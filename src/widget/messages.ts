@@ -4,16 +4,12 @@ import { part, sourceList } from "./dom.js";
 import type { Source } from "../core/content.js";
 import type { WidgetLabels } from "./labels.js";
 import type {
-  WidgetEventMap,
+  Emit,
   WidgetOptions,
   WidgetRenderHelpers,
   WidgetRendered,
 } from "./types.js";
 
-export type Emit = <K extends keyof WidgetEventMap>(
-  type: K,
-  detail: WidgetEventMap[K],
-) => void;
 export type MessageHost = {
   options: () => WidgetOptions | undefined;
   labels: () => WidgetLabels;

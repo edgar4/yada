@@ -106,7 +106,7 @@ If a record is repaired while one of its write actions is executing, that action
 
 ## Telemetry and recovery
 
-Worker `trace` callbacks report lifecycle outcomes, attempt number, failure code, elapsed milliseconds, rounds, tool call count and reported input/output token totals without prompts, actor IDs, or arguments.
+Worker `trace` callbacks report lifecycle outcomes, attempt number, failure code, elapsed milliseconds, rounds, tool call count and reported input/output token totals without prompts, actor IDs, or arguments. Events are `run_finished`, `run_retry`, `record_quarantined` and `webhook_failed`.
 
 For per-run tracing, pass `hooks: tracingHooks(tracer, { provider, model })` to `run` (or a profile). `tracer` is any object with `startSpan(name, attributes?, parent?)` returning `{ setAttribute, setStatus, end }`, so any tracing backend can be adapted.
 
