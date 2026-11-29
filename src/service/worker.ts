@@ -44,7 +44,7 @@ import { webhookSender, type WebhookOptions } from "./webhooks.js";
 import { composeHooks, type AgentEvent, type RunHooks } from "../core/hooks.js";
 export type AgentProfile = Readonly<{
   provider: ProfileSetting<ProviderAdapter>;
-  tools: readonly Tool[];
+  tools: ProfileSetting<readonly Tool[]>;
   system: string;
   limits?: ProfileSetting<RunLimits>;
   quota?: ProfileSetting<QuotaOptions>;
@@ -267,6 +267,7 @@ export function createWorker(options: {
       token ? { runId, token } : undefined;
     let sequence = job.events.length;
     let consumed = 0;
+    let tools: readonly Tool[] = [];
     let recording = Promise.resolve();
     const record = async (event: AgentEvent) => {
       if (event.type === "text_delta")
@@ -279,8 +280,8 @@ export function createWorker(options: {
         });
       const mapped: Omit<RunEvent, "version" | "sequence" | "at"> | undefined =
         event.type === "tool_started"
-          ? profile.tools.find((tool) => tool.spec.name === event.call.name)
-              ?.effect === "write"
+          ? tools.find((tool) => tool.spec.name === event.call.name)?.effect ===
+            "write"
             ? undefined
             : { type: "tool_started", tool: event.call.name }
           : event.type === "tool_finished"
@@ -463,6 +464,7 @@ export function createWorker(options: {
           }
         adapters.set(adapterKey, adapter);
       }
+      tools = await resolveSetting(profile.tools, context);
       const history = profile.summarize
         ? modelHistory(job.history)
         : contextWindow(
@@ -472,6 +474,7 @@ export function createWorker(options: {
           );
       const result = await runDurable({
         ...profile,
+        tools,
         provider: bus ? adapter : completeOnly(adapter),
         limits: limits ?? {},
         hooks: composeHooks(...(profile.hooks ? [profile.hooks] : []), {
