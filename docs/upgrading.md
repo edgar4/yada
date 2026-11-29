@@ -8,6 +8,12 @@ description: "Breaking changes between Yada versions and what to change when you
 
 Each section lists what changed in that release and what you may need to change.
 
+## Unreleased
+
+- Stop every 0.7 worker and service process before starting this version. Run events now live in their own records, which 0.7 cannot read; existing conversations migrate on their next write.
+- Webhooks are delivered at least once from a durable outbox and retry with backoff for about 17 minutes. Deduplicate on the new `x-yada-delivery` header. Run cost is charged exactly once per run.
+- Any worker may deliver any webhook or charge any run, so give every worker the same `webhooks` and `quota` options.
+
 ## From 0.6 to 0.7
 
 - MCP tools annotated `readOnlyHint` are no longer exposed as reads unless listed in `readTools` or the server sets `trustAnnotations: true`. Annotations come from the remote server and are untrusted.
