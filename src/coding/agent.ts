@@ -20,6 +20,7 @@ import type {
   Turn,
 } from "../core/contracts.js";
 import type { AgentEvent } from "../core/hooks.js";
+import { computerSystem } from "../core/computer.js";
 import { run } from "../core/runtime.js";
 import { loadSkills } from "../skills/index.js";
 import { codingSystem } from "./context.js";
@@ -130,11 +131,8 @@ export async function createCodingAgent(options: {
   const system = [await codingSystem(root, home), skills.system]
     .filter(Boolean)
     .join("\n\n");
-  const tools = [
-    ...codingTools({ root }),
-    ...skills.tools,
-    ...(options.tools ?? []),
-  ];
+  const base = [...codingTools({ root }), ...skills.tools];
+  let extra = options.tools ?? [];
   const allowed = new Set<string>();
   const changes: { path: string; before: string | undefined }[][] = [];
   let note = "";
@@ -198,6 +196,20 @@ export async function createCodingAgent(options: {
       });
     }
   };
+  executeWrite.ask = (call) => async (request) => {
+    const fields = Object.keys(
+      (request.requestedSchema as { properties?: object }).properties ?? {},
+    );
+    if (fields.length || mode === "read-only") return { action: "decline" };
+    const answer =
+      allowed.has(call.name) || mode === "auto"
+        ? "yes"
+        : await options.approve({ tool: call.name, preview: request.message });
+    if (answer === "always") allowed.add(call.name);
+    return answer === "no"
+      ? { action: "decline" }
+      : { action: "accept", content: {} };
+  };
   const save = async () => {
     session.updatedAt = new Date().toISOString();
     await mkdir(sessionsDir(home), { recursive: true });
@@ -218,6 +230,12 @@ export async function createCodingAgent(options: {
     },
     set mode(next: PermissionMode) {
       mode = next;
+    },
+    get tools() {
+      return extra;
+    },
+    set tools(next: readonly Tool[]) {
+      extra = next;
     },
     get provider() {
       return provider;
@@ -255,6 +273,7 @@ export async function createCodingAgent(options: {
       }
       changes.push([]);
       let last: RunCheckpoint | undefined;
+      const tools = [...base, ...extra];
       const result = await run({
         provider,
         tools:
@@ -263,7 +282,9 @@ export async function createCodingAgent(options: {
             : tools,
         identity,
         input,
-        system,
+        system: tools.some((tool) => tool.spec.native === "computer")
+          ? `${system}\n\n${computerSystem}`
+          : system,
         signal,
         history: session.messages,
         executeWrite,

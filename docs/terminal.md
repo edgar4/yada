@@ -42,29 +42,31 @@ yada --resume <id>            # resume a session by id
 yada --plain                  # line interface
 yada -p "explain src/index.ts"            # print one answer and exit
 yada -p "fix the lint errors" --mode auto  # unattended, for scripts and CI
+yada --computer browser                    # let the agent use a browser screen
 ```
 
 In a session:
 
-| Command         | Does                                                   |
-| --------------- | ------------------------------------------------------ |
-| `/clear`        | Start a new session                                    |
-| `/undo`         | Revert the file edits of the latest turn that made any |
-| `/resume [n]`   | List this directory's sessions, or resume number n     |
-| `/mode <mode>`  | Change the permission mode                             |
-| `/model <name>` | Switch model                                           |
-| `/exit`         | Quit                                                   |
+| Command            | Does                                                                |
+| ------------------ | ------------------------------------------------------------------- |
+| `/clear`           | Start a new session                                                 |
+| `/undo`            | Revert the file edits of the latest turn that made any              |
+| `/resume [n]`      | List this directory's sessions, or resume number n                  |
+| `/mode <mode>`     | Change the permission mode                                          |
+| `/model <name>`    | Switch model                                                        |
+| `/computer [kind]` | Start `browser` or `docker`, `off` to stop, or show the current one |
+| `/exit`            | Quit                                                                |
 
 Ctrl+C or Esc stops the current turn. Ctrl+C on an empty prompt quits.
 
 ## Permission modes
 
-| Mode        | Reads | File edits | Shell commands |
-| ----------- | ----- | ---------- | -------------- |
-| `ask`       | yes   | asks       | asks           |
-| `auto-edit` | yes   | yes        | asks           |
-| `auto`      | yes   | yes        | yes            |
-| `read-only` | yes   | no         | no             |
+| Mode        | Reads | File edits | Shell commands | Computer actions |
+| ----------- | ----- | ---------- | -------------- | ---------------- |
+| `ask`       | yes   | asks       | asks           | asks             |
+| `auto-edit` | yes   | yes        | asks           | asks             |
+| `auto`      | yes   | yes        | yes            | yes              |
+| `read-only` | yes   | no         | no             | no               |
 
 `ask` is the default. `-p` defaults to `read-only`, since nobody is there to approve. Answering "always" allows that tool for the rest of the session. Every edit and new file shows a diff first. Paths outside the project, including through symlinks, are refused. In `auto-edit`, writes under `.git` or `.husky` still ask. Shell commands do not see `YADA_*` environment variables. Answers to approval prompts must be typed after the prompt appears. `/undo` restores files only; it cannot undo shell commands.
 
@@ -80,6 +82,13 @@ Ctrl+C or Esc stops the current turn. Ctrl+C on an empty prompt quits.
 | `bash`       | Run a command in the project, with a timeout and capped output |
 
 Skills in `.claude/skills`, `.agents/skills` and `~/.yada/skills` are loaded too; invalid or duplicate skills are skipped with a warning, and the first directory wins.
+
+## Computer use
+
+`--computer` or `/computer` gives the agent a screen through [`computerTool`](computer.md). Screenshots never need approval; clicks, typing and key presses follow the permission mode, and in `read-only` they are declined. The computer stops when you quit or switch.
+
+- `browser` opens a Chromium window with Playwright, which must be installed in the project or next to yada (`npm install playwright && npx playwright install chromium`). The page has no address bar, so the agent opens pages with an `open_url` tool that asks like a file edit.
+- `docker` starts a container from the `yada-computer` image, built from [`deploy/computer`](https://github.com/edgar4/yada/tree/main/deploy/computer) with `docker build -t yada-computer deploy/computer`. yada prints a local noVNC address to watch or take over, and removes the container when it stops.
 
 ## Context and sessions
 
