@@ -2,6 +2,8 @@ import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import { contentText } from "../src/core/content.js";
 import {
+  computerTool,
+  createFakeComputer,
   loadSkills,
   readTool,
   writeTool,
@@ -280,5 +282,36 @@ export const scenarios: Scenario[] = [
           : "unknown",
       ),
     expect: { status: "completed", text: "red" },
+  },
+  {
+    name: "computer click",
+    input:
+      "Press the Submit button on the screen. Use the computer tool and take a screenshot first.",
+    build: () =>
+      Promise.resolve({
+        tools: [
+          computerTool({
+            computer: createFakeComputer(),
+            authorize,
+            mode: "auto",
+          }),
+        ],
+      }),
+    fake: (_request, n) =>
+      n === 1
+        ? call("1", "computer", { action: "screenshot" })
+        : n === 2
+          ? call("2", "computer", {
+              action: "left_click",
+              coordinate: [640, 400],
+            })
+          : reply("Clicked Submit"),
+    expect: {
+      status: "completed",
+      calls: [
+        { name: "computer", args: { action: "screenshot" } },
+        { name: "computer", args: { action: "left_click" } },
+      ],
+    },
   },
 ];
