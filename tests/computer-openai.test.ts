@@ -35,7 +35,9 @@ const computerCall = (checks: object[] = []) => ({
     { type: "scroll", x: 0, y: 0, scroll_x: 0, scroll_y: 0 },
     { type: "keypress", keys: ["CTRL", "A"] },
     { type: "keypress", keys: ["ENTER"] },
+    { type: "keypress", keys: [] },
     { type: "type", text: "hello" },
+    { type: "type", text: "" },
     { type: "screenshot" },
   ],
 });

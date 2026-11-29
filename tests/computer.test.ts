@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  ActionRefused,
   computerTool,
   createFakeComputer,
   createFakeProvider,
@@ -246,23 +247,74 @@ describe("computer tool", () => {
     expect(last?.pending).toHaveLength(1);
     expect(last?.started).toBeUndefined();
   });
-  it("runs a batch in order, stops at the first error and ends with a screenshot", async () => {
+  it("validates a whole batch before running any of it", async () => {
     const s = setup(
       batch({
         actions: [
           { action: "type", text: "a" },
           { action: "left_click", coordinate: [5000, 1] },
-          { action: "type", text: "b" },
         ],
       }),
     );
     await s.execute();
-    expect(s.computer.actions).toEqual([{ action: "type", text: "a" }]);
+    expect(s.computer.actions).toEqual([]);
     const [result] = s.results() as [{ type: string; text?: string }[]];
     expect(result.map((part) => part.type)).toEqual(["text", "image"]);
     expect(JSON.parse(result[0]?.text ?? "")).toMatchObject({
       error: "invalid_arguments",
+      message: expect.stringContaining("actions[1]: [5000, 1]") as string,
     });
+  });
+
+  it("stops a batch at a refused action and names it", async () => {
+    const s = setup(
+      batch({
+        actions: [
+          { action: "type", text: "a" },
+          { action: "type", text: "b" },
+          { action: "type", text: "c" },
+        ],
+      }),
+    );
+    const act = s.computer.act;
+    s.computer.act = (action, signal) =>
+      action.action === "type" && action.text === "b"
+        ? Promise.reject(new ActionRefused("Not allowed"))
+        : act(action, signal);
+    await s.execute();
+    expect(s.computer.actions).toEqual([{ action: "type", text: "a" }]);
+    const [result] = s.results() as [{ type: string; text?: string }[]];
+    expect(JSON.parse(result[0]?.text ?? "")).toEqual({
+      error: "refused",
+      message: "actions[1]: Not allowed",
+    });
+  });
+
+  it("asks once per batch, and only when it changes something", async () => {
+    const asked: string[] = [];
+    const accept: Ask = (request) => {
+      asked.push(request.message);
+      return Promise.resolve({ action: "accept", content: {} });
+    };
+    const s = setup(
+      batch(
+        { actions: [] },
+        { actions: [{ action: "wait", duration: 0.01 }] },
+        {
+          actions: [
+            { action: "type", text: "a" },
+            { action: "type", text: "b" },
+          ],
+        },
+      ),
+      { mode: "ask", ask: accept },
+    );
+    await s.execute();
+    expect(asked).toHaveLength(1);
+    expect(s.computer.actions).toHaveLength(2);
+    expect(s.results().map((content) => (content as unknown[]).length)).toEqual(
+      [1, 1, 1],
+    );
   });
 
   it("reports a failing driver inside a batch", async () => {

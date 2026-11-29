@@ -1,13 +1,9 @@
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import {
-  ComputerRefused,
-  type Computer,
-  type Point,
-  type ScreenAction,
-} from "../core/computer.js";
-import { run, type Exec } from "./xdotool.js";
+import type { Computer, Point, ScreenAction } from "../core/computer.js";
+import { ActionRefused } from "../core/tool.js";
+import { clicks, parseKeys, run, type Exec } from "./shared.js";
 
 export type AppTier = "view" | "click" | "full";
 type Event =
@@ -69,67 +65,12 @@ function run(argv) {
   return "";
 }`;
 
-const modifiers: Record<string, [number, number]> = {
-  shift: [56, 0x20000],
-  ctrl: [59, 0x40000],
-  control: [59, 0x40000],
-  alt: [58, 0x80000],
-  option: [58, 0x80000],
-  super: [55, 0x100000],
-  cmd: [55, 0x100000],
-  command: [55, 0x100000],
-  meta: [55, 0x100000],
-};
-const layout = "asdfhgzxcv\0bqweryt123465=97-80]ou[ip\0lj'k;\\,/nm.\0\0`";
-const codes: Record<string, number> = {
-  return: 36,
-  enter: 36,
-  tab: 48,
-  space: 49,
-  backspace: 51,
-  escape: 53,
-  delete: 117,
-  home: 115,
-  end: 119,
-  page_up: 116,
-  page_down: 121,
-  left: 123,
-  right: 124,
-  down: 125,
-  up: 126,
-  minus: 27,
-  equal: 24,
-  comma: 43,
-  period: 47,
-  slash: 44,
-  semicolon: 41,
-  apostrophe: 39,
-  backslash: 42,
-  grave: 50,
-  bracketleft: 33,
-  bracketright: 30,
-  ...Object.fromEntries(
-    [122, 120, 99, 118, 96, 97, 98, 100, 101, 109, 103, 111].map(
-      (code, index) => [`f${String(index + 1)}`, code],
-    ),
-  ),
-};
-
 function combo(text: string) {
-  const keys = text.split("+").map((key) => key.trim().toLowerCase());
-  const flags = keys.reduce((all, key) => all | (modifiers[key]?.[1] ?? 0), 0);
-  const parsed = keys.map((key) => {
-    const code =
-      modifiers[key]?.[0] ??
-      codes[key] ??
-      (key.length === 1 && layout.includes(key)
-        ? layout.indexOf(key)
-        : undefined);
-    if (code === undefined)
-      throw new ComputerRefused(`Unknown key "${key}" in "${text}"`);
-    return code;
-  });
-  return { codes: parsed, flags };
+  const keys = parseKeys(text);
+  return {
+    codes: keys.map((key) => key.mac),
+    flags: keys.reduce((all, key) => all | key.flag, 0),
+  };
 }
 const press = (text: string, down: boolean): Event[] => {
   const { codes: keys, flags } = combo(text);
@@ -142,11 +83,9 @@ const press = (text: string, down: boolean): Event[] => {
 };
 const holdFlags = (text: string | undefined) => (text ? combo(text).flags : 0);
 const buttons = {
-  left_click: [0, 1, 2, 1],
-  right_click: [1, 3, 4, 1],
-  middle_click: [2, 25, 26, 1],
-  double_click: [0, 1, 2, 2],
-  triple_click: [0, 1, 2, 3],
+  left: [0, 1, 2],
+  right: [1, 3, 4],
+  middle: [2, 25, 26],
 } as const;
 
 export function macosComputer(options: {
@@ -179,9 +118,9 @@ export function macosComputer(options: {
   let held = false;
   const start = async (signal: AbortSignal) => {
     if (started) return;
-    started = true;
     if (options.hideOthers)
       await jxa({ op: "hide", keep: Object.keys(options.apps) }, signal);
+    started = true;
     if (options.onEscape)
       void (async () => {
         for (;;) {
@@ -197,7 +136,7 @@ export function macosComputer(options: {
   const allow = (app: string, needs: AppTier, what: string) => {
     const tier = options.apps[app];
     if (tier === "full" || (needs === "click" && tier === "click")) return;
-    throw new ComputerRefused(
+    throw new ActionRefused(
       `${app || "That part of the screen"} is not allowed for ${what}. Ask the user to allow it.`,
     );
   };
@@ -258,7 +197,8 @@ export function macosComputer(options: {
       case "middle_click":
       case "double_click":
       case "triple_click": {
-        const [button, down, up, count] = buttons[action.action];
+        const [name, count] = clicks[action.action];
+        const [button, down, up] = buttons[name];
         const flags = holdFlags(action.text);
         return [
           move(5),
@@ -356,7 +296,22 @@ export function macosComputer(options: {
         default:
           events = await mouse(action, signal);
       }
-      await jxa({ op: "events", events }, signal);
+      try {
+        await jxa({ op: "events", events }, signal);
+      } catch (error) {
+        const release: Event[] = [
+          ...(action.action === "left_click_drag"
+            ? [["mouse", 2, ...action.coordinate, 0, 1, 0] as Event]
+            : []),
+          ...("text" in action && action.text ? press(action.text, false) : []),
+        ];
+        if (release.length)
+          await jxa(
+            { op: "events", events: release },
+            AbortSignal.timeout(2000),
+          ).catch(() => undefined);
+        throw error;
+      }
     },
   };
 }

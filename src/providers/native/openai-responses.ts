@@ -8,9 +8,8 @@ import type {
   Tool,
 } from "openai/resources/responses/responses";
 import { z } from "zod";
-import { computerDenied } from "../../core/computer.js";
-import { contentText } from "../../core/content.js";
-import { uniqueSources } from "../../core/content.js";
+import { contentText, uniqueSources } from "../../core/content.js";
+import { isToolError } from "../../core/tool.js";
 import { argumentsJson, clientOptions, withTrailingImages } from "../shared.js";
 import type {
   Content,
@@ -104,7 +103,7 @@ const modifiers = (list: readonly string[] | null | undefined) => {
   const text = keys(list);
   return text ? { text } : {};
 };
-function computerActions(item: ResponseComputerToolCall) {
+function toActions(item: ResponseComputerToolCall) {
   const list = item.actions ?? (item.action ? [item.action] : []);
   return list.flatMap((action): Record<string, unknown>[] => {
     switch (action.type) {
@@ -174,10 +173,12 @@ function computerActions(item: ResponseComputerToolCall) {
             ]
           : [];
       }
-      case "keypress":
-        return [{ action: "key", text: keys(action.keys) }];
+      case "keypress": {
+        const text = keys(action.keys);
+        return text ? [{ action: "key", text }] : [];
+      }
       case "type":
-        return [{ action: "type", text: action.text }];
+        return action.text ? [{ action: "type", text: action.text }] : [];
       case "wait":
         return [{ action: "wait", duration: 1 }];
       case "screenshot":
@@ -198,7 +199,7 @@ function computerOutput(
       : parts.filter((part) => part.type === "text"),
   );
   const acknowledged =
-    image && !computerDenied(turn.content)
+    image && !isToolError(turn.content, "denied")
       ? item.pending_safety_checks
       : undefined;
   return [
@@ -320,7 +321,7 @@ function toProviderResult(
                 id: item.call_id,
                 name: computer,
                 arguments: JSON.stringify({
-                  actions: computerActions(item),
+                  actions: toActions(item),
                   ...(item.pending_safety_checks.length && {
                     confirm: item.pending_safety_checks
                       .map((check) => check.message ?? check.code ?? check.id)

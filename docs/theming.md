@@ -193,6 +193,7 @@ When you set `--yada-accent`, set `--yada-button-color` too. Dark mode's default
 | `--yada-presence`                                                                  | `#16a34a`                    | `#4ade80`                       |
 | `--yada-header-background`, `--yada-composer-background`, `--yada-card-background` | background                   | same                            |
 | `--yada-avatar-background`, `--yada-avatar-color`                                  | accent, button color         | same                            |
+| `--yada-target-color`                                                              | `#e11d48`                    | same                            |
 
 ### Radius
 

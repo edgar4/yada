@@ -98,7 +98,7 @@ describe("xdotool computer", () => {
     await s.act({ action: "key", text: "f5" });
     expect(s.acts().map((argv) => argv.slice(1))).toEqual([
       ["key", "--repeat", "1", "--", "Return"],
-      ["key", "--repeat", "1", "--", "super+Shift+Page_Down"],
+      ["key", "--repeat", "1", "--", "super+shift+Page_Down"],
       ["keydown", "Escape", "sleep", "1", "keyup", "Escape"],
       [
         "mousemove",
@@ -115,6 +115,38 @@ describe("xdotool computer", () => {
         "ctrl",
       ],
       ["key", "--repeat", "1", "--", "F5"],
+    ]);
+    expect(
+      JSON.stringify(await s.act({ action: "key", text: "hyper+x" })),
+    ).toContain('{\\"error\\":\\"refused\\",\\"message\\":\\"Unknown key');
+  });
+
+  it("releases held keys and buttons when an action fails", async () => {
+    const calls: string[][] = [];
+    const computer = xdotoolComputer({
+      exec: (argv) => {
+        calls.push([...argv]);
+        return argv[1] === "keydown" || argv[1] === "mousemove"
+          ? Promise.reject(new Error("aborted"))
+          : Promise.resolve(Buffer.from(""));
+      },
+    });
+    await expect(
+      computer.act({ action: "hold_key", text: "shift", duration: 1 }, signal),
+    ).rejects.toThrow("aborted");
+    await expect(
+      computer.act(
+        {
+          action: "left_click_drag",
+          start_coordinate: [1, 1],
+          coordinate: [2, 2],
+        },
+        signal,
+      ),
+    ).rejects.toThrow("aborted");
+    expect(calls.filter((argv) => /up$/.test(argv[1] ?? ""))).toEqual([
+      ["xdotool", "keyup", "shift"],
+      ["xdotool", "mouseup", "1"],
     ]);
   });
 
@@ -167,8 +199,12 @@ describe("startDockerComputer", () => {
       `#!/bin/sh
 echo "$@" >> "${dir}/log"
 case "$1" in
-  inspect) [ -f "${dir}/state" ] && cat "${dir}/state" && exit 0; exit 1;;
+  inspect)
+    [ -f "${dir}/state" ] && cat "${dir}/state" && exit 0
+    [ -f "${dir}/down" ] && { echo "Cannot connect to the Docker daemon" >&2; exit 1; }
+    echo "Error: No such container: run" >&2; exit 1;;
   exec)
+    [ -f "${dir}/broken" ] && { echo "broken" >&2; exit 1; }
     [ -f "${dir}/ready" ] || { touch "${dir}/ready"; echo "not yet" >&2; exit 1; }
     echo "1280 800";;
 esac
@@ -191,12 +227,33 @@ esac
     expect(await computer.size(signal)).toEqual({ width: 1280, height: 800 });
     const lines = await log();
     expect(lines.slice(0, 2)).toEqual([
-      "inspect -f {{.State.Running}} run-1",
+      "inspect --type container -f {{.State.Running}} run-1",
       "run -d --name run-1 --memory 2g yada-computer",
     ]);
     expect(lines[2]).toBe(
       "exec -e DISPLAY=:1 run-1 xdotool getdisplaygeometry",
     );
+  });
+
+  it("removes a container it created that never became ready", async () => {
+    await writeFile(join(dir, "broken"), "");
+    await expect(
+      startDockerComputer({
+        name: "run-3",
+        image: "i",
+        docker,
+        signal: AbortSignal.timeout(500),
+      }),
+    ).rejects.toThrow();
+    expect((await log()).at(-1)).toBe("rm -f run-3");
+  });
+
+  it("does not create a container when docker itself fails", async () => {
+    await writeFile(join(dir, "down"), "");
+    await expect(
+      startDockerComputer({ name: "run-4", image: "i", docker, signal }),
+    ).rejects.toThrow("Cannot connect");
+    expect(await log()).toHaveLength(1);
   });
 
   it("starts a stopped container and reuses a running one", async () => {

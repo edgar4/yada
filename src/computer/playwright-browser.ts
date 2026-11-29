@@ -1,12 +1,15 @@
-import type { Browser, BrowserTarget } from "../core/browser.js";
-import { ComputerRefused } from "../core/computer.js";
+import { randomUUID } from "node:crypto";
+import type { BrowserDriver, BrowserTarget } from "../core/browser.js";
 import type { ContentPart } from "../core/contracts.js";
+import { ActionRefused } from "../core/tool.js";
 import {
   allowedHost,
   browserKeys,
   guard,
+  holding,
   type BrowserPage,
 } from "./playwright.js";
+import { clicks, sleep } from "./shared.js";
 
 type Box = { x: number; y: number; width: number; height: number };
 type Locator = {
@@ -42,9 +45,10 @@ export type BrowserContext = {
   route: BrowserPage["route"];
 };
 
+const store = `(window.__yada || Object.defineProperty(window, "__yada", { value: { next: 0, refs: new Map(), ids: new WeakMap() } }).__yada)`;
+const element = `((ref) => { const el = ${store}.refs.get(ref)?.deref(); return el && el.isConnected ? el : null; })`;
 const readPage = `(({ filter, depth, ref }) => {
-  const html = document.documentElement;
-  let next = Number(html.dataset.yadaNext || 0);
+  const state = ${store};
   const interactive = new Set(["link", "button", "textbox", "searchbox", "checkbox", "radio", "combobox", "listbox", "option", "menuitem", "tab", "switch", "slider"]);
   const roleOf = (el) => {
     const role = el.getAttribute("role");
@@ -79,30 +83,27 @@ const readPage = `(({ filter, depth, ref }) => {
     if (depth && level > depth) return;
     const role = roleOf(el);
     if (role && visible(el) && (filter !== "interactive" || interactive.has(role))) {
-      if (!el.dataset.yadaRef) el.dataset.yadaRef = "ref_" + ++next;
-      lines.push("  ".repeat(level) + role + ' "' + nameOf(el) + '" [' + el.dataset.yadaRef + "]");
+      let id = state.ids.get(el);
+      if (!id) {
+        id = "ref_" + ++state.next;
+        state.ids.set(el, id);
+        state.refs.set(id, new WeakRef(el));
+      }
+      lines.push("  ".repeat(level) + role + ' "' + nameOf(el) + '" [' + id + "]");
     } else if (!role && filter !== "interactive" && visible(el)) {
       const own = [...el.childNodes].filter((node) => node.nodeType === 3).map((node) => node.textContent).join(" ").replace(/\\s+/g, " ").trim();
       if (own) lines.push("  ".repeat(level) + 'text "' + own.slice(0, 200) + '"');
     }
     for (const child of el.children) walk(child, level + (role ? 1 : 0));
   };
-  const root = ref ? document.querySelector('[data-yada-ref="' + ref + '"]') : document.body;
+  const root = ref ? ${element}(ref) : document.body;
   if (!root) return null;
   walk(root, 0);
-  html.dataset.yadaNext = String(next);
   return lines.join("\\n").slice(0, 50000);
 })`;
 
-const pointerButtons = {
-  left_click: ["left", 1],
-  right_click: ["right", 1],
-  middle_click: ["middle", 1],
-  double_click: ["left", 2],
-  triple_click: ["left", 3],
-} as const;
 const text = (value: string): ContentPart => ({ type: "text", text: value });
-const refused = (message: string) => new ComputerRefused(`Error: ${message}`);
+const refused = (message: string) => new ActionRefused(message);
 const stale = (ref: string) =>
   refused(
     `${ref} is stale or not found on the current page. Re-read the page to get fresh references.`,
@@ -111,7 +112,7 @@ const stale = (ref: string) =>
 export async function playwrightBrowser(options: {
   context: BrowserContext;
   allowedDomains?: readonly string[];
-}): Promise<Browser> {
+}): Promise<BrowserDriver> {
   const { context, allowedDomains } = options;
   if (allowedDomains) await context.route("**/*", guard(allowedDomains));
   const tabs = new Map<string, BrowserTab>();
@@ -156,45 +157,33 @@ export async function playwrightBrowser(options: {
       throw refused(`${id ?? active} is not an open tab.`);
     return tab;
   };
+  const stay = async (tab: BrowserTab) => {
+    const url = tab.url();
+    if (!allowedDomains || allowedHost(url, allowedDomains)) return;
+    await tab.goto("about:blank");
+    throw refused(
+      `Navigation refused. ${URL.canParse(url) ? new URL(url).hostname : url} is not an allowed domain.`,
+    );
+  };
   const locate = async (tab: BrowserTab, ref: string) => {
     if (!/^ref_\d+$/.test(ref)) throw stale(ref);
-    const locator = tab.locator(`[data-yada-ref="${ref}"]`);
-    if (!(await locator.count())) throw stale(ref);
-    return locator;
+    const nonce = randomUUID();
+    const selector = `[data-yada-target="${nonce}"]`;
+    const found = await tab.evaluate(
+      `((el) => { if (!el) return false; el.setAttribute("data-yada-target", "${nonce}"); return true; })(${element}(${JSON.stringify(ref)}))`,
+    );
+    const locator = tab.locator(selector);
+    if (found !== true || (await locator.count()) !== 1) throw stale(ref);
+    return { locator, selector };
   };
   const point = async (tab: BrowserTab, target: BrowserTarget) => {
     if (target.type === "coordinate") return [target.x, target.y] as const;
-    const locator = await locate(tab, target.ref);
+    const { locator } = await locate(tab, target.ref);
     await locator.scrollIntoViewIfNeeded();
     const box = await locator.boundingBox();
     if (!box) throw stale(target.ref);
     return [box.x + box.width / 2, box.y + box.height / 2] as const;
   };
-  const holding = async (
-    tab: BrowserTab,
-    keys: string | undefined,
-    act: () => Promise<void>,
-  ) => {
-    const held = keys ? browserKeys(keys).split("+") : [];
-    for (const key of held) await tab.keyboard.down(key);
-    try {
-      await act();
-    } finally {
-      for (const key of held.reverse()) await tab.keyboard.up(key);
-    }
-  };
-  const sleep = (seconds: number, signal: AbortSignal) =>
-    new Promise<void>((resolve, reject) => {
-      const timer = setTimeout(resolve, seconds * 1000);
-      signal.addEventListener(
-        "abort",
-        () => {
-          clearTimeout(timer);
-          reject(signal.reason as Error);
-        },
-        { once: true },
-      );
-    });
   const image = (data: Buffer): ContentPart => ({
     type: "image",
     mimeType: "image/png",
@@ -208,20 +197,30 @@ export async function playwrightBrowser(options: {
       ref?: string | undefined;
     },
   ) => {
+    if (args.ref !== undefined && !/^ref_\d+$/.test(args.ref))
+      throw stale(args.ref);
     const result = await tab.evaluate(`${readPage}(${JSON.stringify(args)})`);
     if (typeof result !== "string") throw stale(args.ref ?? "");
     return result;
   };
   return {
     run: async (action, signal) => {
+      if (action.action === "new_tab") {
+        active = register(await context.newPage());
+        return [await state()];
+      }
+      if (action.action === "list_tabs") return [await state()];
       const tab = await tabOf(action.tab_id);
+      await stay(tab);
       const done = async (message: string) =>
         changes.length ? [text(message), await state()] : [text(message)];
       switch (action.action) {
         case "navigate": {
-          const url = /^[a-z][a-z\d+.-]*:/i.test(action.url)
+          const url = /^([a-z][a-z\d+.-]*:\/\/|about:)/i.test(action.url)
             ? action.url
             : `https://${action.url}`;
+          if (!URL.canParse(url))
+            throw refused(`Navigation refused. ${action.url} is not a URL.`);
           if (!/^https?:$/.test(new URL(url).protocol))
             throw refused(
               "Navigation refused. Only http and https URLs are allowed.",
@@ -231,6 +230,7 @@ export async function playwrightBrowser(options: {
               `Navigation refused. ${new URL(url).hostname} is not an allowed domain.`,
             );
           await tab.goto(url);
+          await stay(tab);
           return [text(`Navigated to ${tab.url()}`), await state()];
         }
         case "screenshot":
@@ -252,9 +252,9 @@ export async function playwrightBrowser(options: {
         case "middle_click":
         case "double_click":
         case "triple_click": {
-          const [button, clickCount] = pointerButtons[action.action];
+          const [button, clickCount] = clicks[action.action];
           const [x, y] = await point(tab, action.target);
-          await holding(tab, action.modifiers, () =>
+          await holding(tab.keyboard, action.modifiers, () =>
             tab.mouse.click(x, y, { button, clickCount }),
           );
           return done("Clicked");
@@ -295,7 +295,9 @@ export async function playwrightBrowser(options: {
           return done("Scrolled");
         }
         case "scroll_to":
-          await (await locate(tab, action.target.ref)).scrollIntoViewIfNeeded();
+          await (
+            await locate(tab, action.target.ref)
+          ).locator.scrollIntoViewIfNeeded();
           return done("Scrolled");
         case "type":
           await tab.keyboard.type(action.text);
@@ -305,7 +307,9 @@ export async function playwrightBrowser(options: {
             await tab.keyboard.press(browserKeys(action.text));
           return done("Pressed");
         case "hold_key":
-          await holding(tab, action.text, () => sleep(action.duration, signal));
+          await holding(tab.keyboard, action.text, () =>
+            sleep(action.duration, signal),
+          );
           return done("Held");
         case "wait":
           await sleep(action.duration, signal);
@@ -332,9 +336,9 @@ export async function playwrightBrowser(options: {
             ),
           ];
         case "form_input": {
-          const locator = await locate(tab, action.target.ref);
+          const { locator, selector } = await locate(tab, action.target.ref);
           const kind = await tab.evaluate(
-            `(el => el.tagName === "SELECT" ? "select" : ["checkbox", "radio"].includes(el.type) ? "check" : "fill")(document.querySelector('[data-yada-ref="${action.target.ref}"]'))`,
+            `(el => el.tagName === "SELECT" ? "select" : ["checkbox", "radio"].includes(el.type) ? "check" : "fill")(document.querySelector(${JSON.stringify(selector)}))`,
           );
           if (kind === "select")
             await locator.selectOption(String(action.value));
@@ -343,11 +347,6 @@ export async function playwrightBrowser(options: {
           else await locator.fill(String(action.value));
           return done("Set");
         }
-        case "new_tab":
-          active = register(await context.newPage());
-          return [await state()];
-        case "list_tabs":
-          return [await state()];
         case "switch_tab":
           await tab.bringToFront();
           active = action.tab_id;

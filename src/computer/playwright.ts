@@ -1,4 +1,5 @@
 import type { Computer, Point } from "../core/computer.js";
+import { clicks, parseKeys, sleep } from "./shared.js";
 
 type Button = "left" | "right" | "middle";
 export type BrowserPage = {
@@ -33,53 +34,34 @@ export type BrowserPage = {
   ): Promise<unknown>;
 };
 
-const names: Record<string, string> = {
-  ctrl: "Control",
-  control: "Control",
-  alt: "Alt",
-  option: "Alt",
-  shift: "Shift",
-  cmd: "Meta",
-  command: "Meta",
-  super: "Meta",
-  meta: "Meta",
-  win: "Meta",
-  return: "Enter",
-  enter: "Enter",
-  esc: "Escape",
-  escape: "Escape",
-  tab: "Tab",
-  space: "Space",
-  backspace: "Backspace",
-  delete: "Delete",
-  insert: "Insert",
-  home: "Home",
-  end: "End",
-  pageup: "PageUp",
-  page_up: "PageUp",
-  pagedown: "PageDown",
-  page_down: "PageDown",
-  up: "ArrowUp",
-  down: "ArrowDown",
-  left: "ArrowLeft",
-  right: "ArrowRight",
-};
-const keyName = (key: string) =>
-  names[key.toLowerCase()] ??
-  (/^f\d{1,2}$/i.test(key) ? key.toUpperCase() : key);
 export const browserKeys = (combo: string) =>
-  combo
-    .split("+")
-    .map((key) => keyName(key.trim()))
+  parseKeys(combo)
+    .map((key) => key.playwright)
     .join("+");
+export async function holding(
+  keyboard: BrowserPage["keyboard"],
+  keys: string | undefined,
+  act: () => Promise<void>,
+) {
+  const held = keys ? browserKeys(keys).split("+") : [];
+  for (const key of held) await keyboard.down(key);
+  try {
+    await act();
+  } finally {
+    for (const key of held.reverse()) await keyboard.up(key);
+  }
+}
 
 export const allowedHost = (url: string, domains: readonly string[]) => {
+  if (!URL.canParse(url)) return false;
   const { protocol, hostname } = new URL(url);
+  if (protocol === "about:") return true;
   return (
-    !["http:", "https:"].includes(protocol) ||
-    domains.some(
-      (domain) => hostname === domain || hostname.endsWith(`.${domain}`),
-    )
+    ["http:", "https:"].includes(protocol) &&
+    domains.some((entry) => {
+      const domain = entry.toLowerCase();
+      return hostname === domain || hostname.endsWith(`.${domain}`);
+    })
   );
 };
 export const guard =
@@ -101,30 +83,11 @@ export async function playwrightComputer(options: {
     cursor = point;
     await page.mouse.move(...point);
   };
-  const holding = async (
-    keys: string | undefined,
-    act: () => Promise<void>,
-  ) => {
-    const held = keys ? browserKeys(keys).split("+") : [];
-    for (const key of held) await page.keyboard.down(key);
-    try {
-      await act();
-    } finally {
-      for (const key of held.reverse()) await page.keyboard.up(key);
-    }
-  };
   const viewport = () => {
     const size = page.viewportSize();
     if (!size) throw new Error("The page needs a fixed viewport");
     return size;
   };
-  const clicks = {
-    left_click: ["left", 1],
-    right_click: ["right", 1],
-    middle_click: ["middle", 1],
-    double_click: ["left", 2],
-    triple_click: ["left", 3],
-  } as const;
   return {
     size: () => Promise.resolve(viewport()),
     screenshot: async (size) => {
@@ -141,7 +104,7 @@ export async function playwrightComputer(options: {
       };
     },
     cursorPosition: () => Promise.resolve(cursor),
-    act: async (action) => {
+    act: async (action, signal) => {
       switch (action.action) {
         case "left_click":
         case "right_click":
@@ -150,7 +113,7 @@ export async function playwrightComputer(options: {
         case "triple_click": {
           const [button, clickCount] = clicks[action.action];
           await move(action.coordinate);
-          await holding(action.text, () =>
+          await holding(page.keyboard, action.text, () =>
             page.mouse.click(...cursor, { button, clickCount }),
           );
           return;
@@ -182,7 +145,9 @@ export async function playwrightComputer(options: {
               right: [step, 0],
             } as const
           )[action.scroll_direction];
-          await holding(action.text, () => page.mouse.wheel(dx, dy));
+          await holding(page.keyboard, action.text, () =>
+            page.mouse.wheel(dx, dy),
+          );
           return;
         }
         case "type":
@@ -193,12 +158,8 @@ export async function playwrightComputer(options: {
             await page.keyboard.press(browserKeys(action.text));
           return;
         case "hold_key":
-          await holding(
-            action.text,
-            () =>
-              new Promise((resolve) =>
-                setTimeout(resolve, action.duration * 1000),
-              ),
+          await holding(page.keyboard, action.text, () =>
+            sleep(action.duration, signal),
           );
           return;
       }
