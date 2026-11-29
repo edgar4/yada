@@ -41,6 +41,17 @@ export const clicks = {
   triple_click: ["left", 3],
 } as const;
 
+export const scrollDelta = (
+  direction: "up" | "down" | "left" | "right",
+  step: number,
+) =>
+  ({
+    up: [0, -step],
+    down: [0, step],
+    left: [-step, 0],
+    right: [step, 0],
+  })[direction] as [number, number];
+
 export type Key = Readonly<{
   playwright: string;
   xdotool: string;
@@ -70,6 +81,7 @@ const named: [string, string, string, number, number?][] = [
   ["right", "ArrowRight", "Right", 124],
   ["minus -", "-", "minus", 27],
   ["equal =", "=", "equal", 24],
+  ["plus", "+", "plus", 24, 0x20000],
   ["comma ,", ",", "comma", 43],
   ["period .", ".", "period", 47],
   ["slash /", "/", "slash", 44],

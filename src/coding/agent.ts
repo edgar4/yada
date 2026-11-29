@@ -235,6 +235,7 @@ export async function createCodingAgent(options: {
       return extra;
     },
     set tools(next: readonly Tool[]) {
+      for (const tool of extra) allowed.delete(tool.spec.name);
       extra = next;
     },
     get provider() {

@@ -379,6 +379,7 @@ export function createWorker(options: {
         summary,
       );
       adapters.delete(adapterKey);
+      options.screens?.delete(busKey);
       await traceFinished(
         final.status,
         final.status === "failed" ? final.code : undefined,
@@ -403,6 +404,7 @@ export function createWorker(options: {
           lease ? owned() : undefined,
         );
         adapters.delete(adapterKey);
+        options.screens?.delete(busKey);
       } else
         await options.storage.jobs.retry(
           identity,
@@ -591,10 +593,7 @@ export function createWorker(options: {
       });
       await recording;
       if ("approvalId" in result) await traceFinished(result.status);
-      else {
-        options.screens?.delete(busKey);
-        await finalize(result);
-      }
+      else await finalize(result);
     } catch (error) {
       await handleFailure(error);
     }

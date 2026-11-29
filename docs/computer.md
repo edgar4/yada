@@ -50,7 +50,7 @@ In `ask` mode each mutating action asks through the run's elicitation channel, t
 | `computerTool`, as a batch | `Allow the computer actions [...]?` |
 | `browserTool`              | `Allow the browser action {...}?`   |
 
-Under the worker the run suspends with `awaiting_approval` and continues once the user answers; a plain `run()` needs an `executeWrite` with an `ask`. Errors reach the model as JSON with an `error` code: `denied` when the user declines or the run cannot ask, `refused` when the driver refuses the action (an app without permission, an unknown key, a blocked domain), and `invalid_arguments` for a bad call. In each case nothing is performed.
+Under the worker the run suspends with `awaiting_approval` and continues once the user answers; a plain `run()` needs an `executeWrite` with an `ask`. Errors reach the model as JSON with an `error` code: `denied` when the user declines or the run cannot ask, `refused` when the driver refuses the action (an app without permission, an unknown key, a blocked domain), and `invalid_arguments` for a bad call. A `denied` or `invalid_arguments` error performs nothing; in a batch, a later error leaves the earlier actions done.
 
 ## Actions
 
@@ -73,7 +73,7 @@ The model calls one tool, `computer` by default, with an `action` and its fields
 
 `screenshot` and `zoom` return an image; `cursor_position` returns `[x, y]`; every other action returns `OK`, so the model takes a screenshot to see the result. `zoom` and `cursor_position` are offered only when the driver implements them.
 
-Every driver accepts the same key names, case-insensitive and joined with `+`: modifiers (`ctrl`, `alt` or `option`, `shift`, `cmd`, `super` or `meta`), `Enter` or `Return`, `Escape`, `BackSpace`, `Delete`, `Tab`, `space`, `Insert`, `Home`, `End`, `PageUp`, `PageDown`, the arrows `Up`, `Down`, `Left` and `Right`, `F1` to `F12`, letters, digits, and punctuation by character or xdotool name (`minus`, `slash`). Any other key returns a `refused` error.
+Every driver accepts the same key names, case-insensitive and joined with `+`: modifiers (`ctrl`, `alt` or `option`, `shift`, `cmd`, `super` or `meta`), `Enter` or `Return`, `Escape`, `BackSpace`, `Delete`, `Tab`, `space`, `Insert`, `Home`, `End`, `PageUp`, `PageDown`, the arrows `Up`, `Down`, `Left` and `Right`, `F1` to `F12`, letters, digits, punctuation by character or xdotool name (`minus`, `slash`), and `plus` for `+`. Any other key returns a `refused` error.
 
 ## Providers
 
@@ -138,9 +138,9 @@ const browser = await playwrightBrowser({
 const tool = browserTool({ browser, authorize, mode: "ask" });
 ```
 
-- Modes work as for `computerTool`: `observe` offers `screenshot`, `zoom`, `wait`, `read_page`, `find`, `get_page_text` and `list_tabs`; `ask` asks before every other member with `Allow the browser action {...}?`.
+- `wait` and `hold_key` take up to 30 seconds. Modes work as for `computerTool`: `observe` offers `screenshot`, `zoom`, `wait`, `read_page`, `find`, `get_page_text` and `list_tabs`; `ask` asks before every other member with `Allow the browser action {...}?`.
 - `navigate` accepts only `http` and `https` URLs (a URL without a scheme, such as `localhost:3000`, gets `https://`) and, with `allowedDomains`, only those hosts. Navigations started by the page are blocked the same way, and a tab that a redirect takes to another host is reset to `about:blank` with a `refused` error. A stale ref and other driver errors are `refused` errors too.
-- Refs live in the page's memory, not in its markup, so the page cannot redirect a ref to another element by editing attributes. Page text that starts like a `browser_state` block is prefixed with a space, so a page cannot forge tab state.
+- Refs live in the page's memory, not in its markup, so editing attributes cannot point a ref at another element. A page's own scripts can still rearrange it, so treat refs like coordinates: check the result. Page text that starts like a `browser_state` block is prefixed with a space, so a page cannot forge tab state.
 - With Claude 5 models and Claude Opus 4.8, the adapter sends Anthropic's native `browser_toolset_20260801`, maps each member call back to your tool and returns tab changes as `browser_state` blocks. Other providers get the portable function tool. Script, upload, console and network members are not offered.
 - Screenshots are not resized: keep the viewport's long edge at most 1,280 pixels.
 

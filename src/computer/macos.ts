@@ -15,7 +15,7 @@ type Event =
 const script = `ObjC.import("Cocoa");
 function run(argv) {
   const c = JSON.parse(argv[0]);
-  const screen = $.NSScreen.mainScreen.frame.size;
+  const screen = $.NSScreen.screens.objectAtIndex(0).frame.size;
   if (c.op === "size") return JSON.stringify([screen.width, screen.height]);
   if (c.op === "cursor") {
     const m = $.NSEvent.mouseLocation;

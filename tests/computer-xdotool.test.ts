@@ -96,6 +96,7 @@ describe("xdotool computer", () => {
     await s.act({ action: "hold_key", text: "esc", duration: 1 });
     await s.act({ action: "left_click", coordinate: [1, 1], text: "control" });
     await s.act({ action: "key", text: "f5" });
+    await s.act({ action: "key", text: "ctrl+plus" });
     expect(s.acts().map((argv) => argv.slice(1))).toEqual([
       ["key", "--repeat", "1", "--", "Return"],
       ["key", "--repeat", "1", "--", "super+shift+Page_Down"],
@@ -115,6 +116,7 @@ describe("xdotool computer", () => {
         "ctrl",
       ],
       ["key", "--repeat", "1", "--", "F5"],
+      ["key", "--repeat", "1", "--", "ctrl+plus"],
     ]);
     expect(
       JSON.stringify(await s.act({ action: "key", text: "hyper+x" })),
@@ -242,7 +244,7 @@ esac
         name: "run-3",
         image: "i",
         docker,
-        signal: AbortSignal.timeout(500),
+        signal: AbortSignal.timeout(1500),
       }),
     ).rejects.toThrow();
     expect((await log()).at(-1)).toBe("rm -f run-3");

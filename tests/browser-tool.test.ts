@@ -470,6 +470,13 @@ describe("playwrightBrowser", { timeout: 30_000 }, () => {
       "is not a URL",
     );
     await expect(
+      run({ action: "zoom", region: [10, 10, 10, 20] }),
+    ).rejects.toThrow("x1 > x0");
+    await run({ action: "new_tab" });
+    await run({ action: "switch_tab", tab_id: "tab-2" });
+    await (context.pages().at(-1) as typeof page).close();
+    expect(await run({ action: "screenshot" })).toHaveLength(1);
+    await expect(
       run({ action: "navigate", url: `${origin}/redirect` }),
     ).rejects.toThrow("localhost is not an allowed domain");
     expect(page.url()).toBe("about:blank");

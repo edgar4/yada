@@ -71,16 +71,18 @@ export async function startComputer(
     const browser = await chromium.launch({
       headless: options.headless ?? false,
     });
-    const context = await browser.newContext({ viewport });
+    let driver;
+    try {
+      driver = await playwrightBrowser({
+        context: await browser.newContext({ viewport }),
+      });
+    } catch (error) {
+      await browser.close();
+      throw error;
+    }
     return {
       kind,
-      tools: [
-        browserTool({
-          browser: await playwrightBrowser({ context }),
-          authorize: allow,
-          mode: "ask",
-        }),
-      ],
+      tools: [browserTool({ browser: driver, authorize: allow, mode: "ask" })],
       note: "Opened a Chromium window for the browser tool.",
       close: () => browser.close(),
     };

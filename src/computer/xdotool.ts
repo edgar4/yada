@@ -188,19 +188,19 @@ export async function startDockerComputer(options: {
       throw error;
     },
   );
-  if (running === undefined)
-    await run(
-      docker,
-      ["run", "-d", "--name", name, ...(options.args ?? []), options.image],
-      signal,
-    );
-  else if (running !== "true") await run(docker, ["start", name], signal);
   const computer = dockerComputer({
     container: name,
     docker,
     ...(options.display ? { display: options.display } : {}),
   });
   try {
+    if (running === undefined)
+      await run(
+        docker,
+        ["run", "-d", "--name", name, ...(options.args ?? []), options.image],
+        signal,
+      );
+    else if (running !== "true") await run(docker, ["start", name], signal);
     for (let attempt = 1; ; attempt++)
       try {
         await computer.size(signal);
