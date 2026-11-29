@@ -1,5 +1,5 @@
 import type { Computer, Point } from "../core/computer.js";
-import { clicks, parseKeys, sleep } from "./shared.js";
+import { clicks, parseKeys, scrollDelta, sleep } from "./shared.js";
 
 type Button = "left" | "right" | "middle";
 export type BrowserPage = {
@@ -43,12 +43,15 @@ export async function holding(
   keys: string | undefined,
   act: () => Promise<void>,
 ) {
-  const held = keys ? browserKeys(keys).split("+") : [];
-  for (const key of held) await keyboard.down(key);
+  const pressed: string[] = [];
   try {
+    for (const key of keys ? browserKeys(keys).split("+") : []) {
+      await keyboard.down(key);
+      pressed.unshift(key);
+    }
     await act();
   } finally {
-    for (const key of held.reverse()) await keyboard.up(key);
+    for (const key of pressed) await keyboard.up(key);
   }
 }
 
@@ -60,7 +63,10 @@ export const allowedHost = (url: string, domains: readonly string[]) => {
     ["http:", "https:"].includes(protocol) &&
     domains.some((entry) => {
       const domain = entry.toLowerCase();
-      return hostname === domain || hostname.endsWith(`.${domain}`);
+      return (
+        domain !== "" &&
+        (hostname === domain || hostname.endsWith(`.${domain}`))
+      );
     })
   );
 };
@@ -136,15 +142,10 @@ export async function playwrightComputer(options: {
           return;
         case "scroll": {
           await move(action.coordinate);
-          const step = action.scroll_amount * 100;
-          const [dx, dy] = (
-            {
-              up: [0, -step],
-              down: [0, step],
-              left: [-step, 0],
-              right: [step, 0],
-            } as const
-          )[action.scroll_direction];
+          const [dx, dy] = scrollDelta(
+            action.scroll_direction,
+            action.scroll_amount * 100,
+          );
           await holding(page.keyboard, action.text, () =>
             page.mouse.wheel(dx, dy),
           );

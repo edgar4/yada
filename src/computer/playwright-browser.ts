@@ -9,7 +9,7 @@ import {
   holding,
   type BrowserPage,
 } from "./playwright.js";
-import { clicks, sleep } from "./shared.js";
+import { clicks, scrollDelta, sleep } from "./shared.js";
 
 type Box = { x: number; y: number; width: number; height: number };
 type Locator = {
@@ -130,9 +130,12 @@ export async function playwrightBrowser(options: {
   for (const page of context.pages()) active = register(page);
   changes.length = 0;
   context.on("page", register);
-  const state = async (): Promise<ContentPart> => {
+  const prune = () => {
     for (const [id, tab] of tabs) if (tab.isClosed()) tabs.delete(id);
     if (!tabs.has(active)) active = [...tabs.keys()].at(-1) ?? "";
+  };
+  const state = async (): Promise<ContentPart> => {
+    prune();
     const list = await Promise.all(
       [...tabs].map(async ([id, tab]) => ({
         tab_id: id,
@@ -150,8 +153,8 @@ export async function playwrightBrowser(options: {
     );
   };
   const tabOf = async (id?: string) => {
-    if (!tabs.has(active))
-      active = [...tabs.keys()].at(-1) ?? register(await context.newPage());
+    prune();
+    if (!active) active = register(await context.newPage());
     const tab = tabs.get(id ?? active);
     if (!tab || tab.isClosed())
       throw refused(`${id ?? active} is not an open tab.`);
@@ -237,6 +240,8 @@ export async function playwrightBrowser(options: {
           return [image(await tab.screenshot({ type: "png", scale: "css" }))];
         case "zoom": {
           const [x0, y0, x1, y1] = action.region;
+          if (x1 <= x0 || y1 <= y0)
+            throw refused("The zoom region needs x1 > x0 and y1 > y0.");
           return [
             image(
               await tab.screenshot({
@@ -282,15 +287,10 @@ export async function playwrightBrowser(options: {
         case "scroll": {
           if (action.target)
             await tab.mouse.move(...(await point(tab, action.target)));
-          const step = (action.scroll_amount ?? 3) * 100;
-          const [dx, dy] = (
-            {
-              up: [0, -step],
-              down: [0, step],
-              left: [-step, 0],
-              right: [step, 0],
-            } as const
-          )[action.scroll_direction];
+          const [dx, dy] = scrollDelta(
+            action.scroll_direction,
+            (action.scroll_amount ?? 3) * 100,
+          );
           await tab.mouse.wheel(dx, dy);
           return done("Scrolled");
         }

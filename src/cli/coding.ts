@@ -195,6 +195,8 @@ export async function startCoding(argv: readonly string[]) {
     await chat(agent, out, handlers, prompt);
     return 0;
   } finally {
-    await handlers.computer();
+    await handlers.computer().catch((error: unknown) => {
+      console.error(error instanceof Error ? error.message : String(error));
+    });
   }
 }

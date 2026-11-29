@@ -196,7 +196,7 @@ export function computerTool(options: {
             parsed.some((action) => !observing.has(action.action)));
         const refused = asking
           ? await approve(
-              `Allow the computer actions ${JSON.stringify(list)}?${confirm ? ` ${confirm}` : ""}`,
+              `Allow the computer actions ${JSON.stringify(list)}?${confirm ? ` ${JSON.stringify(confirm.slice(0, 500))}` : ""}`,
               run,
             )
           : undefined;

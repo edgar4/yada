@@ -58,6 +58,9 @@ it("asks before computer actions according to the permission mode", async () => 
   });
   expect(s.computer.actions).toHaveLength(2);
   expect(s.requests[0]?.system).toContain("untrusted");
+  s.agent.tools = [...s.agent.tools];
+  await s.send();
+  expect(s.approve).toHaveBeenCalledTimes(2);
 
   const declined = await agentWith("no");
   await declined.send();

@@ -9,13 +9,13 @@ import type { Ask } from "../src/index.js";
 import { responsesReply, stubFetch } from "./helpers/http.js";
 afterEach(() => vi.unstubAllGlobals());
 
-const computerCall = (checks: object[] = []) => ({
+const computerCall = (checks: object[] = [], actions?: object[]) => ({
   type: "computer_call",
   id: "cu_1",
   call_id: "call_1",
   status: "completed",
   pending_safety_checks: checks,
-  actions: [
+  actions: actions ?? [
     { type: "click", button: "left", x: 10.4, y: 20, keys: ["SHIFT"] },
     { type: "click", button: "wheel", x: 1, y: 2 },
     { type: "click", button: "back", x: 0, y: 0 },
@@ -54,10 +54,11 @@ function setup(
   checks: object[] = [],
   ask?: Ask,
   mode: "auto" | "ask" = "auto",
+  actions?: object[],
 ) {
   const calls = stubFetch((n) =>
     n === 1
-      ? responsesReply([computerCall(checks)])
+      ? responsesReply([computerCall(checks, actions)])
       : responsesReply([message]),
   );
   const computer = createFakeComputer();
@@ -167,6 +168,17 @@ describe("openai computer tool", () => {
     expect(JSON.parse(input[3]?.content as string)).toMatchObject({
       error: "denied",
     });
+  });
+
+  it("does not acknowledge safety checks of a batch that never reached approval", async () => {
+    const ask = vi.fn<Ask>();
+    const s = setup("gpt-6-astra", [{ id: "sc1" }], ask, "auto", [
+      { type: "click", button: "left", x: 5000, y: 1 },
+    ]);
+    await s.execute();
+    expect(ask).not.toHaveBeenCalled();
+    const input = s.calls[1]?.body["input"] as Input;
+    expect(input[2]).not.toHaveProperty("acknowledged_safety_checks");
   });
 
   it("asks once for the whole batch in ask mode", async () => {

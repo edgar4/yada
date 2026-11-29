@@ -199,7 +199,10 @@ function computerOutput(
       : parts.filter((part) => part.type === "text"),
   );
   const acknowledged =
-    image && !isToolError(turn.content, "denied")
+    image &&
+    !["denied", "invalid_arguments", "tool_failed"].some((code) =>
+      isToolError(turn.content, code),
+    )
       ? item.pending_safety_checks
       : undefined;
   return [
