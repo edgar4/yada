@@ -1,5 +1,8 @@
 # Yada
 
+[![npm](https://img.shields.io/npm/v/@edgaralochi/yada.svg)](https://www.npmjs.com/package/@edgaralochi/yada)
+[![check](https://github.com/edgar4/yada/actions/workflows/check.yml/badge.svg)](https://github.com/edgar4/yada/actions/workflows/check.yml)
+
 An AI agent harness for TypeScript backends. Bring any model, any MCP server and Agent Skills from Claude, Codex or Cursor; Yada runs the tool loop, asks before it acts, and picks up where it left off after a restart.
 
 - **Any model:** Anthropic and OpenAI on their official SDKs, Gemini, DeepSeek, Ollama, llama.cpp or any OpenAI-compatible endpoint.
