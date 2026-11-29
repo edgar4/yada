@@ -89,6 +89,35 @@ describe("xdotool computer", () => {
     ]);
   });
 
+  it("maps common key names to xdotool keysyms", async () => {
+    const s = fake();
+    await s.act({ action: "key", text: "enter" });
+    await s.act({ action: "key", text: "cmd+Shift+page_down" });
+    await s.act({ action: "hold_key", text: "esc", duration: 1 });
+    await s.act({ action: "left_click", coordinate: [1, 1], text: "control" });
+    await s.act({ action: "key", text: "f5" });
+    expect(s.acts().map((argv) => argv.slice(1))).toEqual([
+      ["key", "--repeat", "1", "--", "Return"],
+      ["key", "--repeat", "1", "--", "super+Shift+Page_Down"],
+      ["keydown", "Escape", "sleep", "1", "keyup", "Escape"],
+      [
+        "mousemove",
+        "--sync",
+        "2",
+        "2",
+        "keydown",
+        "ctrl",
+        "click",
+        "--repeat",
+        "1",
+        "1",
+        "keyup",
+        "ctrl",
+      ],
+      ["key", "--repeat", "1", "--", "F5"],
+    ]);
+  });
+
   it("captures scaled screenshots, zooms and reads the cursor", async () => {
     const s = fake();
     expect(await s.act({ action: "screenshot" })).toEqual([

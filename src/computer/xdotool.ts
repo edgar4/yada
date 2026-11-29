@@ -37,12 +37,49 @@ const buttons = {
   triple_click: [1, 3],
 } as const;
 const wheel = { up: 4, down: 5, left: 6, right: 7 } as const;
+const names: Record<string, string> = {
+  enter: "Return",
+  return: "Return",
+  esc: "Escape",
+  escape: "Escape",
+  backspace: "BackSpace",
+  delete: "Delete",
+  del: "Delete",
+  tab: "Tab",
+  space: "space",
+  insert: "Insert",
+  home: "Home",
+  end: "End",
+  pageup: "Page_Up",
+  page_up: "Page_Up",
+  pagedown: "Page_Down",
+  page_down: "Page_Down",
+  up: "Up",
+  down: "Down",
+  left: "Left",
+  right: "Right",
+  cmd: "super",
+  command: "super",
+  meta: "super",
+  win: "super",
+  option: "alt",
+  control: "ctrl",
+};
+const keys = (combo: string) =>
+  combo
+    .split("+")
+    .map((key) =>
+      /^f\d{1,2}$/i.test(key.trim())
+        ? key.trim().toUpperCase()
+        : (names[key.trim().toLowerCase()] ?? key.trim()),
+    )
+    .join("+");
 
 function xdotool(action: ScreenAction): string[] {
   const move = (point: readonly [number, number] | undefined) =>
     point ? ["mousemove", "--sync", String(point[0]), String(point[1])] : [];
-  const hold = (keys: string | undefined, inner: string[]) =>
-    keys ? ["keydown", keys, ...inner, "keyup", keys] : inner;
+  const hold = (held: string | undefined, inner: string[]) =>
+    held ? ["keydown", keys(held), ...inner, "keyup", keys(held)] : inner;
   const click = (button: number, repeat: number) => [
     "click",
     "--repeat",
@@ -87,15 +124,21 @@ function xdotool(action: ScreenAction): string[] {
     case "type":
       return ["type", "--delay", "12", "--", action.text];
     case "key":
-      return ["key", "--repeat", String(action.repeat ?? 1), "--", action.text];
+      return [
+        "key",
+        "--repeat",
+        String(action.repeat ?? 1),
+        "--",
+        keys(action.text),
+      ];
     case "hold_key":
       return [
         "keydown",
-        action.text,
+        keys(action.text),
         "sleep",
         String(action.duration),
         "keyup",
-        action.text,
+        keys(action.text),
       ];
   }
 }
