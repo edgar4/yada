@@ -106,6 +106,51 @@ const tool = computerTool({ computer, authorize, mode: "ask" });
 
 `examples/computer.ts` fills in a form on a local page with your configured provider: `node --env-file=.env --import tsx examples/computer.ts`.
 
+## Desktop sandbox
+
+`deploy/computer/Dockerfile` builds a Debian desktop (Xvfb, Openbox, Firefox) that `dockerComputer` drives with xdotool through `docker exec`:
+
+```sh
+docker build -t yada-computer deploy/computer
+```
+
+The screen is 1280×800 by default (`-e WIDTH=… -e HEIGHT=…`) and Firefox opens `START_URL`. Port 6080 serves noVNC without a password, so publish it only on localhost (`-p 127.0.0.1:6080:6080`) and open `http://127.0.0.1:6080/vnc.html` to watch or take over.
+
+In the worker, give each run its own container. Profile `tools` can be a function that runs whenever the worker picks the run up, so a run that resumes after an approval reattaches to its container by name:
+
+```ts
+import { createHash } from "node:crypto";
+import {
+  computerSystem,
+  computerTool,
+  startDockerComputer,
+} from "@edgaralochi/yada";
+
+const profiles = {
+  desktop: {
+    provider,
+    system: computerSystem,
+    tools: async ({ identity, conversationId, runId }) => [
+      computerTool({
+        computer: await startDockerComputer({
+          name: `yada-${createHash("sha256")
+            .update(JSON.stringify([identity.tenantId, conversationId, runId]))
+            .digest("hex")
+            .slice(0, 24)}`,
+          image: "yada-computer",
+          args: ["--memory", "2g", "--cpus", "2"],
+          signal: AbortSignal.timeout(30_000),
+        }),
+        authorize,
+        mode: "ask",
+      }),
+    ],
+  },
+};
+```
+
+`startDockerComputer` starts a stopped container, creates a missing one with `docker run -d --name {name} {args} {image}` and waits until the display answers. Yada does not remove containers: delete them with `docker rm -f` when the run ends, and on a schedule for runs left waiting for an approval. For a display you run yourself, `xdotoolComputer({ display })` runs `xdotool` and ImageMagick's `convert` locally.
+
 ## Drivers
 
 A `Computer` works in screen pixels:

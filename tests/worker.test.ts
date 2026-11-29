@@ -194,3 +194,33 @@ it("rechecks an awaiting approval at most once per interval", async () => {
     await worker.stop();
   }
 });
+
+it("resolves profile tools for each run", async () => {
+  const s = await storageFixture("sqlite");
+  await s.storage.jobs.submit(s.identity, "chat", {
+    id: "one",
+    profileId: "v1",
+    input: "Hello",
+  });
+  const provider = createFakeProvider(() => ({
+    content: "Done",
+    toolCalls: [],
+    finishReason: "stop",
+  }));
+  const tools = vi.fn(() => Promise.resolve([]));
+  const worker = createWorker({
+    storage: s.storage,
+    profiles: { v1: { provider, tools, system: "Help" } },
+  });
+  try {
+    await worker.tick();
+    expect(tools).toHaveBeenCalledWith(
+      expect.objectContaining({ conversationId: "chat", runId: "one" }),
+    );
+    expect((await s.storage.jobs.load(s.identity, "chat", "one"))?.status).toBe(
+      "completed",
+    );
+  } finally {
+    await worker.stop();
+  }
+});

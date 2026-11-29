@@ -21,6 +21,12 @@ export type {
 } from "./core/computer.js";
 export { createFakeComputer } from "./core/fake-computer.js";
 export { playwrightComputer, type BrowserPage } from "./computer/playwright.js";
+export {
+  dockerComputer,
+  startDockerComputer,
+  xdotoolComputer,
+  type Exec,
+} from "./computer/xdotool.js";
 export { httpReadTool, reviewedOpenApiGet } from "./connectors/http.js";
 export { createReadDatabase } from "./connectors/database.js";
 export type { ReadDatabaseConfig } from "./connectors/database.js";
