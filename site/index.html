@@ -1,7 +1,7 @@
 ---
 layout: base
 title: "Yada — open-source AI agent harness for your app"
-description: "Yada is a free, open-source AI agent harness for Node.js. Connect any model to your APIs so users can search, book or update things by chatting."
+description: "Yada is a free, open-source agent harness for TypeScript. Let your users get things done by chatting, or run its coding agent in your terminal."
 ---
 
 <main id="main" class="home" tabindex="-1">
@@ -21,8 +21,9 @@ description: "Yada is a free, open-source AI agent harness for Node.js. Connect 
             </svg>
           </h1>
           <p class="hero-lead" data-enter="2">
-            Yada is a free, open-source AI agent harness for Node.js. Give it
-            your APIs as tools, and it asks before it changes anything.
+            Yada is a free, open-source agent harness for TypeScript. Give it
+            your APIs as tools, and it asks before it changes anything. The same
+            engine powers a coding agent for your terminal.
           </p>
           <div class="hero-actions" data-enter="3">
             <a class="btn btn-ink" href="#get-started">Get started</a>
@@ -286,8 +287,7 @@ description: "Yada is a free, open-source AI agent harness for Node.js. Connect 
         <h2 id="terminal-title">Describe it. Review it. Ship it.</h2>
         <p class="lead">
           Tell yada what you want changed. It finds the code, writes the diff
-          and checks its own work, then waits for your yes. The replies in this
-          demo are scripted.
+          and checks its own work, then waits for your yes.
           <a href="{{ '/terminal.html' | relative_url }}">Terminal guide</a>
         </p>
         <div class="tabs" role="group" aria-label="Install method" hidden>
@@ -327,6 +327,90 @@ description: "Yada is a free, open-source AI agent harness for Node.js. Connect 
           height="780"
           alt="A terminal installs yada with curl, then yada lists and reads src/math.ts, shows a diff adding a multiply function, asks to allow the edit and a check command, and reports the change."
         />
+      </div>
+    </div>
+  </section>
+
+  <section class="sec" id="plan" aria-labelledby="plan-title">
+    <div class="wrap split">
+      <div class="visual">
+        <div class="blob" aria-hidden="true"></div>
+        <img
+          class="terminal-gif"
+          src="{{ '/assets/demo/yada-plan-mode.gif' | relative_url }}"
+          width="1007"
+          height="888"
+          alt="In plan mode, yada reads src/math.ts and its test, proposes a three-step plan, then after the user picks auto it edits both files, runs node --test and reports 2 of 2 tests passing."
+        />
+      </div>
+      <div>
+        <h2 id="plan-title">Plan first. Then let it run.</h2>
+        <p class="lead">
+          In plan mode, yada reads the code and proposes the changes and the
+          checks. Approve the plan, choose how often it asks, and it makes the
+          edits and runs the tests.
+          <a href="{{ '/terminal.html' | relative_url }}">Terminal guide</a>
+        </p>
+        <div class="pill">
+          <span class="prompt" aria-hidden="true">$</span>
+          <code id="plan-code" tabindex="0"
+            ><span class="nb">yada</span> <span class="k">--mode</span>
+            <span class="s">plan</span></code
+          >
+          <button
+            class="copy"
+            type="button"
+            data-copy="plan-code"
+            aria-label="Copy plan mode command"
+          >
+            Copy
+          </button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="sec" id="computer" aria-labelledby="computer-title">
+    <div class="wrap split reverse">
+      <div>
+        <h2 id="computer-title">Give it a screen.</h2>
+        <p class="lead">
+          Yada can use a browser or a Docker desktop, even when there's no API.
+          Looking at the screen needs no approval; clicks and typing ask first
+          unless you allow them. This is a real Gemini run, sped up.
+          <a href="{{ '/computer.html' | relative_url }}">Computer use guide</a>
+        </p>
+        <div class="pill">
+          <span class="prompt" aria-hidden="true">$</span>
+          <code id="computer-code" tabindex="0"
+            ><span class="nb">yada</span> <span class="k">--computer</span>
+            <span class="s">docker</span></code
+          >
+          <button
+            class="copy"
+            type="button"
+            data-copy="computer-code"
+            aria-label="Copy computer use command"
+          >
+            Copy
+          </button>
+        </div>
+      </div>
+      <div class="visual">
+        <div class="blob" aria-hidden="true"></div>
+        <video
+          class="computer-video"
+          autoplay
+          muted
+          loop
+          playsinline
+          preload="metadata"
+          width="960"
+          height="600"
+          poster="{{ '/assets/demo/yada-computer-use.jpg' | relative_url }}"
+          src="{{ '/assets/demo/yada-computer-use.mp4' | relative_url }}"
+          aria-label="Yada opens github.com/edgar4/yada in a Docker desktop, finds release v0.8.0 and reports builds for macOS and Linux on arm64 and x64, and Windows on x64."
+        ></video>
       </div>
     </div>
   </section>

@@ -5,12 +5,15 @@ import type {
   ApprovalRequest,
   CodingAgent,
 } from "../coding/agent.js";
+import type { RunResult } from "../core/contracts.js";
 import type { AgentEvent } from "../core/hooks.js";
 import type { Commands } from "./coding.js";
 import {
   callSummary,
   failureText,
   help,
+  planModes,
+  planQuestion,
   printable,
   resultSummary,
 } from "./format.js";
@@ -116,6 +119,7 @@ function App(props: {
   const [busy, setBusy] = useState(false);
   const [input, setInput] = useState("");
   const [pending, setPending] = useState<Pending>();
+  const [planReady, setPlanReady] = useState(false);
   const [tokens, setTokens] = useState({ input: 0, output: 0 });
   const [mode, setMode] = useState(agent.mode);
   const [tick, setTick] = useState(0);
@@ -196,14 +200,19 @@ function App(props: {
       return;
     }
     add({ kind: "user", text: value });
+    await turn((signal) => agent.send(value, signal));
+  }
+
+  async function turn(start: (signal: AbortSignal) => Promise<RunResult>) {
     controller.current = new AbortController();
     started.current = Date.now();
     setBusy(true);
     try {
-      const result = await agent.send(value, controller.current.signal);
+      const result = await start(controller.current.signal);
       if (result.status === "completed") {
         if (!streamed.current && result.text) streamed.current = result.text;
         flush();
+        setPlanReady(agent.mode === "plan");
       } else {
         flush();
         add({
@@ -224,6 +233,15 @@ function App(props: {
     }
   }
 
+  const decidePlan = (choice: string) => {
+    setPlanReady(false);
+    if (!Object.hasOwn(planModes, choice)) return;
+    const next = planModes[choice as keyof typeof planModes];
+    add({ kind: "info", text: `Running the plan in ${next} mode` });
+    setMode(next);
+    void turn((signal) => agent.execute(next, signal));
+  };
+
   const answer = (value: Approval) => {
     if (!pending) return;
     add({
@@ -240,6 +258,16 @@ function App(props: {
       if (choice) answer(choice as Approval);
       else if (key.escape || (key.ctrl && char === "c")) answer("no");
       if (key.ctrl && char === "c") controller.current?.abort();
+      return;
+    }
+    if (planReady) {
+      if (
+        Object.hasOwn(planModes, char) ||
+        char.toLowerCase() === "n" ||
+        key.escape ||
+        (key.ctrl && char === "c")
+      )
+        decidePlan(char);
       return;
     }
     if (key.ctrl && char === "c") {
@@ -290,6 +318,16 @@ function App(props: {
           </Text>
         </Box>
       ) : null}
+      {planReady ? (
+        <Box
+          borderStyle="round"
+          borderColor="yellow"
+          paddingX={1}
+          marginTop={1}
+        >
+          <Text>{planQuestion}</Text>
+        </Box>
+      ) : null}
       {busy && !pending && running.size === 0 ? (
         <Text color="yellow">
           {frames[tick % frames.length]} Thinking… {seconds}s · esc to stop
@@ -297,13 +335,13 @@ function App(props: {
       ) : null}
       <Box
         borderStyle="round"
-        borderColor={busy ? "gray" : "cyan"}
+        borderColor={busy || planReady ? "gray" : "cyan"}
         paddingX={1}
         marginTop={1}
       >
         <Text color="cyan">› </Text>
         <Text>{input}</Text>
-        {busy ? null : <Text inverse> </Text>}
+        {busy || planReady ? null : <Text inverse> </Text>}
       </Box>
       <Text dimColor>
         {" "}

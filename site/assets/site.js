@@ -18,16 +18,44 @@ for (const button of globalThis.document.querySelectorAll("[data-copy]")) {
   });
 }
 
-for (const button of globalThis.document.querySelectorAll(".play-button")) {
-  const video = button.previousElementSibling;
-  video.controls = false;
-  button.hidden = false;
-  button.addEventListener("click", () => {
-    video.controls = true;
-    button.hidden = true;
-    video.play();
-    video.focus();
+const playButtons = globalThis.document.querySelectorAll(".play-button");
+if (playButtons.length) {
+  const lightbox = globalThis.document.createElement("dialog");
+  lightbox.className = "lightbox";
+  lightbox.innerHTML =
+    '<button type="button" class="lightbox-close" aria-label="Close video">×</button><video controls playsinline></video>';
+  globalThis.document.body.append(lightbox);
+  const player = lightbox.querySelector("video");
+  lightbox.querySelector(".lightbox-close").addEventListener("click", () => {
+    lightbox.close();
   });
+  lightbox.addEventListener("click", (event) => {
+    if (event.target === lightbox) lightbox.close();
+  });
+  lightbox.addEventListener("close", () => {
+    player.pause();
+    player.removeAttribute("src");
+    player.load();
+  });
+  for (const button of playButtons) {
+    const video = button.previousElementSibling;
+    video.controls = false;
+    button.hidden = false;
+    const open = () => {
+      lightbox.setAttribute(
+        "aria-label",
+        button
+          .getAttribute("aria-label")
+          .replace(/^Play (.)/, (_, first) => first.toUpperCase()),
+      );
+      player.poster = video.poster;
+      player.src = video.currentSrc || video.src;
+      lightbox.showModal();
+      player.play().catch(() => {});
+    };
+    button.addEventListener("click", open);
+    video.addEventListener("click", open);
+  }
 }
 
 const showProof = async (key, url, pick) => {
