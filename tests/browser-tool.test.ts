@@ -463,6 +463,33 @@ describe("playwrightBrowser", { timeout: 30_000 }, () => {
     await run({ action: "left_click", target: { type: "ref", ref: "ref_5" } });
     expect(await page.textContent("#buy")).toBe("bought:false");
     expect(await page.locator("#gone").count()).toBe(1);
+    await page.evaluate(() => {
+      const gone = document.querySelector("#gone") as Element;
+      const page = window as unknown as {
+        __yada?: { refs: Map<string, WeakRef<Element>> };
+      };
+      if (page.__yada) page.__yada.refs.set("ref_5", new WeakRef(gone));
+      else page.__yada = { refs: new Map([["ref_5", new WeakRef(gone)]]) };
+      Array.prototype.indexOf = function () {
+        return -1;
+      };
+    });
+    await run({ action: "left_click", target: { type: "ref", ref: "ref_5" } });
+    expect(await page.textContent("#buy")).toBe("bought:false");
+    await page.evaluate(() => document.querySelector("#buy")?.remove());
+    await expect(
+      run({ action: "left_click", target: { type: "ref", ref: "ref_5" } }),
+    ).rejects.toThrow("ref_5 is stale");
+    expect(await page.locator("#gone").count()).toBe(1);
+    const reread = JSON.stringify(await run({ action: "read_page" }));
+    expect(reread).toContain('button \\"Gone\\" [ref_');
+    expect(reread).not.toContain("[ref_5]");
+    await run({ action: "navigate", url: origin });
+    const fresh = JSON.stringify(await run({ action: "read_page" }));
+    expect(fresh).not.toContain("[ref_1]");
+    await expect(
+      run({ action: "left_click", target: { type: "ref", ref: "ref_2" } }),
+    ).rejects.toThrow("stale");
     await expect(
       run({ action: "navigate", url: "localhost:3000" }),
     ).rejects.toThrow("localhost is not an allowed domain");

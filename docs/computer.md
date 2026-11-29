@@ -140,7 +140,7 @@ const tool = browserTool({ browser, authorize, mode: "ask" });
 
 - `wait` and `hold_key` take up to 30 seconds. Modes work as for `computerTool`: `observe` offers `screenshot`, `zoom`, `wait`, `read_page`, `find`, `get_page_text` and `list_tabs`; `ask` asks before every other member with `Allow the browser action {...}?`.
 - `navigate` accepts only `http` and `https` URLs (a URL without a scheme, such as `localhost:3000`, gets `https://`) and, with `allowedDomains`, only those hosts. Navigations started by the page are blocked the same way, and a tab that a redirect takes to another host is reset to `about:blank` with a `refused` error. A stale ref and other driver errors are `refused` errors too.
-- Refs live in the page's memory, not in its markup, so editing attributes cannot point a ref at another element. A page's own scripts can still rearrange it, so treat refs like coordinates: check the result. Page text that starts like a `browser_state` block is prefixed with a space, so a page cannot forge tab state.
+- Refs are element handles held by the driver, outside the page, so neither the page's markup nor its scripts can point a ref at another element. A ref from an earlier page or a removed element returns a `refused` error. Page text that starts like a `browser_state` block is prefixed with a space, so a page cannot forge tab state.
 - With Claude 5 models and Claude Opus 4.8, the adapter sends Anthropic's native `browser_toolset_20260801`, maps each member call back to your tool and returns tab changes as `browser_state` blocks. Other providers get the portable function tool. Script, upload, console and network members are not offered.
 - Screenshots are not resized: keep the viewport's long edge at most 1,280 pixels.
 

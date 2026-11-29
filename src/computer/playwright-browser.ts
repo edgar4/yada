@@ -1,4 +1,3 @@
-import { randomUUID } from "node:crypto";
 import type { BrowserDriver, BrowserTarget } from "../core/browser.js";
 import type { ContentPart } from "../core/contracts.js";
 import { ActionRefused } from "../core/tool.js";
@@ -12,14 +11,21 @@ import {
 import { clicks, scrollDelta, sleep } from "./shared.js";
 
 type Box = { x: number; y: number; width: number; height: number };
-type Locator = {
-  count(): Promise<number>;
+type JSHandle = {
+  getProperty(name: string): Promise<JSHandle>;
+  getProperties(): Promise<Map<string, JSHandle>>;
+  asElement(): ElementHandle | null;
+  jsonValue(): Promise<unknown>;
+  dispose(): Promise<void>;
+};
+type ElementHandle = JSHandle & {
   scrollIntoViewIfNeeded(): Promise<void>;
   boundingBox(): Promise<Box | null>;
   fill(value: string): Promise<void>;
   selectOption(value: string): Promise<unknown>;
   setChecked(checked: boolean): Promise<void>;
 };
+type PageFunction = (arg: unknown) => unknown;
 export type BrowserTab = Pick<
   BrowserPage,
   "mouse" | "keyboard" | "viewportSize"
@@ -30,8 +36,8 @@ export type BrowserTab = Pick<
   bringToFront(): Promise<void>;
   close(): Promise<void>;
   isClosed(): boolean;
-  evaluate(script: string): Promise<unknown>;
-  locator(selector: string): Locator;
+  evaluate(script: string | PageFunction, arg?: unknown): Promise<unknown>;
+  evaluateHandle(script: PageFunction, arg?: unknown): Promise<JSHandle>;
   screenshot(options: {
     type: "png";
     scale: "css";
@@ -45,10 +51,15 @@ export type BrowserContext = {
   route: BrowserPage["route"];
 };
 
-const store = `(window.__yada || Object.defineProperty(window, "__yada", { value: { next: 0, refs: new Map(), ids: new WeakMap() } }).__yada)`;
-const element = `((ref) => { const el = ${store}.refs.get(ref)?.deref(); return el && el.isConnected ? el : null; })`;
-const readPage = `(({ filter, depth, ref }) => {
-  const state = ${store};
+const inPage = (source: string) =>
+  // eslint-disable-next-line @typescript-eslint/no-implied-eval -- built from a string so transpilers cannot inject helpers the page lacks
+  new Function("arg", `return (${source})(arg);`) as PageFunction;
+const sameDocument = inPage("(doc) => doc === document");
+const connected = inPage("(el) => el.isConnected");
+const inputKind = inPage(
+  `(el) => el.tagName === "SELECT" ? "select" : ["checkbox", "radio"].includes(el.type) ? "check" : "fill"`,
+);
+const readPage = inPage(`({ filter, depth, root, known }) => {
   const interactive = new Set(["link", "button", "textbox", "searchbox", "checkbox", "radio", "combobox", "listbox", "option", "menuitem", "tab", "switch", "slider"]);
   const roleOf = (el) => {
     const role = el.getAttribute("role");
@@ -79,28 +90,28 @@ const readPage = `(({ filter, depth, ref }) => {
     return box.width > 0 && box.height > 0 && getComputedStyle(el).visibility !== "hidden";
   };
   const lines = [];
+  const slots = [];
+  const fresh = [];
   const walk = (el, level) => {
     if (depth && level > depth) return;
     const role = roleOf(el);
     if (role && visible(el) && (filter !== "interactive" || interactive.has(role))) {
-      let id = state.ids.get(el);
-      if (!id) {
-        id = "ref_" + ++state.next;
-        state.ids.set(el, id);
-        state.refs.set(id, new WeakRef(el));
-      }
-      lines.push("  ".repeat(level) + role + ' "' + nameOf(el) + '" [' + id + "]");
+      let slot = known.indexOf(el);
+      if (slot === -1) slot = known.length + fresh.push(el) - 1;
+      lines.push("  ".repeat(level) + role + ' "' + nameOf(el) + '"');
+      slots.push(slot);
     } else if (!role && filter !== "interactive" && visible(el)) {
       const own = [...el.childNodes].filter((node) => node.nodeType === 3).map((node) => node.textContent).join(" ").replace(/\\s+/g, " ").trim();
-      if (own) lines.push("  ".repeat(level) + 'text "' + own.slice(0, 200) + '"');
+      if (own) {
+        lines.push("  ".repeat(level) + 'text "' + own.slice(0, 200) + '"');
+        slots.push(-1);
+      }
     }
     for (const child of el.children) walk(child, level + (role ? 1 : 0));
   };
-  const root = ref ? ${element}(ref) : document.body;
-  if (!root) return null;
-  walk(root, 0);
-  return lines.join("\\n").slice(0, 50000);
-})`;
+  walk(root ?? document.body, 0);
+  return { lines, slots, fresh };
+}`);
 
 const text = (value: string): ContentPart => ({ type: "text", text: value });
 const refused = (message: string) => new ActionRefused(message);
@@ -168,22 +179,38 @@ export async function playwrightBrowser(options: {
       `Navigation refused. ${URL.canParse(url) ? new URL(url).hostname : url} is not an allowed domain.`,
     );
   };
+  const pages = new WeakMap<
+    BrowserTab,
+    { document: JSHandle; refs: Map<string, ElementHandle> }
+  >();
+  let next = 0;
+  const refsOf = async (tab: BrowserTab) => {
+    const known = pages.get(tab);
+    if (
+      known &&
+      (await tab.evaluate(sameDocument, known.document).catch(() => false))
+    )
+      return known.refs;
+    for (const handle of known?.refs.values() ?? [])
+      void handle.dispose().catch(() => undefined);
+    const fresh = {
+      document: await tab.evaluateHandle(inPage("() => document")),
+      refs: new Map<string, ElementHandle>(),
+    };
+    pages.set(tab, fresh);
+    return fresh.refs;
+  };
   const locate = async (tab: BrowserTab, ref: string) => {
-    if (!/^ref_\d+$/.test(ref)) throw stale(ref);
-    const nonce = randomUUID();
-    const selector = `[data-yada-target="${nonce}"]`;
-    const found = await tab.evaluate(
-      `((el) => { if (!el) return false; el.setAttribute("data-yada-target", "${nonce}"); return true; })(${element}(${JSON.stringify(ref)}))`,
-    );
-    const locator = tab.locator(selector);
-    if (found !== true || (await locator.count()) !== 1) throw stale(ref);
-    return { locator, selector };
+    const handle = (await refsOf(tab)).get(ref);
+    if (!handle || (await tab.evaluate(connected, handle)) !== true)
+      throw stale(ref);
+    return handle;
   };
   const point = async (tab: BrowserTab, target: BrowserTarget) => {
     if (target.type === "coordinate") return [target.x, target.y] as const;
-    const { locator } = await locate(tab, target.ref);
-    await locator.scrollIntoViewIfNeeded();
-    const box = await locator.boundingBox();
+    const handle = await locate(tab, target.ref);
+    await handle.scrollIntoViewIfNeeded();
+    const box = await handle.boundingBox();
     if (!box) throw stale(target.ref);
     return [box.x + box.width / 2, box.y + box.height / 2] as const;
   };
@@ -200,11 +227,39 @@ export async function playwrightBrowser(options: {
       ref?: string | undefined;
     },
   ) => {
-    if (args.ref !== undefined && !/^ref_\d+$/.test(args.ref))
-      throw stale(args.ref);
-    const result = await tab.evaluate(`${readPage}(${JSON.stringify(args)})`);
-    if (typeof result !== "string") throw stale(args.ref ?? "");
-    return result;
+    const refs = await refsOf(tab);
+    const root =
+      args.ref === undefined ? undefined : await locate(tab, args.ref);
+    const known = [...refs];
+    const result = await tab.evaluateHandle(readPage, {
+      filter: args.filter,
+      depth: args.depth,
+      root,
+      known: known.map(([, handle]) => handle),
+    });
+    const lines = (await (
+      await result.getProperty("lines")
+    ).jsonValue()) as string[];
+    const slots = (await (
+      await result.getProperty("slots")
+    ).jsonValue()) as number[];
+    const found = await (await result.getProperty("fresh")).getProperties();
+    const ids = known.map(([id]) => id);
+    for (const [index, value] of found) {
+      const handle = value.asElement();
+      if (!handle) continue;
+      const id = `ref_${String(++next)}`;
+      ids[known.length + Number(index)] = id;
+      refs.set(id, handle);
+    }
+    await result.dispose();
+    return lines
+      .map((line, index) => {
+        const id = ids[slots[index] ?? -1];
+        return id ? `${line} [${id}]` : line;
+      })
+      .join("\n")
+      .slice(0, 50_000);
   };
   return {
     run: async (action, signal) => {
@@ -295,9 +350,7 @@ export async function playwrightBrowser(options: {
           return done("Scrolled");
         }
         case "scroll_to":
-          await (
-            await locate(tab, action.target.ref)
-          ).locator.scrollIntoViewIfNeeded();
+          await (await locate(tab, action.target.ref)).scrollIntoViewIfNeeded();
           return done("Scrolled");
         case "type":
           await tab.keyboard.type(action.text);
@@ -336,15 +389,13 @@ export async function playwrightBrowser(options: {
             ),
           ];
         case "form_input": {
-          const { locator, selector } = await locate(tab, action.target.ref);
-          const kind = await tab.evaluate(
-            `(el => el.tagName === "SELECT" ? "select" : ["checkbox", "radio"].includes(el.type) ? "check" : "fill")(document.querySelector(${JSON.stringify(selector)}))`,
-          );
+          const handle = await locate(tab, action.target.ref);
+          const kind = await tab.evaluate(inputKind, handle);
           if (kind === "select")
-            await locator.selectOption(String(action.value));
+            await handle.selectOption(String(action.value));
           else if (kind === "check")
-            await locator.setChecked(Boolean(action.value));
-          else await locator.fill(String(action.value));
+            await handle.setChecked(Boolean(action.value));
+          else await handle.fill(String(action.value));
           return done("Set");
         }
         case "switch_tab":
