@@ -67,28 +67,34 @@ const names: Record<string, string> = {
 const keyName = (key: string) =>
   names[key.toLowerCase()] ??
   (/^f\d{1,2}$/i.test(key) ? key.toUpperCase() : key);
-const browserKeys = (combo: string) =>
+export const browserKeys = (combo: string) =>
   combo
     .split("+")
     .map((key) => keyName(key.trim()))
     .join("+");
+
+export const allowedHost = (url: string, domains: readonly string[]) => {
+  const { protocol, hostname } = new URL(url);
+  return (
+    !["http:", "https:"].includes(protocol) ||
+    domains.some(
+      (domain) => hostname === domain || hostname.endsWith(`.${domain}`),
+    )
+  );
+};
+export const guard =
+  (domains: readonly string[]): Parameters<BrowserPage["route"]>[1] =>
+  (route, request) =>
+    !request.isNavigationRequest() || allowedHost(request.url(), domains)
+      ? route.continue()
+      : route.abort("blockedbyclient");
 
 export async function playwrightComputer(options: {
   page: BrowserPage;
   allowedDomains?: readonly string[];
 }): Promise<Computer> {
   const { page, allowedDomains } = options;
-  if (allowedDomains)
-    await page.route("**/*", (route, request) => {
-      if (!request.isNavigationRequest()) return route.continue();
-      const { protocol, hostname } = new URL(request.url());
-      const allowed =
-        !["http:", "https:"].includes(protocol) ||
-        allowedDomains.some(
-          (domain) => hostname === domain || hostname.endsWith(`.${domain}`),
-        );
-      return allowed ? route.continue() : route.abort("blockedbyclient");
-    });
+  if (allowedDomains) await page.route("**/*", guard(allowedDomains));
   let cursor: Point = [0, 0];
   const move = async (point: Point | undefined) => {
     if (!point) return;
