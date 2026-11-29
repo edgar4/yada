@@ -246,4 +246,33 @@ describe("computer tool", () => {
     expect(last?.pending).toHaveLength(1);
     expect(last?.started).toBeUndefined();
   });
+  it("runs a batch in order, stops at the first error and ends with a screenshot", async () => {
+    const s = setup(
+      batch({
+        actions: [
+          { action: "type", text: "a" },
+          { action: "left_click", coordinate: [5000, 1] },
+          { action: "type", text: "b" },
+        ],
+      }),
+    );
+    await s.execute();
+    expect(s.computer.actions).toEqual([{ action: "type", text: "a" }]);
+    const [result] = s.results() as [{ type: string; text?: string }[]];
+    expect(result.map((part) => part.type)).toEqual(["text", "image"]);
+    expect(JSON.parse(result[0]?.text ?? "")).toMatchObject({
+      error: "invalid_arguments",
+    });
+  });
+
+  it("reports a failing driver inside a batch", async () => {
+    const s = setup(batch({ actions: [{ action: "type", text: "a" }] }));
+    s.computer.act = () => Promise.reject(new Error("xdotool missing"));
+    await s.execute();
+    const [result] = s.results() as [{ type: string; text?: string }[]];
+    expect(JSON.parse(result[0]?.text ?? "")).toEqual({
+      error: "tool_failed",
+      message: "The action failed",
+    });
+  });
 });
