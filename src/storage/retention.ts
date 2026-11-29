@@ -11,6 +11,7 @@ import {
 import { conversationKey, retiredKey } from "./conversations.js";
 import { actionSchema, eraseGrants, runTree } from "./actions.js";
 import { isRetryable, type recordStore } from "./records.js";
+import { outboxKey } from "./outbox.js";
 import { memoryKey } from "./memory.js";
 import { createRunStore } from "./runs.js";
 import { createOAuthStore } from "./oauth.js";
@@ -154,6 +155,10 @@ export function createRetention(records: ReturnType<typeof recordStore>) {
       }
       for (const tombstone of tombstones) await records.remove(tombstone);
       await eraseGrants(records, identity, id);
+      await records.removeScope(
+        "outbox",
+        outboxKey({ identity, conversationId: id, runId: "", type: "" }),
+      );
       await records.removeScope(
         "quarantine",
         quarantineScope(records.rowId(key)),

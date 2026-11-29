@@ -25,6 +25,7 @@ import {
   withSummary,
   type ConversationSummary,
 } from "./conversations.js";
+import { enqueue, type OutboxInput } from "./outbox.js";
 import type { recordStore } from "./records.js";
 import { withRunLease, RunLeaseError, type RunOwnership } from "./runs.js";
 const storedJobSchema = jobSchema.omit({ history: true }).extend({
@@ -245,12 +246,14 @@ export function createJobStore(
     result: T,
     retired: readonly string[] = [],
     unchanged = false,
+    outbox?: OutboxInput,
   ) => ({
     value: state,
     result,
     active: state.jobs.some((job) => !isTerminal(job.status)),
     retired,
     unchanged,
+    outbox,
   });
   const retire = (state: ConversationState, removed: readonly StoredJob[]) => {
     if (!removed.length) return [];
@@ -393,6 +396,14 @@ export function createJobStore(
         record.revision,
         state.jobs.some((job) => !isTerminal(job.status)),
       );
+      for (const job of failed)
+        await enqueue(tx, {
+          identity,
+          conversationId: id,
+          runId: job.id,
+          type: "failed",
+          ...(job.quota ? { quota: job.quota } : {}),
+        });
       return {
         identity,
         conversationId: id,
@@ -453,6 +464,7 @@ export function createJobStore(
         const tombstone = retiredKey(identity, conversationId, runId);
         await tx.write(tombstone, { key: tombstone }, 0);
       }
+      if (next.outbox) await enqueue(tx, next.outbox);
       return next.result;
     };
     if (!lease) return records.transact((tx) => run(tx));
@@ -507,7 +519,23 @@ export function createJobStore(
             .slice(0, -keptTerminalJobs),
         );
       }
-      return finish(state, view(state, job), retired, !changed && !outcome);
+      return finish(
+        state,
+        view(state, job),
+        retired,
+        !changed && !outcome,
+        changed &&
+          (isTerminal(event.type) || event.type === "awaiting_approval")
+          ? {
+              identity,
+              conversationId,
+              runId: id,
+              type: event.type,
+              ...(event.approvalId ? { approvalId: event.approvalId } : {}),
+              ...(job.quota ? { quota: job.quota } : {}),
+            }
+          : undefined,
+      );
     });
   return {
     submit: async (identity, conversationId, input, settings) => {
