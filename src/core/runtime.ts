@@ -335,7 +335,8 @@ async function drainSteering(loop: Loop): Promise<RunResult | undefined> {
 async function executePending(loop: Loop): Promise<RunResult | undefined> {
   const { state } = loop;
   const isRead = (call: ToolCall) =>
-    loop.tools.get(call.name)?.effect !== "write";
+    !statefulTool(loop, call) && loop.tools.get(call.name)?.effect !== "write";
+  const failedStateful = new Set<string>();
   while (state.pending.length) {
     const first = state.pending[0];
     if (!first) break;
@@ -349,6 +350,7 @@ async function executePending(loop: Loop): Promise<RunResult | undefined> {
       loop,
       group,
       read ? loop.limits.maxParallelTools : 1,
+      failedStateful,
     );
     if (stopped) return stopped;
   }
@@ -373,10 +375,47 @@ function deferred<T>() {
   });
   return { promise, resolve, reject };
 }
+const statefulTool = (loop: Loop, call: ToolCall) => {
+  const tool = loop.tools.get(call.name);
+  return tool?.effect === "read" && tool.stateful === true;
+};
+function unstart(state: RunCheckpoint, id: string) {
+  const started = state.started?.filter((item) => item !== id);
+  if (started?.length) state.started = started;
+  else delete state.started;
+}
+async function startCall(
+  loop: Loop,
+  call: ToolCall,
+  failedStateful: ReadonlySet<string>,
+): Promise<ToolOutcome> {
+  const { state } = loop;
+  if (!statefulTool(loop, call)) return executeCall(loop, call);
+  if (failedStateful.has(call.name))
+    return {
+      failed: true,
+      content: toolError(
+        "not_executed",
+        "Not executed: an earlier call to this tool in the same turn failed.",
+      ),
+    };
+  if (state.started?.includes(call.id))
+    return {
+      failed: true,
+      content: toolError(
+        "interrupted",
+        "The previous attempt was interrupted, so its effect is unknown. Check the current state before continuing.",
+      ),
+    };
+  state.started = [...(state.started ?? []), call.id];
+  await loop.save();
+  return executeCall(loop, call);
+}
 async function executeGroup(
   loop: Loop,
   group: readonly ToolCall[],
   concurrency: number,
+  failedStateful: Set<string>,
 ): Promise<RunResult | undefined> {
   const { state } = loop;
   const abort = new AbortController();
@@ -403,7 +442,7 @@ async function executeGroup(
       try {
         inner.signal.throwIfAborted();
         loop.emit({ type: "tool_started", call });
-        const outcome = await executeCall(inner, call);
+        const outcome = await startCall(inner, call, failedStateful);
         if (!("content" in outcome)) {
           slot.resolve(outcome);
           continue;
@@ -421,9 +460,17 @@ async function executeGroup(
       const outcome = await slots[index]?.promise;
       if (!outcome) break;
       loop.signal.throwIfAborted();
-      if ("stop" in outcome) return outcome.stop;
+      if ("stop" in outcome) {
+        if (state.started?.includes(call.id)) {
+          unstart(state, call.id);
+          await loop.save();
+        }
+        return outcome.stop;
+      }
       if ("terminal" in outcome) return await loop.finish(outcome.terminal);
       const { content, failed, cause, error, sources } = outcome;
+      if (failed && statefulTool(loop, call)) failedStateful.add(call.name);
+      unstart(state, call.id);
       state.messages.push({
         role: "tool",
         toolCallId: call.id,

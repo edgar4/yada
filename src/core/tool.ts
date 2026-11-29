@@ -33,6 +33,7 @@ export function readTool<S extends z.ZodType>(options: {
   description: string;
   input: S;
   timeoutMs?: number;
+  stateful?: boolean;
   authorize: (identity: Identity) => Promise<boolean>;
   execute: (
     args: z.output<S>,
@@ -44,6 +45,7 @@ export function readTool<S extends z.ZodType>(options: {
   return {
     effect: "read",
     ...(options.timeoutMs ? { timeoutMs: options.timeoutMs } : {}),
+    ...(options.stateful ? { stateful: true } : {}),
     spec: {
       name: options.name,
       description: options.description,
