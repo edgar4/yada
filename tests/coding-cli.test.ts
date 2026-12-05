@@ -312,20 +312,35 @@ async function plain(script: Parameters<typeof createFakeProvider>[0]) {
 it("takes direction while the agent works in the line interface", async () => {
   const first = gate();
   const { input, provider, done } = await plain(async (_request, n) => {
-    if (n === 1) {
-      await first.waiting;
-      return call("bash", { command: "rm -rf x" });
-    }
-    return say("done");
+    if (n > 1) return say("done");
+    await first.waiting;
+    return call("bash", { command: "rm -rf x" });
   });
   await vi.waitFor(() => {
     expect(provider.requests).toHaveLength(1);
   });
-  input.write("also b\n");
+  input.write("also b\n/mode auto\n");
   await vi.waitFor(() => {
-    expect(output).toContain("(queued)");
+    expect(output).toContain("(runs after the agent stops)");
   });
   first.release();
+  await vi.waitFor(() => {
+    expect(output).toContain("Mode set to auto.");
+  });
+  input.end();
+  await done;
+  expect(output).toContain("(queued)");
+  expect(output).not.toContain("Allow bash?");
+  expect(provider.requests[1]?.messages.slice(-2)).toMatchObject([
+    { role: "tool", content: expect.stringContaining("Not run") as string },
+    { role: "user", content: "also b" },
+  ]);
+});
+
+it("declines with typed instructions in the line interface", async () => {
+  const { input, provider, done } = await plain((_request, n) =>
+    n === 1 ? call("bash", { command: "rm -rf x" }) : say("done"),
+  );
   await vi.waitFor(() => {
     expect(output).toContain("say what to do instead");
   });
@@ -335,12 +350,11 @@ it("takes direction while the agent works in the line interface", async () => {
   });
   input.end();
   await done;
-  expect(provider.requests[1]?.messages.slice(-3)).toMatchObject([
+  expect(provider.requests[1]?.messages.slice(-2)).toMatchObject([
     {
       role: "tool",
       content: expect.stringContaining("instructions follow") as string,
     },
-    { role: "user", content: "also b" },
     { role: "user", content: "only x/tmp" },
   ]);
 });

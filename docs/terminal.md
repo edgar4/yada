@@ -62,7 +62,7 @@ Replies are shown as formatted markdown: headings, bold, inline code, lists, quo
 
 Ctrl+C or Esc stops the current turn. Ctrl+C on an empty prompt quits. Shift+Tab cycles the permission mode between turns.
 
-While the agent works, type a message and press Enter to give it more direction. It shows as queued until the agent reads it, after the current tool calls finish. If the turn completes before that, the message is sent as the next turn; if the turn fails or is stopped, it goes back into the prompt. At an approval prompt, `t` lets you decline and tell the agent what to do instead; with `--plain`, type the instructions in place of `y`, `n` or `a`.
+While the agent works, type a message and press Enter to give it more direction. It shows as queued until the agent reads it, after the current tool calls finish; until then the agent makes no further edits or commands, so it can reconsider them first. If the turn completes before the agent reads it, the message is sent as the next turn; if the turn fails or is stopped, it goes back into the prompt. A slash command typed while the agent works waits until it stops: `--plain` runs it then, the full-screen interface keeps it in the prompt for you to send. At an approval prompt, `t` lets you decline and tell the agent what to do instead; with `--plain`, type the instructions in place of `y`, `n` or `a`. Approval keys count only after you have stopped typing for half a second, so a message you are typing cannot answer a prompt that opens mid-word.
 
 ## Permission modes
 
@@ -76,7 +76,7 @@ While the agent works, type a message and press Enter to give it more direction.
 
 `ask` is the default. `-p` defaults to `read-only`, since nobody is there to approve. Answering "always" allows that tool for the rest of the session. Every edit and new file shows a diff first. Paths outside the project, including through symlinks, are refused. In `auto-edit`, writes under `.git` or `.husky` still ask. Shell commands do not see `YADA_*` environment variables. Answers to approval prompts must be typed after the prompt appears. `/undo` restores files only; it cannot undo shell commands.
 
-In `plan` mode the agent reads the code and replies with a numbered plan: the files to change and the checks that verify them. yada then asks whether to run it: `1` in `ask`, `2` in `auto-edit` or `3` in `auto`, which switches to that mode and carries the plan out. Typing anything else asks for changes to the plan, and `n` or Esc stays in `plan` without sending anything. With `-p`, it prints the plan and exits. In your own agents, `agent.execute(mode, signal)` runs the approved plan.
+In `plan` mode the agent reads the code and replies with a numbered plan: the files to change and the checks that verify them. yada then asks whether to run it: `1` in `ask`, `2` in `auto-edit` or `3` in `auto`, each followed by Enter, which switches to that mode and carries the plan out. Any other answer is sent as feedback and the agent revises the plan. `n`, Esc or an empty answer stays in `plan` without sending anything. With `-p`, it prints the plan and exits. In your own agents, `agent.execute(mode, signal)` runs the approved plan.
 
 ## Tools
 
@@ -126,7 +126,7 @@ const agent = await createCodingAgent({
 await agent.send("Add a test for parseConfig", AbortSignal.timeout(600_000));
 ```
 
-While `send` runs, `agent.steer(text)` gives the agent more direction. The message is delivered as a user turn at the next round, after the current tool calls finish. The promise resolves `true` once the agent has read it and `false` if the run ended first; outside a run it resolves `false` at once. `approve` can also return `{ instead: text }`: the action is declined and the text reaches the agent with the refusal.
+While `send` runs, `agent.steer(text)` gives the agent more direction. The message is delivered as a user turn at the next round, after the current tool calls finish. The promise resolves `true` once the agent has read it and `false` if the run ended first; outside a run it resolves `false` at once. While a message is queued, write actions are not run: each returns a `skipped` error, so the model reconsiders them after reading the message. To decline an approval with instructions, call `agent.steer(text)` and then answer `"no"`; the model is told that instructions follow.
 
 `edit_file`, `write_file` and `bash` are write tools, so in `run()` they go through `executeWrite` like any other approved action.
 

@@ -1,7 +1,7 @@
-import { stripVTControlCharacters as plain } from "node:util";
+import { stripVTControlCharacters as plain, styleText } from "node:util";
 import { afterEach, expect, it, vi } from "vitest";
 import { printer } from "../src/cli/chat.js";
-import { renderMarkdown, renderStream } from "../src/cli/markdown.js";
+import { markdownStream, renderMarkdown } from "../src/cli/markdown.js";
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -16,13 +16,19 @@ it("renders markdown for the terminal", () => {
           "",
           "1.  **Node.js Version Mismatch:** the `engines` check in *init*",
           "*   **Fixed:** see [docs](https://x.dev/a) and __this__",
-          "  - nested_name stays",
-          "> quoted",
+          "  - nested_name, __init__.py and foo__bar__baz stay",
+          "***both*** and ![logo](a.png)",
+          "\\*not italic\\* and `a\\_b`",
+          "> quoted **bold** text",
           "---",
-          "```ts",
+          "````md",
+          "```js",
           "const a = **b**;",
           "```",
+          "````",
+          "```inline``` code",
           "2 * 3 * 4 and snake_case_name",
+          "| a | b |",
           "\u001b[2Kclear",
         ].join("\n"),
       ),
@@ -33,29 +39,51 @@ it("renders markdown for the terminal", () => {
       "",
       "1.  Node.js Version Mismatch: the engines check in init",
       "• Fixed: see docs (https://x.dev/a) and this",
-      "  • nested_name stays",
-      "▎ quoted",
+      "  • nested_name, __init__.py and foo__bar__baz stay",
+      "both and logo (a.png)",
+      "*not italic* and a\\_b",
+      "▎ quoted bold text",
       "─".repeat(40),
+      "│ ```js",
       "│ const a = **b**;",
+      "│ ```",
+      "inline code",
       "2 * 3 * 4 and snake_case_name",
+      "| a | b |",
       "\\u001b[2Kclear",
     ].join("\n"),
   );
-  expect(plain(renderStream("**a**\n**b"))).toBe("a\n**b");
 });
 
-it("renders streamed text line by line", () => {
+it("keeps outer styles after inner ones end", () => {
+  const shown = renderMarkdown("> a **b** c");
+  const dim = styleText("dim", "\0").split("\0");
+  if (!dim[1]) return;
+  expect(shown).toContain(`${dim[1]}${dim[0] ?? ""} c`);
+});
+
+it("renders a stream line by line", () => {
+  const stream = markdownStream();
+  expect(plain(stream.push("# Ti"))).toBe("");
+  expect(stream.partial).toBe("# Ti");
+  expect(plain(stream.push("tle\n```\n**x**"))).toBe("Title\n");
+  expect(plain(stream.end())).toBe("│ **x**\n");
+  expect(plain(stream.push("**y**\n"))).toBe("y\n");
+});
+
+it("prints streamed text with markdown and ends each line", () => {
   let output = "";
   vi.spyOn(process.stdout, "write").mockImplementation((chunk) => {
     output += String(chunk);
     return true;
   });
   const out = printer(true);
-  for (const delta of ["# Ti", "tle\n```\n**x**", "\n```\n- **y", "**"])
+  for (const delta of ["# Ti", "tle\n- **y", "**"])
     out.onEvent({ type: "text_delta", delta });
-  expect(plain(output)).toBe("Title\n│ **x**\n");
+  out.onEvent({ type: "model_finished" } as never);
+  out.onEvent({ type: "text_delta", delta: "next" });
   out.final("ignored");
-  expect(plain(output)).toBe("Title\n│ **x**\n• y\n");
+  expect(plain(output)).toBe("Title\n• y\nnext\n");
   out.reset();
   output = "";
   out.final("**z**");

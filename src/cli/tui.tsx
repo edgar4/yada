@@ -8,7 +8,7 @@ import type {
 import type { RunResult } from "../core/contracts.js";
 import type { AgentEvent } from "../core/hooks.js";
 import type { Commands } from "./coding.js";
-import { renderMarkdown, renderStream } from "./markdown.js";
+import { markdownStream, renderMarkdown } from "./markdown.js";
 import {
   callSummary,
   failureText,
@@ -32,6 +32,7 @@ type Pending = Readonly<{
   resolve: (answer: Approval) => void;
 }>;
 
+const pauseMs = 500;
 const frames = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 let nextId = 0;
 
@@ -146,6 +147,11 @@ function App(props: {
   const streamed = useRef("");
   const started = useRef(0);
   const unread = useRef<string[]>([]);
+  const live = useRef(markdownStream());
+  const shown = useRef("");
+  const draft = useRef("");
+  const lastKey = useRef(0);
+  const asked = useRef(0);
 
   const add = (entry: Omit<Entry, "id">) => {
     setEntries((list) => [...list, { ...entry, id: nextId++ }]);
@@ -153,6 +159,8 @@ function App(props: {
   const flush = (kind: "text" | "plan" = "text") => {
     if (streamed.current.trim()) add({ kind, text: streamed.current.trim() });
     streamed.current = "";
+    shown.current = "";
+    live.current.end();
     setStream("");
   };
 
@@ -160,13 +168,15 @@ function App(props: {
     commands.setApprover(
       (request) =>
         new Promise((resolve) => {
+          asked.current = Date.now();
           setPending({ request, resolve });
         }),
     );
     props.subscribe((event) => {
       if (event.type === "text_delta") {
         streamed.current += event.delta;
-        setStream(streamed.current);
+        shown.current += live.current.push(event.delta);
+        setStream(shown.current + live.current.partial);
       } else if (event.type === "tool_started") {
         flush();
         setRunning((map) =>
@@ -225,10 +235,6 @@ function App(props: {
   function steer(text: string) {
     const value = text.trim();
     if (!value) return;
-    if (value.startsWith("/")) {
-      add({ kind: "info", text: "Commands run after the agent stops." });
-      return;
-    }
     const entry: Entry = { id: nextId++, kind: "user", text: value };
     setQueued((list) => [...list, entry]);
     void agent.steer(value).then((consumed) => {
@@ -296,10 +302,12 @@ function App(props: {
     if (!pending) return;
     add({
       kind: "info",
-      text: `${value === "yes" || value === "always" ? "Allowed" : "Declined"} ${pending.request.tool}${value === "always" ? " for this session" : ""}`,
+      text: `${value === "no" ? "Declined" : "Allowed"} ${pending.request.tool}${value === "always" ? " for this session" : ""}`,
     });
-    if (typeof value === "object") add({ kind: "user", text: value.instead });
-    setTelling(false);
+    if (telling) {
+      setInput(draft.current);
+      setTelling(false);
+    }
     setPending(undefined);
     pending.resolve(value);
   };
@@ -311,34 +319,42 @@ function App(props: {
   };
 
   useInput((char, key) => {
+    const now = Date.now();
+    const paused = now - Math.max(lastKey.current, asked.current) >= pauseMs;
+    lastKey.current = now;
     if (pending && telling && !(key.ctrl && char === "c")) {
-      if (key.escape) setTelling(false);
-      else if (key.return) {
-        const instead = input.trim();
-        if (!instead) return;
-        setInput("");
-        answer({ instead });
+      if (key.escape) {
+        setInput(draft.current);
+        setTelling(false);
+      } else if (key.return) {
+        if (!input.trim()) return;
+        steer(input);
+        answer("no");
       } else edit(char, key);
       return;
     }
     if (pending) {
-      if (char.toLowerCase() === "t") {
+      const choice = { y: "yes", n: "no", a: "always", t: "tell" }[
+        char.toLowerCase()
+      ];
+      if (key.escape || (key.ctrl && char === "c")) answer("no");
+      else if (!paused || !choice) return;
+      else if (choice === "tell") {
+        draft.current = input;
+        setInput("");
         setTelling(true);
-        return;
-      }
-      const choice = { y: "yes", n: "no", a: "always" }[char.toLowerCase()];
-      if (choice) answer(choice as Approval);
-      else if (key.escape || (key.ctrl && char === "c")) answer("no");
+      } else answer(choice as Approval);
       if (key.ctrl && char === "c") controller.current?.abort();
       return;
     }
     if (planReady) {
-      if (!input && Object.hasOwn(planModes, char)) decidePlan(char);
-      else if (key.escape || (key.ctrl && char === "c")) decidePlan("n");
+      if (key.escape || (key.ctrl && char === "c")) decidePlan("n");
       else if (key.return) {
+        const choice = input.trim();
         setInput("");
-        decidePlan("n");
-        if (input.trim().toLowerCase() !== "n") void submit(input);
+        decidePlan(choice);
+        if (!Object.hasOwn(planModes, choice) && choice.toLowerCase() !== "n")
+          void submit(choice);
       } else edit(char, key);
       return;
     }
@@ -353,6 +369,13 @@ function App(props: {
         modes[(modes.indexOf(agent.mode) + 1) % modes.length] ?? "ask";
       setMode(agent.mode);
     } else if (key.return) {
+      if (busy && input.trim().startsWith("/")) {
+        add({
+          kind: "info",
+          text: "Commands run after the agent stops; press Enter again then.",
+        });
+        return;
+      }
       setInput("");
       if (busy) steer(input);
       else void submit(input);
@@ -368,7 +391,7 @@ function App(props: {
       </Static>
       {stream ? (
         <Box marginTop={1}>
-          <Text>{renderStream(stream)}</Text>
+          <Text>{stream}</Text>
         </Box>
       ) : null}
       {[...running].map(([id, summary]) => (
