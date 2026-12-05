@@ -18,7 +18,7 @@ description: "Install yada with curl, PowerShell, Homebrew, WinGet or npm and us
 | WinGet         | `winget install EdgarAlochi.Yada`                      |
 | npm (Node 24+) | `npm install -g @edgaralochi/yada ink react`           |
 
-The installers download a single native binary from the GitHub release and check it against the release's `SHA256SUMS`. The curl script installs to `~/.local/bin` and the PowerShell script to `%LOCALAPPDATA%\Programs\yada`, adding it to your PATH. Set `YADA_INSTALL_DIR` to change the directory, and pin a version with `sh -s -- 0.10.1` or `$env:YADA_VERSION = "0.10.1"`. Homebrew and WinGet upgrade it for you; with the scripts, run them again.
+The installers download a single native binary from the GitHub release and check it against the release's `SHA256SUMS`. The curl script installs to `~/.local/bin` and the PowerShell script to `%LOCALAPPDATA%\Programs\yada`, adding it to your PATH. Set `YADA_INSTALL_DIR` to change the directory, and pin a version with `sh -s -- 0.11.0` or `$env:YADA_VERSION = "0.11.0"`. Homebrew and WinGet upgrade it for you; with the scripts, run them again.
 
 With npm, `ink` and `react` are optional. Without them, `yada` uses the line interface. The native binaries include them.
 

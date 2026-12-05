@@ -8,6 +8,10 @@ description: "Breaking changes between Yada versions and what to change when you
 
 Each section lists what changed in that release and what you may need to change.
 
+## From 0.10 to 0.11
+
+- `createCodingAgent` reads `settings.json` in its `home` (`~/.yada` by default) and the project's `.yada/settings.json`. Their `deny` rules and saved `mode` now apply to your agents too; pass `mode` to override the mode, or `home` to use other settings. An invalid global file makes `createCodingAgent` throw. See [settings](terminal.md#settings).
+
 ## From 0.7 to 0.8
 
 - Stop every 0.7 worker and service process before starting this version. Run events now live in their own records, which 0.7 cannot read; existing conversations migrate on their next write. A 0.7 process left running shows migrated runs without events, may accept pruned run ids again, and sends webhooks and charges cost outside the outbox. Rolling back to 0.7 loses no data: this version reads what 0.7 wrote.
