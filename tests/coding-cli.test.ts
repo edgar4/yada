@@ -6,7 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createCodingAgent, createFakeProvider } from "../src/index.js";
 import { chat, colorDiff, printer, printOnce } from "../src/cli/chat.js";
 import { commands, startCoding } from "../src/cli/coding.js";
-import { say } from "./helpers/fixtures.js";
+import { call, gate, say } from "./helpers/fixtures.js";
 
 vi.mock("../src/cli/tui.js", () => ({
   runTui: vi.fn(
@@ -284,6 +284,84 @@ it("ignores input typed before the approval prompt", async () => {
   input.end();
   await done;
   await expect(readFile(join(root, "a.txt"), "utf8")).rejects.toThrow();
+});
+
+async function plain(script: Parameters<typeof createFakeProvider>[0]) {
+  const input = new PassThrough();
+  const provider = createFakeProvider(script);
+  const out = printer();
+  const agent = await createCodingAgent({
+    root,
+    provider,
+    approve: (request) => handlers.approve(request),
+    onEvent: out.onEvent,
+  });
+  const handlers = commands(agent, { provider: "ollama", model: "m" });
+  const done = chat(agent, out, handlers, "go", input);
+  return { input, provider, done };
+}
+
+it("takes direction while the agent works in the line interface", async () => {
+  const first = gate();
+  const { input, provider, done } = await plain(async (_request, n) => {
+    if (n === 1) {
+      await first.waiting;
+      return call("bash", { command: "rm -rf x" });
+    }
+    return say("done");
+  });
+  await vi.waitFor(() => {
+    expect(provider.requests).toHaveLength(1);
+  });
+  input.write("also b\n");
+  await vi.waitFor(() => {
+    expect(output).toContain("(queued)");
+  });
+  first.release();
+  await vi.waitFor(() => {
+    expect(output).toContain("say what to do instead");
+  });
+  input.write("only x/tmp\n");
+  await vi.waitFor(() => {
+    expect(output).toContain("done");
+  });
+  input.end();
+  await done;
+  expect(provider.requests[1]?.messages.slice(-3)).toMatchObject([
+    {
+      role: "tool",
+      content: expect.stringContaining("instructions follow") as string,
+    },
+    { role: "user", content: "also b" },
+    { role: "user", content: "only x/tmp" },
+  ]);
+});
+
+it("keeps unread direction for the next prompt after a failed turn", async () => {
+  const first = gate();
+  const { input, provider, done } = await plain(async (_request, n) => {
+    if (n > 1) return say("ok");
+    await first.waiting;
+    throw new Error("down");
+  });
+  await vi.waitFor(() => {
+    expect(provider.requests).toHaveLength(1);
+  });
+  input.write("later\n");
+  first.release();
+  await vi.waitFor(() => {
+    expect(output).toContain("The run failed");
+  });
+  input.write("\n");
+  await vi.waitFor(() => {
+    expect(output).toContain("ok");
+  });
+  input.end();
+  await done;
+  expect(provider.requests[1]?.messages).toEqual([
+    { role: "user", content: "go" },
+    { role: "user", content: "later" },
+  ]);
 });
 
 it("shows control characters in previews as text", () => {
