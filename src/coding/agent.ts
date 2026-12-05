@@ -28,7 +28,7 @@ import { codingTools } from "./tools.js";
 
 export type PermissionMode =
   "ask" | "auto-edit" | "auto" | "read-only" | "plan";
-export type Approval = "yes" | "no" | "always";
+export type Approval = "yes" | "no" | "always" | Readonly<{ instead: string }>;
 export type ApprovalRequest = Readonly<{ tool: string; preview: string }>;
 export type Session = {
   id: string;
@@ -142,6 +142,16 @@ export async function createCodingAgent(options: {
   const readOnly = () => mode === "read-only" || mode === "plan";
   let provider = options.provider;
   let session: Session = options.session ?? fresh();
+  let queue: {
+    id: string;
+    content: string;
+    done: (consumed: boolean) => void;
+  }[] = [];
+  let active = false;
+  const enqueue = (content: string) =>
+    new Promise<boolean>((done) => {
+      queue.push({ id: randomUUID(), content, done });
+    });
   function fresh(): Session {
     return {
       id: randomUUID(),
@@ -157,8 +167,11 @@ export async function createCodingAgent(options: {
         ? "yes"
         : await options.approve({ tool, preview });
     if (answer === "always") allowed.add(tool);
-    return answer !== "no";
+    if (typeof answer === "object") void enqueue(answer.instead);
+    return answer;
   };
+  const approved = (answer: Approval) =>
+    answer === "yes" || answer === "always";
   const executeWrite: ActionExecutor = async (tool, call, signal, run) => {
     try {
       const { preview, version } = await tool.prepare(
@@ -171,16 +184,18 @@ export async function createCodingAgent(options: {
         protectedPath(
           relative(root, resolve(root, (call.args as { path: string }).path)),
         );
-      const approved = await confirm(
+      const answer = await confirm(
         tool.spec.name,
         preview,
         mode === "auto-edit" && tool.spec.name !== "bash" && !editsProtected,
       );
-      if (!approved)
+      if (!approved(answer))
         return JSON.stringify({
           error: "denied",
           message:
-            "The user declined this action. Ask what to do instead before trying again.",
+            answer === "no"
+              ? "The user declined this action. Ask what to do instead before trying again."
+              : "The user declined this action. Their instructions follow.",
         });
       if (["edit_file", "write_file"].includes(tool.spec.name)) {
         const path = resolve(root, (call.args as { path: string }).path);
@@ -209,7 +224,7 @@ export async function createCodingAgent(options: {
       (request.requestedSchema as { properties?: object }).properties ?? {},
     );
     if (fields.length || readOnly()) return { action: "decline" };
-    return (await confirm(call.name, request.message))
+    return approved(await confirm(call.name, request.message))
       ? { action: "accept", content: {} }
       : { action: "decline" };
   };
@@ -275,6 +290,9 @@ export async function createCodingAgent(options: {
         signal,
       );
     },
+    steer(text: string): Promise<boolean> {
+      return active ? enqueue(text) : Promise.resolve(false);
+    },
     async send(input: Content, signal: AbortSignal): Promise<RunResult> {
       if (!session.title && typeof input === "string")
         session.title = input.slice(0, 80);
@@ -285,6 +303,7 @@ export async function createCodingAgent(options: {
       changes.push([]);
       let last: RunCheckpoint | undefined;
       const tools = [...base, ...extra];
+      active = true;
       const result = await run({
         provider,
         tools: readOnly()
@@ -310,10 +329,18 @@ export async function createCodingAgent(options: {
             return undefined;
           },
         },
+        drainSteering: () => Promise.resolve(queue),
         persist: (checkpoint) => {
           last = checkpoint;
+          const steered = new Set(checkpoint.steered);
+          for (const item of queue) if (steered.has(item.id)) item.done(true);
+          queue = queue.filter((item) => !steered.has(item.id));
           return Promise.resolve();
         },
+      }).finally(() => {
+        active = false;
+        for (const item of queue) item.done(false);
+        queue = [];
       });
       session.messages = settled(
         last?.messages ?? [

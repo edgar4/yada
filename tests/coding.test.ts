@@ -280,6 +280,65 @@ describe("coding agent", () => {
     expect(await readFile(join(root, "b.txt"), "utf8")).toBe("b");
   });
 
+  it("takes steering messages while it works", async () => {
+    let consumed: Promise<boolean>[] = [];
+    const provider = createFakeProvider((_request, n) => {
+      if (n === 1) consumed = [agent.steer("also b")];
+      if (n === 2) consumed.push(agent.steer("and c"));
+      return n === 1
+        ? call("list_files", { pattern: "*" })
+        : say(`r${String(n)}`);
+    });
+    const agent = await createCodingAgent({
+      root,
+      home,
+      provider,
+      approve: () => Promise.resolve("no"),
+    });
+    expect(await agent.steer("idle")).toBe(false);
+    expect(await agent.send("list", signal)).toMatchObject({ text: "r3" });
+    expect(await Promise.all(consumed)).toEqual([true, true]);
+    expect(provider.requests[1]?.messages.at(-1)).toEqual({
+      role: "user",
+      content: "also b",
+    });
+    expect(
+      agent.session.messages.flatMap((turn) =>
+        turn.role === "user" ? [turn.content] : [],
+      ),
+    ).toEqual(["list", "also b", "and c"]);
+
+    const controller = new AbortController();
+    agent.provider = createFakeProvider(() => {
+      consumed = [agent.steer("late")];
+      controller.abort();
+      return call("list_files", { pattern: "*" });
+    });
+    expect(await agent.send("go", controller.signal)).toEqual({
+      status: "cancelled",
+    });
+    expect(await consumed[0]).toBe(false);
+  });
+
+  it("declines with the user's instructions", async () => {
+    const provider = createFakeProvider((_request, n) =>
+      n === 1 ? call("bash", { command: "rm -rf x" }) : say("ok"),
+    );
+    const agent = await createCodingAgent({
+      root,
+      home,
+      provider,
+      approve: () => Promise.resolve({ instead: "delete only x/tmp" }),
+    });
+    await agent.send("clean", signal);
+    const [result, steer] = provider.requests[1]?.messages.slice(-2) ?? [];
+    expect(result).toMatchObject({
+      role: "tool",
+      content: expect.stringContaining("instructions follow") as string,
+    });
+    expect(steer).toEqual({ role: "user", content: "delete only x/tmp" });
+  });
+
   it("drops unanswered tool calls after a cancelled turn", async () => {
     const controller = new AbortController();
     const agent = await createCodingAgent({
