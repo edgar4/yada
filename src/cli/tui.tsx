@@ -151,6 +151,7 @@ function App(props: {
   const draft = useRef("");
   const lastKey = useRef(0);
   const asked = useRef(0);
+  const typed = useRef(false);
 
   const add = (entry: Omit<Entry, "id">) => {
     setEntries((list) => [...list, { ...entry, id: nextId++ }]);
@@ -168,6 +169,7 @@ function App(props: {
       (request) =>
         new Promise((resolve) => {
           asked.current = Date.now();
+          typed.current = false;
           setPending({ request, resolve });
         }),
     );
@@ -246,7 +248,7 @@ function App(props: {
   }
 
   function restore(text: string) {
-    setInput((value) => [text, value].filter(Boolean).join(" "));
+    setInput((value) => [value, text].filter(Boolean).join(" "));
   }
 
   async function turn(start: (signal: AbortSignal) => Promise<RunResult>) {
@@ -302,6 +304,19 @@ function App(props: {
     pending.resolve(value);
   };
 
+  const direct = () => {
+    if (input.trim().startsWith("/")) {
+      add({
+        kind: "info",
+        text: "Commands run after the agent stops; press Enter again then.",
+      });
+      return;
+    }
+    setInput("");
+    typed.current = false;
+    steer(input);
+  };
+
   const edit = (char: string, key: Key) => {
     if (key.backspace || key.delete) setInput((value) => value.slice(0, -1));
     else if (!key.ctrl && !key.meta && char)
@@ -324,22 +339,21 @@ function App(props: {
       return;
     }
     if (pending) {
-      const choice = { y: "yes", n: "no", a: "always", t: "tell" }[
-        char.toLowerCase()
-      ];
+      const choice =
+        paused && !typed.current
+          ? { y: "yes", n: "no", a: "always", t: "tell" }[char.toLowerCase()]
+          : undefined;
       if (key.escape || (key.ctrl && char === "c")) answer("no");
-      else if (!paused) {
-        if (!key.return) edit(char, key);
-        else if (input.trim()) {
-          setInput("");
-          steer(input);
-        }
-      } else if (!choice) return;
       else if (choice === "tell") {
         draft.current = input;
         setInput("");
         setTelling(true);
-      } else answer(choice as Approval);
+      } else if (choice) answer(choice as Approval);
+      else if (key.return) direct();
+      else {
+        if (paused && char && !key.ctrl && !key.meta) typed.current = true;
+        edit(char, key);
+      }
       if (key.ctrl && char === "c") controller.current?.abort();
       return;
     }
@@ -347,6 +361,7 @@ function App(props: {
       if (key.escape || (key.ctrl && char === "c")) decidePlan("n");
       else if (key.return) {
         const choice = input.trim();
+        if (!choice) return;
         setInput("");
         decidePlan(choice);
         if (!Object.hasOwn(planModes, choice) && choice.toLowerCase() !== "n")
@@ -365,16 +380,11 @@ function App(props: {
         modes[(modes.indexOf(agent.mode) + 1) % modes.length] ?? "ask";
       setMode(agent.mode);
     } else if (key.return) {
-      if (busy && input.trim().startsWith("/")) {
-        add({
-          kind: "info",
-          text: "Commands run after the agent stops; press Enter again then.",
-        });
-        return;
+      if (busy) direct();
+      else {
+        setInput("");
+        void submit(input);
       }
-      setInput("");
-      if (busy) steer(input);
-      else void submit(input);
     } else edit(char, key);
   });
 

@@ -31,7 +31,9 @@ export const help = `Commands:
   /computer [kind]  browser, docker or off: let the agent use a screen
   /exit             quit
 Ctrl+C stops the current turn; press it again on an empty prompt to quit.
-While the agent works, Enter sends it more direction.`;
+While the agent works, Enter sends it more direction.
+At an approval, t (or typed text with --plain) declines and tells the agent
+what to do instead; approval keys count once you pause typing.`;
 
 export function callSummary(call: ToolCall) {
   const args = (call.args ?? {}) as Record<string, unknown>;

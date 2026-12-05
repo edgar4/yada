@@ -33,7 +33,10 @@ async function start(
     columns: 100,
     rows: 40,
   });
-  stdout.resume();
+  let screen = "";
+  stdout.on("data", (chunk) => {
+    screen += String(chunk);
+  });
   vi.stubGlobal("console", Object.assign(Object.create(console), { Console }));
   vi.spyOn(process, "stdin", "get").mockReturnValue(stdin as never);
   vi.spyOn(process, "stdout", "get").mockReturnValue(stdout as never);
@@ -67,6 +70,9 @@ async function start(
   return {
     ref,
     type,
+    get screen() {
+      return screen;
+    },
     exit: async () => {
       await type("/exit", "\r");
       await done;
@@ -133,22 +139,59 @@ it("declines with instructions and keeps keys typed as the prompt opens", async 
   await tui.exit();
 });
 
+it("treats keys as text once the user types into an approval", async () => {
+  const provider = createFakeProvider((_request, n) =>
+    n === 1 ? call("bash", { command: "rm -rf x" }) : say("done"),
+  );
+  const tui = await start(provider);
+  await vi.waitFor(() => {
+    expect(tui.ref.asked).toBe(true);
+  });
+  await sleep(pause);
+  await tui.type("/x", "\r");
+  await vi.waitFor(() => {
+    expect(tui.screen).toContain("Commands run after the agent stops");
+  });
+  await tui.type("\u007f", "\u007f");
+  await sleep(pause);
+  await tui.type("x");
+  await sleep(pause);
+  await tui.type("a", "\r");
+  await sleep(pause);
+  await tui.type("n");
+  await vi.waitFor(() => {
+    expect(provider.requests).toHaveLength(2);
+  });
+  expect(provider.requests[1]?.messages.slice(-2)).toMatchObject([
+    {
+      role: "tool",
+      content: expect.stringContaining("instructions follow") as string,
+    },
+    { role: "user", content: "xa" },
+  ]);
+  await tui.exit();
+});
+
 it("puts unread direction back in the prompt when the turn stops", async () => {
   const first = gate();
   const provider = createFakeProvider(async (_request, n) => {
-    if (n === 1) await first.waiting;
-    return say("done");
+    if (n > 1) return say("done");
+    await first.waiting;
+    throw new Error("down");
   });
   const tui = await start(provider);
-  await tui.type("later", "\r", "\u001b");
+  await tui.type("later", "\r", "first");
   first.release();
+  await vi.waitFor(() => {
+    expect(tui.screen).toContain("The run failed");
+  });
   await tui.type("\r");
   await vi.waitFor(() => {
     expect(provider.requests).toHaveLength(2);
   });
   expect(provider.requests[1]?.messages).toEqual([
     { role: "user", content: "go" },
-    { role: "user", content: "later" },
+    { role: "user", content: "first later" },
   ]);
   await tui.exit();
 });
@@ -165,7 +208,7 @@ it("revises a plan with typed feedback, then runs it", async () => {
     role: "user",
     content: "3 tests too",
   });
-  await tui.type("1", "\r");
+  await tui.type("\r", "1", "\r");
   await vi.waitFor(() => {
     expect(provider.requests).toHaveLength(3);
   });

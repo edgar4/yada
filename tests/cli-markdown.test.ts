@@ -93,6 +93,35 @@ it("renders tables, underlined headings and nested quotes", () => {
   );
 });
 
+it("aligns wide characters and handles heading hashes, links and strikes", () => {
+  expect(
+    plain(
+      renderMarkdown(
+        [
+          "## Done ##",
+          "see [wiki](https://w.org/A_(b)) ~~old~~",
+          "| k | v |",
+          "|---|---|",
+          "| 日本 | 🚀 |",
+          "| é | ab |",
+          "| 👨‍👩‍👧 | ❤️ |",
+        ].join("\n"),
+      ),
+    ),
+  ).toBe(
+    [
+      "Done",
+      "see wiki (https://w.org/A_(b)) old",
+      "k    │ v ",
+      "─────┼───",
+      "日本 │ 🚀",
+      "é    │ ab",
+      "👨‍👩‍👧   │ ❤️",
+    ].join("\n"),
+  );
+  expect(renderMarkdown("~~x~~")).toBe(styleText("strikethrough", "x"));
+});
+
 it("keeps outer styles after inner ones end", () => {
   const shown = renderMarkdown("> a **b** c");
   const dim = styleText("dim", "\0").split("\0");

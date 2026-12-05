@@ -25,9 +25,12 @@ const inline = (text: string) => {
         return `\ue100${String(codes.length - 1)}\ue101`;
       })
       .replace(
-        /!?\[([^\]\n]+)\]\(([^)\s]+)\)/g,
+        /!?\[([^\]\n]+)\]\(((?:[^()\s]|\([^()\s]*\))+)\)/g,
         (_, label: string, url: string) =>
           `${label} (${style("underline", url)})`,
+      )
+      .replace(/~~(?=\S)(.+?)(?<=\S)~~/g, (_, inner: string) =>
+        style("strikethrough", inner),
       )
       .replace(/\*\*\*(?=\S)(.+?)(?<=\S)\*\*\*/g, (_, inner: string) =>
         style("bold", style("italic", inner)),
@@ -50,7 +53,16 @@ const inline = (text: string) => {
 
 const tableRow = /^\s*\|.*\|\s*$/;
 const tableRule = /^\s*\|(\s*:?-+:?\s*\|)+\s*$/;
-const width = (text: string) => stripVTControlCharacters(text).length;
+const wide =
+  /\p{Emoji_Presentation}|️|[ᄀ-ᅟ⺀-〾ぁ-꓏가-힣豈-﫿︰-﹏＀-｠￠-￦\u{20000}-\u{3fffd}]/u;
+const graphemes = new Intl.Segmenter();
+const width = (text: string) =>
+  [...graphemes.segment(stripVTControlCharacters(text))].reduce(
+    (size, { segment }) =>
+      size +
+      (wide.test(segment) ? 2 : /^[\p{M}\p{Cf}]+$/u.test(segment) ? 0 : 1),
+    0,
+  );
 const cells = (row: string) =>
   row
     .trim()
@@ -88,7 +100,7 @@ function table(rows: readonly string[]) {
 }
 
 function block(text: string) {
-  const heading = /^#{1,6}\s+(.*)$/.exec(text);
+  const heading = /^#{1,6}\s+(.*?)(?:\s+#+)?\s*$/.exec(text);
   if (heading) return style("bold", style("cyan", inline(heading[1] ?? "")));
   if (/^\s*([-*_])(\s*\1){2,}\s*$/.test(text))
     return style("dim", "─".repeat(40));

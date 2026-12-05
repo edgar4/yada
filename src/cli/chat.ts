@@ -123,9 +123,10 @@ export async function chat(
       else draft = [draft, text].filter(Boolean).join(" ");
     });
   };
+  const interactive = "isTTY" in input && input.isTTY === true;
   rl.on("line", (line) => {
     const text = line.trim();
-    if (!agent.running || waiting) deliver(line);
+    if (!interactive || !agent.running || waiting) deliver(line);
     else if (text.startsWith("/")) {
       lines.push(text);
       write(styleText("dim", "(runs after the agent stops)\n"));
