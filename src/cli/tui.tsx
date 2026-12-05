@@ -8,6 +8,7 @@ import type {
 import type { RunResult } from "../core/contracts.js";
 import type { AgentEvent } from "../core/hooks.js";
 import type { Commands } from "./coding.js";
+import { renderMarkdown, renderStream } from "./markdown.js";
 import {
   callSummary,
   failureText,
@@ -21,7 +22,7 @@ import {
 
 type Entry = Readonly<{
   id: number;
-  kind: "banner" | "user" | "text" | "tool" | "info" | "error";
+  kind: "banner" | "user" | "text" | "plan" | "tool" | "info" | "error";
   text: string;
   detail?: string;
   failed?: boolean;
@@ -89,10 +90,25 @@ function Item({ entry }: { entry: Entry }) {
       return <Text color="red">{entry.text}</Text>;
     case "info":
       return <Text dimColor>{entry.text}</Text>;
+    case "plan":
+      return (
+        <Box
+          flexDirection="column"
+          borderStyle="round"
+          borderColor="cyan"
+          paddingX={1}
+          marginTop={1}
+        >
+          <Text bold color="cyan">
+            Plan
+          </Text>
+          <Text>{renderMarkdown(entry.text)}</Text>
+        </Box>
+      );
     default:
       return (
         <Box marginTop={1}>
-          <Text>{entry.text}</Text>
+          <Text>{renderMarkdown(entry.text)}</Text>
         </Box>
       );
   }
@@ -134,9 +150,8 @@ function App(props: {
   const add = (entry: Omit<Entry, "id">) => {
     setEntries((list) => [...list, { ...entry, id: nextId++ }]);
   };
-  const flush = () => {
-    if (streamed.current.trim())
-      add({ kind: "text", text: streamed.current.trim() });
+  const flush = (kind: "text" | "plan" = "text") => {
+    if (streamed.current.trim()) add({ kind, text: streamed.current.trim() });
     streamed.current = "";
     setStream("");
   };
@@ -240,7 +255,7 @@ function App(props: {
       if (result.status === "completed") {
         completed = true;
         if (!streamed.current && result.text) streamed.current = result.text;
-        flush();
+        flush(agent.mode === "plan" ? "plan" : "text");
         setPlanReady(agent.mode === "plan");
       } else {
         flush();
@@ -353,7 +368,7 @@ function App(props: {
       </Static>
       {stream ? (
         <Box marginTop={1}>
-          <Text>{stream}</Text>
+          <Text>{renderStream(stream)}</Text>
         </Box>
       ) : null}
       {[...running].map(([id, summary]) => (

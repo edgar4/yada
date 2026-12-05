@@ -154,7 +154,7 @@ export async function startCoding(argv: readonly string[]) {
     : sessions[0];
   if (values.resume && !session)
     throw new Error(`No session ${values.resume} for this directory`);
-  const out = printer();
+  const out = printer(values.print === undefined && process.stdout.isTTY);
   const ref: { handlers?: Commands } = {};
   let listener: Parameters<typeof createCodingAgent>[0]["onEvent"] =
     out.onEvent;
