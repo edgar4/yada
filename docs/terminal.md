@@ -58,11 +58,11 @@ In a session:
 | `/computer [kind]` | Start `browser` or `docker`, `off` to stop, or show the current one |
 | `/exit`            | Quit                                                                |
 
-Replies are shown as formatted markdown: headings, bold, inline code, lists, quotes and code blocks; plans appear in a box. `-p` and piped output print the raw markdown.
+Replies are shown as formatted markdown: headings, bold, inline code, lists, quotes, tables and code blocks; plans appear in a box. `-p` and piped output print the raw markdown.
 
 Ctrl+C or Esc stops the current turn. Ctrl+C on an empty prompt quits. Shift+Tab cycles the permission mode between turns.
 
-While the agent works, type a message and press Enter to give it more direction. It shows as queued until the agent reads it, after the current tool calls finish; until then the agent makes no further edits or commands, so it can reconsider them first. If the turn completes before the agent reads it, the message is sent as the next turn; if the turn fails or is stopped, it goes back into the prompt. A slash command typed while the agent works waits until it stops: `--plain` runs it then, the full-screen interface keeps it in the prompt for you to send. At an approval prompt, `t` lets you decline and tell the agent what to do instead; with `--plain`, type the instructions in place of `y`, `n` or `a`. Approval keys count only after you have stopped typing for half a second, so a message you are typing cannot answer a prompt that opens mid-word.
+While the agent works, type a message and press Enter to give it more direction. It shows as queued until the agent reads it, after the current tool calls finish; until then the agent makes no further edits or commands, so it can reconsider them first. If the turn ends before the agent reads it, the message goes back into the prompt for you to send or edit. A slash command typed while the agent works waits until it stops: `--plain` runs it then, the full-screen interface keeps it in the prompt for you to send. At an approval prompt, `t` lets you decline and tell the agent what to do instead; with `--plain`, type the instructions in place of `y`, `n` or `a`. Approval keys count only after you have stopped typing for half a second; until then your keys keep going to your message, so a prompt that opens mid-word cannot be answered by accident.
 
 ## Permission modes
 
@@ -126,7 +126,7 @@ const agent = await createCodingAgent({
 await agent.send("Add a test for parseConfig", AbortSignal.timeout(600_000));
 ```
 
-While `send` runs, `agent.steer(text)` gives the agent more direction. The message is delivered as a user turn at the next round, after the current tool calls finish. The promise resolves `true` once the agent has read it and `false` if the run ended first; outside a run it resolves `false` at once. While a message is queued, write actions are not run: each returns a `skipped` error, so the model reconsiders them after reading the message. To decline an approval with instructions, call `agent.steer(text)` and then answer `"no"`; the model is told that instructions follow.
+While `send` runs, `agent.steer(text)` gives the agent more direction. The message is delivered as a user turn at the next round, after the current tool calls finish. The promise resolves `true` once the agent has read it and `false` if the run ended first; outside a run it resolves `false` at once. `agent.running` tells whether a run is in progress. While a message is queued, write actions are not run: each returns a `skipped` error, so the model reconsiders them after reading the message. To decline an approval with instructions, call `agent.steer(text)` and then answer `"no"`; the model is told that instructions follow.
 
 `edit_file`, `write_file` and `bash` are write tools, so in `run()` they go through `executeWrite` like any other approved action.
 

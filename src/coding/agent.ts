@@ -289,6 +289,9 @@ export async function createCodingAgent(options: {
         signal,
       );
     },
+    get running() {
+      return active;
+    },
     steer(content: string): Promise<boolean> {
       return new Promise((done) => {
         if (active) queue.push({ id: randomUUID(), content, done });

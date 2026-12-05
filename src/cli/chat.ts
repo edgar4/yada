@@ -108,7 +108,6 @@ export async function chat(
     }
   });
   const lines: string[] = [];
-  const unread: string[] = [];
   let draft = "";
   let waiting: ((line?: string) => void) | undefined;
   let closed = false;
@@ -120,13 +119,13 @@ export async function chat(
     write(styleText("dim", "(queued)\n"));
     void agent.steer(text).then((consumed) => {
       if (consumed) return;
-      if (controller) unread.push(text);
-      else deliver(text);
+      if (waiting && !controller) rl.write(text);
+      else draft = [draft, text].filter(Boolean).join(" ");
     });
   };
   rl.on("line", (line) => {
     const text = line.trim();
-    if (!controller || waiting) deliver(line);
+    if (!agent.running || waiting) deliver(line);
     else if (text.startsWith("/")) {
       lines.push(text);
       write(styleText("dim", "(runs after the agent stops)\n"));
@@ -201,12 +200,11 @@ export async function chat(
     controller = new AbortController();
     out.reset();
     write("\n");
-    let completed = false;
     try {
       let result = await agent.send(input, controller.signal);
       while (result.status === "completed") {
         out.final(result.text);
-        if (agent.mode !== "plan" || unread.length) break;
+        if (agent.mode !== "plan") break;
         write(`${styleText("dim", "─".repeat(40))}\n`);
         const choice = (
           (await ask(
@@ -226,8 +224,7 @@ export async function chat(
           controller.signal,
         );
       }
-      completed = result.status === "completed";
-      if (!completed)
+      if (result.status !== "completed")
         write(
           styleText(
             "red",
@@ -244,9 +241,6 @@ export async function chat(
     } finally {
       controller = undefined;
     }
-    const left = unread.splice(0).join("\n");
-    if (left && completed) pending = [left, pending].filter(Boolean).join("\n");
-    else if (left) draft = left.replaceAll("\n", " ");
   }
   rl.close();
 }

@@ -146,7 +146,6 @@ function App(props: {
   const controller = useRef<AbortController>(undefined);
   const streamed = useRef("");
   const started = useRef(0);
-  const unread = useRef<string[]>([]);
   const live = useRef(markdownStream());
   const shown = useRef("");
   const draft = useRef("");
@@ -242,8 +241,7 @@ function App(props: {
       if (consumed) {
         flush();
         add({ kind: "user", text: value });
-      } else if (controller.current) unread.current.push(value);
-      else restore(value);
+      } else restore(value);
     });
   }
 
@@ -255,11 +253,9 @@ function App(props: {
     controller.current = new AbortController();
     started.current = Date.now();
     setBusy(true);
-    let completed = false;
     try {
       const result = await start(controller.current.signal);
       if (result.status === "completed") {
-        completed = true;
         if (!streamed.current && result.text) streamed.current = result.text;
         flush(agent.mode === "plan" ? "plan" : "text");
         setPlanReady(agent.mode === "plan");
@@ -281,12 +277,6 @@ function App(props: {
       setRunning(new Map());
       setBusy(false);
     }
-    const left = unread.current.splice(0).join("\n");
-    if (!left) return;
-    if (completed) {
-      setPlanReady(false);
-      await submit(left);
-    } else restore(left.replaceAll("\n", " "));
   }
 
   const decidePlan = (choice: string) => {
@@ -338,7 +328,13 @@ function App(props: {
         char.toLowerCase()
       ];
       if (key.escape || (key.ctrl && char === "c")) answer("no");
-      else if (!paused || !choice) return;
+      else if (!paused) {
+        if (!key.return) edit(char, key);
+        else if (input.trim()) {
+          setInput("");
+          steer(input);
+        }
+      } else if (!choice) return;
       else if (choice === "tell") {
         draft.current = input;
         setInput("");
@@ -424,6 +420,8 @@ function App(props: {
             <Text dimColor>
               Type what to do instead · enter to send · esc to go back
             </Text>
+          ) : Date.now() - lastKey.current < pauseMs ? (
+            <Text dimColor>Keys go to your message until you pause</Text>
           ) : null}
         </Box>
       ) : null}

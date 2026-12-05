@@ -1,4 +1,4 @@
-import { styleText } from "node:util";
+import { stripVTControlCharacters, styleText } from "node:util";
 import { printable } from "./format.js";
 
 type Format = Parameters<typeof styleText>[0] & string;
@@ -48,61 +48,122 @@ const inline = (text: string) => {
   );
 };
 
-export function markdownLines() {
+const tableRow = /^\s*\|.*\|\s*$/;
+const tableRule = /^\s*\|(\s*:?-+:?\s*\|)+\s*$/;
+const width = (text: string) => stripVTControlCharacters(text).length;
+const cells = (row: string) =>
+  row
+    .trim()
+    .slice(1, -1)
+    .split(/(?<!\\)\|/)
+    .map((cell) => cell.trim());
+
+function table(rows: readonly string[]) {
+  const aligns = cells(rows[1] ?? "").map((cell) =>
+    cell.endsWith(":") ? (cell.startsWith(":") ? 0.5 : 1) : 0,
+  );
+  const body = [rows[0] ?? "", ...rows.slice(2)].map((row) =>
+    cells(row).map(inline),
+  );
+  const widths = aligns.map((_, column) =>
+    Math.max(...body.map((row) => width(row[column] ?? ""))),
+  );
+  const line = (row: readonly string[]) =>
+    widths
+      .map((size, column) => {
+        const text = row[column] ?? "";
+        const gap = size - width(text);
+        const left = Math.floor(gap * (aligns[column] ?? 0));
+        return " ".repeat(left) + text + " ".repeat(gap - left);
+      })
+      .join(style("dim", " │ "));
+  const [head = [], ...rest] = body;
+  return [
+    style("bold", line(head)),
+    style("dim", widths.map((size) => "─".repeat(size)).join("─┼─")),
+    ...rest.map(line),
+  ]
+    .map((text) => `${text}\n`)
+    .join("");
+}
+
+function block(text: string) {
+  const heading = /^#{1,6}\s+(.*)$/.exec(text);
+  if (heading) return style("bold", style("cyan", inline(heading[1] ?? "")));
+  if (/^\s*([-*_])(\s*\1){2,}\s*$/.test(text))
+    return style("dim", "─".repeat(40));
+  const quote = /^\s*((?:>\s?)+)(.*)$/.exec(text);
+  if (quote) {
+    const depth = (quote[1] ?? "").split(">").length - 1;
+    return `${style("dim", "▎ ".repeat(depth))}${style("dim", style("italic", inline(quote[2] ?? "")))}`;
+  }
+  const bullet = /^(\s*)[-*+]\s+(.*)$/.exec(text);
+  if (bullet) return `${bullet[1] ?? ""}• ${inline(bullet[2] ?? "")}`;
+  return inline(text);
+}
+
+const paragraph = (text: string) =>
+  text.trim() !== "" &&
+  !/^\s*(#{1,6}\s|>|[-*+]\s|\d+[.)]\s|([-*_])(\s*\2){2,}\s*$)/.test(text);
+
+export function markdownStream() {
   let fence: string | undefined;
-  return (line: string): string | undefined => {
+  let held: string[] = [];
+  let partial = "";
+  const release = () => {
+    const lines = held;
+    held = [];
+    if (lines.length > 1 && tableRule.test(lines[1] ?? "")) return table(lines);
+    return lines.map((text) => `${block(text)}\n`).join("");
+  };
+  const feed = (line: string) => {
     const text = printable(line);
     if (fence) {
       const close = /^\s*(`{3,}|~{3,})\s*$/.exec(text)?.[1];
       if (close && close[0] === fence[0] && close.length >= fence.length) {
         fence = undefined;
-        return undefined;
+        return "";
       }
-      return `${style("dim", "│")} ${style("cyan", text)}`;
+      return `${style("dim", "│")} ${style("cyan", text)}\n`;
     }
+    const [first] = held;
+    if (tableRow.test(text) && (first === undefined || tableRow.test(first))) {
+      held.push(text);
+      return "";
+    }
+    const underline = /^\s*(=+|-+)\s*$/.exec(text)?.[1];
+    if (underline && first !== undefined && !tableRow.test(first)) {
+      held = [];
+      return `${block(`${underline.startsWith("=") ? "#" : "##"} ${first}`)}\n`;
+    }
+    const before = release();
     fence = /^\s*(`{3,}(?!.*`)|~{3,})/.exec(text)?.[1];
-    if (fence) return undefined;
-    const heading = /^#{1,6}\s+(.*)$/.exec(text);
-    if (heading) return style("bold", style("cyan", inline(heading[1] ?? "")));
-    if (/^\s*([-*_])(\s*\1){2,}\s*$/.test(text))
-      return style("dim", "─".repeat(40));
-    const quote = /^\s*>\s?(.*)$/.exec(text);
-    if (quote)
-      return `${style("dim", "▎")} ${style("dim", style("italic", inline(quote[1] ?? "")))}`;
-    const bullet = /^(\s*)[-*+]\s+(.*)$/.exec(text);
-    if (bullet) return `${bullet[1] ?? ""}• ${inline(bullet[2] ?? "")}`;
-    return inline(text);
-  };
-}
-
-export const renderMarkdown = (text: string) =>
-  text
-    .split("\n")
-    .map(markdownLines())
-    .filter((line) => line !== undefined)
-    .join("\n");
-
-export function markdownStream() {
-  let render = markdownLines();
-  let partial = "";
-  const shown = (line: string) => {
-    const text = render(line);
-    return text === undefined ? "" : `${text}\n`;
+    if (fence) return before;
+    if (paragraph(text)) {
+      held = [text];
+      return before;
+    }
+    return `${before}${block(text)}\n`;
   };
   return {
     push(delta: string) {
       const lines = (partial + delta).split("\n");
       partial = lines.pop() ?? "";
-      return lines.map(shown).join("");
+      return lines.map(feed).join("");
     },
     get partial() {
-      return printable(partial);
+      return printable([...held, partial].join("\n"));
     },
     end() {
-      const text = partial ? shown(partial) : "";
+      const text = (partial ? feed(partial) : "") + release();
       partial = "";
-      render = markdownLines();
+      fence = undefined;
       return text;
     },
   };
+}
+
+export function renderMarkdown(text: string) {
+  const stream = markdownStream();
+  return (stream.push(text) + stream.end()).replace(/\n$/, "");
 }

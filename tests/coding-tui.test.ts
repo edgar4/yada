@@ -95,7 +95,7 @@ it("steers a running turn before it changes anything", async () => {
   await tui.exit();
 });
 
-it("declines with instructions and ignores keys typed as the prompt opens", async () => {
+it("declines with instructions and keeps keys typed as the prompt opens", async () => {
   const first = gate();
   const provider = createFakeProvider(async (_request, n) => {
     if (n > 2) return say("done");
@@ -109,7 +109,7 @@ it("declines with instructions and ignores keys typed as the prompt opens", asyn
   await vi.waitFor(() => {
     expect(tui.ref.asked).toBe(true);
   });
-  await tui.type("a");
+  await tui.type(" ", "t", "o", "o");
   await sleep(pause);
   await tui.type("t", "only x/tmp", "\r");
   await vi.waitFor(() => {
@@ -128,7 +128,7 @@ it("declines with instructions and ignores keys typed as the prompt opens", asyn
   });
   expect(provider.requests[2]?.messages.at(-1)).toEqual({
     role: "user",
-    content: "my draft",
+    content: "my draft too",
   });
   await tui.exit();
 });
