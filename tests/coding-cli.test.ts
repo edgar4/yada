@@ -86,7 +86,7 @@ it("chats, approves tools and runs commands in the line interface", async () => 
 
 it("asks to run a plan in the line interface", async () => {
   const provider = createFakeProvider((_request, n) =>
-    say(n === 1 ? "1. step" : n === 2 ? "1. revised" : "ran"),
+    say(["1. step", "1. revised", "1. shorter"][n - 1] ?? "ran"),
   );
   const out = printer();
   const agent = await createCodingAgent({
@@ -111,6 +111,14 @@ it("asks to run a plan in the line interface", async () => {
   input.write("change it\n");
   await vi.waitFor(() => {
     expect(output).toContain("1. revised");
+  });
+  input.write("make it shorter\n");
+  await vi.waitFor(() => {
+    expect(provider.requests).toHaveLength(3);
+  });
+  expect(provider.requests[2]?.messages.at(-1)).toEqual({
+    role: "user",
+    content: "make it shorter",
   });
   input.write("3\n");
   await vi.waitFor(() => {

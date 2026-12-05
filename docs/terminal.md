@@ -74,7 +74,7 @@ While the agent works, type a message and press Enter to give it more direction.
 
 `ask` is the default. `-p` defaults to `read-only`, since nobody is there to approve. Answering "always" allows that tool for the rest of the session. Every edit and new file shows a diff first. Paths outside the project, including through symlinks, are refused. In `auto-edit`, writes under `.git` or `.husky` still ask. Shell commands do not see `YADA_*` environment variables. Answers to approval prompts must be typed after the prompt appears. `/undo` restores files only; it cannot undo shell commands.
 
-In `plan` mode the agent reads the code and replies with a numbered plan: the files to change and the checks that verify them. yada then asks whether to run it: `1` in `ask`, `2` in `auto-edit` or `3` in `auto`, which switches to that mode and carries the plan out. `n` stays in `plan` so you can ask for changes. With `-p`, it prints the plan and exits. In your own agents, `agent.execute(mode, signal)` runs the approved plan.
+In `plan` mode the agent reads the code and replies with a numbered plan: the files to change and the checks that verify them. yada then asks whether to run it: `1` in `ask`, `2` in `auto-edit` or `3` in `auto`, which switches to that mode and carries the plan out. Typing anything else asks for changes to the plan, and `n` or Esc stays in `plan` without sending anything. With `-p`, it prints the plan and exits. In your own agents, `agent.execute(mode, signal)` runs the approved plan.
 
 ## Tools
 
