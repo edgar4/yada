@@ -1,4 +1,4 @@
-import { Box, render, Static, Text, useApp, useInput } from "ink";
+import { Box, render, Static, Text, useApp, useInput, type Key } from "ink";
 import { useEffect, useRef, useState } from "react";
 import type {
   Approval,
@@ -121,12 +121,15 @@ function App(props: {
   const [input, setInput] = useState("");
   const [pending, setPending] = useState<Pending>();
   const [planReady, setPlanReady] = useState(false);
+  const [queued, setQueued] = useState<readonly Entry[]>([]);
+  const [telling, setTelling] = useState(false);
   const [tokens, setTokens] = useState({ input: 0, output: 0 });
   const [mode, setMode] = useState(agent.mode);
   const [tick, setTick] = useState(0);
   const controller = useRef<AbortController>(undefined);
   const streamed = useRef("");
   const started = useRef(0);
+  const unread = useRef<string[]>([]);
 
   const add = (entry: Omit<Entry, "id">) => {
     setEntries((list) => [...list, { ...entry, id: nextId++ }]);
@@ -204,13 +207,38 @@ function App(props: {
     await turn((signal) => agent.send(value, signal));
   }
 
+  function steer(text: string) {
+    const value = text.trim();
+    if (!value) return;
+    if (value.startsWith("/")) {
+      add({ kind: "info", text: "Commands run after the agent stops." });
+      return;
+    }
+    const entry: Entry = { id: nextId++, kind: "user", text: value };
+    setQueued((list) => [...list, entry]);
+    void agent.steer(value).then((consumed) => {
+      setQueued((list) => list.filter((item) => item !== entry));
+      if (consumed) {
+        flush();
+        add({ kind: "user", text: value });
+      } else if (controller.current) unread.current.push(value);
+      else restore(value);
+    });
+  }
+
+  function restore(text: string) {
+    setInput((value) => [text, value].filter(Boolean).join(" "));
+  }
+
   async function turn(start: (signal: AbortSignal) => Promise<RunResult>) {
     controller.current = new AbortController();
     started.current = Date.now();
     setBusy(true);
+    let completed = false;
     try {
       const result = await start(controller.current.signal);
       if (result.status === "completed") {
+        completed = true;
         if (!streamed.current && result.text) streamed.current = result.text;
         flush();
         setPlanReady(agent.mode === "plan");
@@ -232,6 +260,12 @@ function App(props: {
       setRunning(new Map());
       setBusy(false);
     }
+    const left = unread.current.splice(0).join("\n");
+    if (!left) return;
+    if (completed) {
+      setPlanReady(false);
+      await submit(left);
+    } else restore(left.replaceAll("\n", " "));
   }
 
   const decidePlan = (choice: string) => {
@@ -247,14 +281,36 @@ function App(props: {
     if (!pending) return;
     add({
       kind: "info",
-      text: `${value === "no" ? "Declined" : "Allowed"} ${pending.request.tool}${value === "always" ? " for this session" : ""}`,
+      text: `${value === "yes" || value === "always" ? "Allowed" : "Declined"} ${pending.request.tool}${value === "always" ? " for this session" : ""}`,
     });
+    if (typeof value === "object") add({ kind: "user", text: value.instead });
+    setTelling(false);
     setPending(undefined);
     pending.resolve(value);
   };
 
+  const edit = (char: string, key: Key) => {
+    if (key.backspace || key.delete) setInput((value) => value.slice(0, -1));
+    else if (!key.ctrl && !key.meta && char)
+      setInput((value) => value + char.replace(/\r?\n/g, " "));
+  };
+
   useInput((char, key) => {
+    if (pending && telling && !(key.ctrl && char === "c")) {
+      if (key.escape) setTelling(false);
+      else if (key.return) {
+        const instead = input.trim();
+        if (!instead) return;
+        setInput("");
+        answer({ instead });
+      } else edit(char, key);
+      return;
+    }
     if (pending) {
+      if (char.toLowerCase() === "t") {
+        setTelling(true);
+        return;
+      }
       const choice = { y: "yes", n: "no", a: "always" }[char.toLowerCase()];
       if (choice) answer(choice as Approval);
       else if (key.escape || (key.ctrl && char === "c")) answer("no");
@@ -282,16 +338,14 @@ function App(props: {
         modes[(modes.indexOf(agent.mode) + 1) % modes.length] ?? "ask";
       setMode(agent.mode);
     } else if (key.return) {
-      if (busy) return;
       setInput("");
-      void submit(input);
-    } else if (key.backspace || key.delete)
-      setInput((value) => value.slice(0, -1));
-    else if (!key.ctrl && !key.meta && char)
-      setInput((value) => value + char.replace(/\r?\n/g, " "));
+      if (busy) steer(input);
+      else void submit(input);
+    } else edit(char, key);
   });
 
   const seconds = Math.floor((Date.now() - started.current) / 1000);
+  const typing = pending ? telling : !planReady;
   return (
     <Box flexDirection="column">
       <Static items={entries}>
@@ -308,6 +362,11 @@ function App(props: {
           {summary}
         </Text>
       ))}
+      {queued.map((entry) => (
+        <Text key={entry.id} dimColor>
+          {"  "}queued › {entry.text}
+        </Text>
+      ))}
       {pending ? (
         <Box
           flexDirection="column"
@@ -320,8 +379,14 @@ function App(props: {
           <Diff preview={pending.request.preview} />
           <Text>
             <Text color="green">[y]es</Text> <Text color="red">[n]o</Text>{" "}
-            <Text color="cyan">[a]lways this session</Text>
+            <Text color="cyan">[a]lways this session</Text>{" "}
+            <Text color="magenta">[t]ell it what to do instead</Text>
           </Text>
+          {telling ? (
+            <Text dimColor>
+              Type what to do instead · enter to send · esc to go back
+            </Text>
+          ) : null}
         </Box>
       ) : null}
       {planReady ? (
@@ -336,18 +401,19 @@ function App(props: {
       ) : null}
       {busy && !pending && running.size === 0 ? (
         <Text color="yellow">
-          {frames[tick % frames.length]} Thinking… {seconds}s · esc to stop
+          {frames[tick % frames.length]} Thinking… {seconds}s · esc to stop ·
+          enter to add direction
         </Text>
       ) : null}
       <Box
         borderStyle="round"
-        borderColor={busy || planReady ? "gray" : "cyan"}
+        borderColor={typing ? "cyan" : "gray"}
         paddingX={1}
         marginTop={1}
       >
         <Text color="cyan">› </Text>
         <Text>{input}</Text>
-        {busy || planReady ? null : <Text inverse> </Text>}
+        {typing ? <Text inverse> </Text> : null}
       </Box>
       <Text dimColor>
         {" "}
