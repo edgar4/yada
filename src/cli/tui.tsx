@@ -12,6 +12,7 @@ import {
   callSummary,
   failureText,
   help,
+  modes,
   planModes,
   planQuestion,
   printable,
@@ -275,7 +276,12 @@ function App(props: {
       else if (input) setInput("");
       else exit();
     } else if (key.escape) controller.current?.abort();
-    else if (key.return) {
+    else if (key.tab && key.shift) {
+      if (busy) return;
+      agent.mode =
+        modes[(modes.indexOf(agent.mode) + 1) % modes.length] ?? "ask";
+      setMode(agent.mode);
+    } else if (key.return) {
       if (busy) return;
       setInput("");
       void submit(input);
@@ -345,8 +351,9 @@ function App(props: {
       </Box>
       <Text dimColor>
         {" "}
-        {agent.provider.name} · mode {mode} · {tokens.input.toLocaleString()} in
-        / {tokens.output.toLocaleString()} out
+        {agent.provider.name} · mode {mode} (shift+tab) ·{" "}
+        {tokens.input.toLocaleString()} in / {tokens.output.toLocaleString()}{" "}
+        out
         {agent.session.title ? ` · ${agent.session.title.slice(0, 40)}` : ""}
       </Text>
     </Box>

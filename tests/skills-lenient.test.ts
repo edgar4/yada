@@ -31,3 +31,18 @@ it("skips invalid, duplicate and symlinked skills when lenient", async () => {
   expect(lenient.warnings.join("\n")).toMatch(/plain[\s\S]*Skipped/i);
   await expect(loadSkills(options)).rejects.toThrow();
 });
+
+it("ignores identical copies of a skill when lenient", async () => {
+  const base = await mkdtemp(join(tmpdir(), "yada-lenient-"));
+  for (const dir of ["first", "second"]) {
+    await mkdir(join(base, dir, "same"), { recursive: true });
+    await writeFile(join(base, dir, "same", "SKILL.md"), skill("same"));
+  }
+  const loaded = await loadSkills({
+    directories: [join(base, "first"), join(base, "second")],
+    authorize: () => Promise.resolve(true),
+    lenient: true,
+  });
+  expect(loaded.skills.map((item) => item.name)).toEqual(["same"]);
+  expect(loaded.warnings).toEqual([]);
+});

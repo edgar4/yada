@@ -58,7 +58,7 @@ In a session:
 | `/computer [kind]` | Start `browser` or `docker`, `off` to stop, or show the current one |
 | `/exit`            | Quit                                                                |
 
-Ctrl+C or Esc stops the current turn. Ctrl+C on an empty prompt quits.
+Ctrl+C or Esc stops the current turn. Ctrl+C on an empty prompt quits. Shift+Tab cycles the permission mode between turns.
 
 ## Permission modes
 
@@ -85,7 +85,7 @@ In `plan` mode the agent reads the code and replies with a numbered plan: the fi
 | `write_file` | Create or overwrite a file                                     |
 | `bash`       | Run a command in the project, with a timeout and capped output |
 
-Skills in `.claude/skills`, `.agents/skills` and `~/.yada/skills` are loaded too; invalid or duplicate skills are skipped with a warning, and the first directory wins.
+Skills in `.claude/skills`, `.agents/skills` and `~/.yada/skills` are loaded too; identical copies of a skill are ignored, invalid or conflicting duplicates are skipped and listed on one warning line, and the first directory wins.
 
 ## Computer use
 

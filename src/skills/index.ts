@@ -67,7 +67,18 @@ async function scan(
         const source = files.get("SKILL.md");
         if (source === undefined)
           throw new Error(`Skill ${name}: missing SKILL.md`);
-        if (skills.has(name)) throw new Error(`Duplicate skill name: ${name}`);
+        const existing = skills.get(name);
+        if (existing) {
+          if (
+            lenient &&
+            existing.files.size === files.size &&
+            [...files].every(
+              ([file, content]) => existing.files.get(file) === content,
+            )
+          )
+            continue;
+          throw new Error(`Duplicate skill name: ${name}`);
+        }
         if (skills.size >= 50)
           throw new Error("At most 50 skills may be loaded per profile");
         const parsed = parseSkill(source, name);

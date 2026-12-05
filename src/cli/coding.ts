@@ -1,4 +1,5 @@
 import { existsSync } from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import {
@@ -166,7 +167,8 @@ export async function startCoding(argv: readonly string[]) {
       ref.handlers?.approve(request) ?? Promise.resolve("no"),
     onEvent: (event) => listener?.(event),
   });
-  for (const warning of agent.warnings) console.error(warning);
+  if (agent.warnings.length)
+    console.error(agent.warnings.join("; ").replaceAll(homedir(), "~"));
   const handlers = (ref.handlers = commands(agent, config));
   if (values.computer) console.error(await handlers.computer(values.computer));
   try {
