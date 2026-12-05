@@ -423,7 +423,14 @@ function App(props: {
           <Text>
             <Text color="green">[y]es</Text> <Text color="red">[n]o</Text>{" "}
             <Text color="cyan">[a]lways this session</Text>{" "}
-            <Text color="blue">{"[d]on't ask again"}</Text>{" "}
+            <Text color="blue">
+              [d]on&apos;t ask again for{" "}
+              {printable(
+                pending.request.rule.length > 60
+                  ? `${pending.request.rule.slice(0, 59)}…`
+                  : pending.request.rule,
+              )}
+            </Text>{" "}
             <Text color="magenta">[t]ell it what to do instead</Text>
           </Text>
           {telling ? (

@@ -153,13 +153,13 @@ export async function chat(
       signal?.addEventListener("abort", () => waiting?.(), { once: true });
     });
   };
-  commands.setApprover(async ({ tool, preview }) => {
+  commands.setApprover(async ({ tool, preview, rule }) => {
     write(`\n${colorDiff(preview)}\n`);
     const answer = (
       (await ask(
         styleText(
           "yellow",
-          `Allow ${tool}? [y]es / [n]o / [a]lways this session / [d]on't ask again, or say what to do instead: `,
+          `Allow ${tool}? [y]es / [n]o / [a]lways this session / [d]on't ask again for ${printable(rule)}, or say what to do instead: `,
         ),
         controller?.signal,
         true,

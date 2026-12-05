@@ -150,7 +150,7 @@ export async function startCoding(argv: readonly string[]) {
   if (existsSync(envFile)) process.loadEnvFile(envFile);
   const config = providerConfigFromEnv(process.env);
   const root = process.cwd();
-  const { untrusted } = await loadSettings(root, defaultHome());
+  const { untrusted, changed } = await loadSettings(root, defaultHome());
   if (untrusted && values.print === undefined && process.stdin.isTTY) {
     const rl = createInterface({
       input: process.stdin,
@@ -162,7 +162,7 @@ export async function startCoding(argv: readonly string[]) {
         `allow ${untrusted.permissions.allow.join(", ")}`,
     ].filter(Boolean);
     const answer = await rl.question(
-      `.yada/settings.json here sets ${sets.join(" and ")}. Trust this project? [y/N] `,
+      `.yada/settings.json here ${changed ? "changed since you trusted it and now sets" : "sets"} ${sets.join(" and ")}. Trust this project? [y/N] `,
     );
     rl.close();
     if (/^y(es)?$/i.test(answer.trim()))
@@ -187,6 +187,9 @@ export async function startCoding(argv: readonly string[]) {
     approve: (request) =>
       ref.handlers?.approve(request) ?? Promise.resolve("no"),
     onEvent: (event) => listener?.(event),
+    onWarning: (message) => {
+      console.error(message);
+    },
   });
   if (agent.warnings.length)
     console.error(agent.warnings.join("; ").replaceAll(homedir(), "~"));
