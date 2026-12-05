@@ -165,13 +165,13 @@ export async function createCodingAgent(options: {
     if (answer === "always") allowed.add(tool);
     return answer !== "no";
   };
+  const skipped = JSON.stringify({
+    error: "skipped",
+    message:
+      "Not run: the user sent new instructions, which follow. Run it again only if it still fits them.",
+  });
   const executeWrite: ActionExecutor = async (tool, call, signal, run) => {
-    if (queue.length)
-      return JSON.stringify({
-        error: "skipped",
-        message:
-          "Not run: the user sent new instructions, which follow. Run it again only if it still fits them.",
-      });
+    if (queue.length) return skipped;
     try {
       const { preview, version } = await tool.prepare(
         call.args,
@@ -195,6 +195,7 @@ export async function createCodingAgent(options: {
             ? "The user declined this action. Their instructions follow."
             : "The user declined this action. Ask what to do instead before trying again.",
         });
+      if (queue.length) return skipped;
       if (["edit_file", "write_file"].includes(tool.spec.name)) {
         const path = resolve(root, (call.args as { path: string }).path);
         changes.at(-1)?.push({
@@ -223,7 +224,7 @@ export async function createCodingAgent(options: {
     );
     if (fields.length || readOnly() || queue.length)
       return { action: "decline" };
-    return (await confirm(call.name, request.message))
+    return (await confirm(call.name, request.message)) && !queue.length
       ? { action: "accept", content: {} }
       : { action: "decline" };
   };
@@ -288,6 +289,9 @@ export async function createCodingAgent(options: {
         "The plan is approved. Carry it out, then run the checks it names.",
         signal,
       );
+    },
+    get running() {
+      return active;
     },
     steer(content: string): Promise<boolean> {
       return new Promise((done) => {

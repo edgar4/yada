@@ -146,7 +146,6 @@ function App(props: {
   const controller = useRef<AbortController>(undefined);
   const streamed = useRef("");
   const started = useRef(0);
-  const unread = useRef<string[]>([]);
   const live = useRef(markdownStream());
   const shown = useRef("");
   const draft = useRef("");
@@ -242,24 +241,21 @@ function App(props: {
       if (consumed) {
         flush();
         add({ kind: "user", text: value });
-      } else if (controller.current) unread.current.push(value);
-      else restore(value);
+      } else restore(value);
     });
   }
 
   function restore(text: string) {
-    setInput((value) => [text, value].filter(Boolean).join(" "));
+    setInput((value) => [value, text].filter(Boolean).join(" "));
   }
 
   async function turn(start: (signal: AbortSignal) => Promise<RunResult>) {
     controller.current = new AbortController();
     started.current = Date.now();
     setBusy(true);
-    let completed = false;
     try {
       const result = await start(controller.current.signal);
       if (result.status === "completed") {
-        completed = true;
         if (!streamed.current && result.text) streamed.current = result.text;
         flush(agent.mode === "plan" ? "plan" : "text");
         setPlanReady(agent.mode === "plan");
@@ -281,12 +277,6 @@ function App(props: {
       setRunning(new Map());
       setBusy(false);
     }
-    const left = unread.current.splice(0).join("\n");
-    if (!left) return;
-    if (completed) {
-      setPlanReady(false);
-      await submit(left);
-    } else restore(left.replaceAll("\n", " "));
   }
 
   const decidePlan = (choice: string) => {
@@ -312,6 +302,18 @@ function App(props: {
     pending.resolve(value);
   };
 
+  const direct = () => {
+    if (input.trim().startsWith("/")) {
+      add({
+        kind: "info",
+        text: "Commands run after the agent stops; press Enter again then.",
+      });
+      return;
+    }
+    setInput("");
+    steer(input);
+  };
+
   const edit = (char: string, key: Key) => {
     if (key.backspace || key.delete) setInput((value) => value.slice(0, -1));
     else if (!key.ctrl && !key.meta && char)
@@ -334,16 +336,18 @@ function App(props: {
       return;
     }
     if (pending) {
-      const choice = { y: "yes", n: "no", a: "always", t: "tell" }[
-        char.toLowerCase()
-      ];
+      const choice =
+        paused && !input
+          ? { y: "yes", n: "no", a: "always", t: "tell" }[char.toLowerCase()]
+          : undefined;
       if (key.escape || (key.ctrl && char === "c")) answer("no");
-      else if (!paused || !choice) return;
       else if (choice === "tell") {
         draft.current = input;
         setInput("");
         setTelling(true);
-      } else answer(choice as Approval);
+      } else if (choice) answer(choice as Approval);
+      else if (key.return) direct();
+      else edit(char, key);
       if (key.ctrl && char === "c") controller.current?.abort();
       return;
     }
@@ -351,6 +355,7 @@ function App(props: {
       if (key.escape || (key.ctrl && char === "c")) decidePlan("n");
       else if (key.return) {
         const choice = input.trim();
+        if (!choice) return;
         setInput("");
         decidePlan(choice);
         if (!Object.hasOwn(planModes, choice) && choice.toLowerCase() !== "n")
@@ -369,16 +374,11 @@ function App(props: {
         modes[(modes.indexOf(agent.mode) + 1) % modes.length] ?? "ask";
       setMode(agent.mode);
     } else if (key.return) {
-      if (busy && input.trim().startsWith("/")) {
-        add({
-          kind: "info",
-          text: "Commands run after the agent stops; press Enter again then.",
-        });
-        return;
+      if (busy) direct();
+      else {
+        setInput("");
+        void submit(input);
       }
-      setInput("");
-      if (busy) steer(input);
-      else void submit(input);
     } else edit(char, key);
   });
 
@@ -424,6 +424,8 @@ function App(props: {
             <Text dimColor>
               Type what to do instead · enter to send · esc to go back
             </Text>
+          ) : Date.now() - lastKey.current < pauseMs ? (
+            <Text dimColor>Keys go to your message until you pause</Text>
           ) : null}
         </Box>
       ) : null}

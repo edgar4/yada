@@ -362,6 +362,27 @@ describe("coding agent", () => {
     await expect(readFile(join(root, "y"))).rejects.toThrow();
   });
 
+  it("skips an approved change when instructions arrive during the approval", async () => {
+    const provider = createFakeProvider((_request, n) =>
+      n === 1 ? call("write_file", { path: "y", content: "" }) : say("ok"),
+    );
+    const agent = await createCodingAgent({
+      root,
+      home,
+      provider,
+      approve: () => {
+        void agent.steer("not y");
+        return Promise.resolve("yes");
+      },
+    });
+    await agent.send("make y", signal);
+    expect(provider.requests[1]?.messages.slice(-2)).toMatchObject([
+      { role: "tool", content: expect.stringContaining("Not run") as string },
+      { role: "user", content: "not y" },
+    ]);
+    await expect(readFile(join(root, "y"))).rejects.toThrow();
+  });
+
   it("drops unanswered tool calls after a cancelled turn", async () => {
     const controller = new AbortController();
     const agent = await createCodingAgent({

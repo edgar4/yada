@@ -294,8 +294,11 @@ it("ignores input typed before the approval prompt", async () => {
   await expect(readFile(join(root, "a.txt"), "utf8")).rejects.toThrow();
 });
 
-async function plain(script: Parameters<typeof createFakeProvider>[0]) {
-  const input = new PassThrough();
+async function plain(
+  script: Parameters<typeof createFakeProvider>[0],
+  isTTY = true,
+) {
+  const input = Object.assign(new PassThrough(), { isTTY });
   const provider = createFakeProvider(script);
   const out = printer();
   const agent = await createCodingAgent({
@@ -383,6 +386,29 @@ it("keeps unread direction for the next prompt after a failed turn", async () =>
   expect(provider.requests[1]?.messages).toEqual([
     { role: "user", content: "go" },
     { role: "user", content: "later" },
+  ]);
+});
+
+it("runs piped lines after the turn instead of steering it", async () => {
+  const first = gate();
+  const { input, provider, done } = await plain(async (_request, n) => {
+    if (n === 1) await first.waiting;
+    return say(`${String(n)}.`);
+  }, false);
+  await vi.waitFor(() => {
+    expect(provider.requests).toHaveLength(1);
+  });
+  input.write("next\n");
+  first.release();
+  await vi.waitFor(() => {
+    expect(provider.requests).toHaveLength(2);
+  });
+  input.end();
+  await done;
+  expect(output).not.toContain("(queued)");
+  expect(provider.requests[1]?.messages.slice(-2)).toMatchObject([
+    { role: "assistant", content: "1." },
+    { role: "user", content: "next" },
   ]);
 });
 
