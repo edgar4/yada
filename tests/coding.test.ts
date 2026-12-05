@@ -467,7 +467,9 @@ describe("terminal commands", () => {
     });
     const config = { provider: "anthropic", apiKey: "k", model: "m" } as const;
     const handle = commands(agent, config);
-    expect(await handle.approve({ tool: "t", preview: "" })).toBe("no");
+    expect(await handle.approve({ tool: "t", preview: "", rule: "t" })).toBe(
+      "no",
+    );
     expect(await handle.run("/exit", "h")).toBeNull();
     expect(await handle.run("/help", "h")).toBe("h");
     expect(await handle.run("/resume", "h")).toBe(

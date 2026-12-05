@@ -32,8 +32,9 @@ export const help = `Commands:
   /exit             quit
 Ctrl+C stops the current turn; press it again on an empty prompt to quit.
 While the agent works, Enter sends it more direction.
-At an approval, t (or typed text with --plain) declines and tells the agent
-what to do instead; approval keys count after a pause, with nothing typed.`;
+At an approval, d saves it to .yada/settings.json so it is not asked again,
+and t (or typed text with --plain) declines and tells the agent what to do
+instead; approval keys count after a pause, with nothing typed.`;
 
 export function callSummary(call: ToolCall) {
   const args = (call.args ?? {}) as Record<string, unknown>;

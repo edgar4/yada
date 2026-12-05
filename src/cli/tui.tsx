@@ -292,7 +292,10 @@ function App(props: {
     if (!pending) return;
     add({
       kind: "info",
-      text: `${value === "no" ? "Declined" : "Allowed"} ${pending.request.tool}${value === "always" ? " for this session" : ""}`,
+      text:
+        value === "save"
+          ? `Allowed ${pending.request.rule} from now on in this project`
+          : `${value === "no" ? "Declined" : "Allowed"} ${pending.request.tool}${value === "always" ? " for this session" : ""}`,
     });
     if (telling) {
       setInput(draft.current);
@@ -338,7 +341,9 @@ function App(props: {
     if (pending) {
       const choice =
         paused && !input
-          ? { y: "yes", n: "no", a: "always", t: "tell" }[char.toLowerCase()]
+          ? { y: "yes", n: "no", a: "always", d: "save", t: "tell" }[
+              char.toLowerCase()
+            ]
           : undefined;
       if (key.escape || (key.ctrl && char === "c")) answer("no");
       else if (choice === "tell") {
@@ -418,6 +423,7 @@ function App(props: {
           <Text>
             <Text color="green">[y]es</Text> <Text color="red">[n]o</Text>{" "}
             <Text color="cyan">[a]lways this session</Text>{" "}
+            <Text color="blue">{"[d]on't ask again"}</Text>{" "}
             <Text color="magenta">[t]ell it what to do instead</Text>
           </Text>
           {telling ? (

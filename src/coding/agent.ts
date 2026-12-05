@@ -26,12 +26,17 @@ import { run } from "../core/runtime.js";
 import { readTool } from "../core/tool.js";
 import { loadSkills } from "../skills/index.js";
 import { codingSystem } from "./context.js";
+import { loadSettings, matches, ruleFor, saveRule } from "./settings.js";
 import { codingTools, truncate } from "./tools.js";
 
 export type PermissionMode =
   "ask" | "auto-edit" | "auto" | "read-only" | "plan";
-export type Approval = "yes" | "no" | "always";
-export type ApprovalRequest = Readonly<{ tool: string; preview: string }>;
+export type Approval = "yes" | "no" | "always" | "save";
+export type ApprovalRequest = Readonly<{
+  tool: string;
+  preview: string;
+  rule: string;
+}>;
 export type Session = {
   id: string;
   root: string;
@@ -134,6 +139,7 @@ export async function createCodingAgent(options: {
   const root = resolve(options.root);
   const home = options.home ?? defaultHome();
   const identity = { actorId: username(), tenantId: "local" };
+  const settings = await loadSettings(root, home);
   const skills = await loadSkills({
     directories: [
       join(root, ".claude", "skills"),
@@ -194,7 +200,7 @@ export async function createCodingAgent(options: {
   const allowed = new Set<string>();
   const changes: { path: string; before: string | undefined }[][] = [];
   let note = "";
-  let mode = options.mode ?? "ask";
+  let mode = options.mode ?? settings.mode ?? "ask";
   const readOnly = () => mode === "read-only" || mode === "plan";
   let provider = options.provider;
   let session: Session = options.session ?? fresh();
@@ -213,12 +219,26 @@ export async function createCodingAgent(options: {
       messages: [],
     };
   }
-  const confirm = async (tool: string, preview: string, automatic = false) => {
+  const denied = ({ name, args }: { name: string; args: unknown }) =>
+    settings.deny.some((rule) => matches(rule, name, args, root, true));
+  const confirm = async (
+    { name, args }: { name: string; args: unknown },
+    preview: string,
+    automatic = false,
+  ) => {
+    const rule = ruleFor(name, args);
     const answer =
-      automatic || allowed.has(tool) || mode === "auto"
+      automatic ||
+      allowed.has(name) ||
+      mode === "auto" ||
+      settings.allow.some((item) => matches(item, name, args, root))
         ? "yes"
-        : await options.approve({ tool, preview });
-    if (answer === "always") allowed.add(tool);
+        : await options.approve({ tool: name, preview, rule });
+    if (answer === "always") allowed.add(name);
+    if (answer === "save") {
+      settings.allow.push(rule);
+      await saveRule(root, home, rule);
+    }
     return answer !== "no";
   };
   const skipped = JSON.stringify({
@@ -228,6 +248,12 @@ export async function createCodingAgent(options: {
   });
   const executeWrite: ActionExecutor = async (tool, call, signal, run) => {
     if (queue.length) return skipped;
+    if (denied(call))
+      return JSON.stringify({
+        error: "denied",
+        message:
+          "A deny rule in the user's settings blocks this action. Do not try it another way; tell the user if it is needed.",
+      });
     try {
       const { preview, version } = await tool.prepare(
         call.args,
@@ -240,7 +266,7 @@ export async function createCodingAgent(options: {
           relative(root, resolve(root, (call.args as { path: string }).path)),
         );
       const approved = await confirm(
-        tool.spec.name,
+        call,
         preview,
         mode === "auto-edit" && tool.spec.name !== "bash" && !editsProtected,
       );
@@ -278,9 +304,9 @@ export async function createCodingAgent(options: {
     const fields = Object.keys(
       (request.requestedSchema as { properties?: object }).properties ?? {},
     );
-    if (fields.length || readOnly() || queue.length)
+    if (fields.length || readOnly() || queue.length || denied(call))
       return { action: "decline" };
-    return (await confirm(call.name, request.message)) && !queue.length
+    return (await confirm(call, request.message)) && !queue.length
       ? { action: "accept", content: {} }
       : { action: "decline" };
   };
@@ -299,7 +325,14 @@ export async function createCodingAgent(options: {
   }
   return {
     root,
-    warnings: skills.warnings,
+    warnings: [
+      ...skills.warnings,
+      ...(settings.untrusted
+        ? [
+            `Ignored the allow rules and mode in ${join(root, ".yada", "settings.json")} until you trust this project`,
+          ]
+        : []),
+    ],
     sessions: () => listSessions(root, home),
     get session() {
       return session;

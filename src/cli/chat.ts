@@ -159,7 +159,7 @@ export async function chat(
       (await ask(
         styleText(
           "yellow",
-          `Allow ${tool}? [y]es / [n]o / [a]lways, or say what to do instead: `,
+          `Allow ${tool}? [y]es / [n]o / [a]lways this session / [d]on't ask again, or say what to do instead: `,
         ),
         controller?.signal,
         true,
@@ -171,6 +171,7 @@ export async function chat(
         yes: "yes",
         a: "always",
         always: "always",
+        d: "save",
         n: "no",
         no: "no",
         "": "no",
