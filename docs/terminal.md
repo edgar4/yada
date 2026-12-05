@@ -60,7 +60,7 @@ In a session:
 
 Ctrl+C or Esc stops the current turn. Ctrl+C on an empty prompt quits. Shift+Tab cycles the permission mode between turns.
 
-While the agent works, type a message and press Enter to give it more direction. It shows as queued until the agent reads it, after the current tool calls finish. If the turn completes before that, the message is sent as the next turn; if the turn fails or is stopped, it goes back into the prompt. At an approval prompt, `t` lets you decline and tell the agent what to do instead.
+While the agent works, type a message and press Enter to give it more direction. It shows as queued until the agent reads it, after the current tool calls finish. If the turn completes before that, the message is sent as the next turn; if the turn fails or is stopped, it goes back into the prompt. At an approval prompt, `t` lets you decline and tell the agent what to do instead; with `--plain`, type the instructions in place of `y`, `n` or `a`.
 
 ## Permission modes
 

@@ -98,11 +98,31 @@ export async function chat(
     }
   });
   const lines: string[] = [];
+  const unread: string[] = [];
+  let draft = "";
   let waiting: ((line?: string) => void) | undefined;
   let closed = false;
-  rl.on("line", (line) => {
+  const deliver = (line: string) => {
     if (waiting) waiting(line);
     else lines.push(line);
+  };
+  const steer = (line: string) => {
+    const text = line.trim();
+    if (!text) return;
+    if (text.startsWith("/")) {
+      write("Commands run after the agent stops.\n");
+      return;
+    }
+    write(styleText("dim", "(queued)\n"));
+    void agent.steer(text).then((consumed) => {
+      if (consumed) return;
+      if (controller) unread.push(text);
+      else deliver(text);
+    });
+  };
+  rl.on("line", (line) => {
+    if (controller && !waiting) steer(line);
+    else deliver(line);
   });
   rl.once("close", () => {
     closed = true;
@@ -113,6 +133,8 @@ export async function chat(
       return Promise.resolve(fresh ? undefined : lines.shift());
     rl.setPrompt(prompt);
     rl.prompt();
+    if (draft) rl.write(draft);
+    draft = "";
     return new Promise<string | undefined>((done) => {
       waiting = (line) => {
         waiting = undefined;
@@ -125,15 +147,26 @@ export async function chat(
     write(`\n${colorDiff(preview)}\n`);
     const answer = (
       (await ask(
-        styleText("yellow", `Allow ${tool}? [y]es / [n]o / [a]lways: `),
+        styleText(
+          "yellow",
+          `Allow ${tool}? [y]es / [n]o / [a]lways, or say what to do instead: `,
+        ),
         controller?.signal,
         true,
       )) ?? ""
-    )
-      .trim()
-      .toLowerCase();
-    return ({ y: "yes", yes: "yes", a: "always", always: "always" }[answer] ??
-      "no") as Approval;
+    ).trim();
+    const choice = (
+      {
+        y: "yes",
+        yes: "yes",
+        a: "always",
+        always: "always",
+        n: "no",
+        no: "no",
+        "": "no",
+      } as Record<string, Approval>
+    )[answer.toLowerCase()];
+    return choice ?? { instead: answer };
   });
   write(
     styleText("bold", "Yada") +
@@ -158,12 +191,13 @@ export async function chat(
     controller = new AbortController();
     out.reset();
     write("\n");
+    let completed = false;
     try {
       let result = await agent.send(input, controller.signal);
       while (result.status === "completed") {
         if (!out.streamed) write(result.text);
         write("\n");
-        if (agent.mode !== "plan") break;
+        if (agent.mode !== "plan" || unread.length) break;
         const choice = (
           (await ask(
             styleText("yellow", `${planQuestion}: `),
@@ -179,7 +213,8 @@ export async function chat(
           controller.signal,
         );
       }
-      if (result.status !== "completed")
+      completed = result.status === "completed";
+      if (!completed)
         write(
           styleText(
             "red",
@@ -196,6 +231,9 @@ export async function chat(
     } finally {
       controller = undefined;
     }
+    const left = unread.splice(0).join("\n");
+    if (left && completed) pending = left;
+    else if (left) draft = left.replaceAll("\n", " ");
   }
   rl.close();
 }
