@@ -285,7 +285,9 @@ describe("coding agent", () => {
     const provider = createFakeProvider((_request, n) => {
       if (n === 1) consumed = [agent.steer("also b")];
       if (n === 2) consumed.push(agent.steer("and c"));
-      return n === 1 ? call("list_files", { pattern: "*" }) : say(`r${String(n)}`);
+      return n === 1
+        ? call("list_files", { pattern: "*" })
+        : say(`r${String(n)}`);
     });
     const agent = await createCodingAgent({
       root,
