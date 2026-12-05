@@ -1,7 +1,7 @@
 ---
 layout: doc
 title: "Terminal coding agent"
-description: "Install yada with curl, PowerShell, Homebrew, WinGet or npm and use it to read, edit and run code in your terminal, with approvals, sessions and undo."
+description: "Install yada with curl, PowerShell, Homebrew, WinGet or npm and use it to read, edit and run code in your terminal, with plans, approvals, mid-run direction, sessions and undo."
 ---
 
 # Terminal coding agent
@@ -18,7 +18,7 @@ description: "Install yada with curl, PowerShell, Homebrew, WinGet or npm and us
 | WinGet         | `winget install EdgarAlochi.Yada`                      |
 | npm (Node 24+) | `npm install -g @edgaralochi/yada ink react`           |
 
-The installers download a single native binary from the GitHub release and check it against the release's `SHA256SUMS`. The curl script installs to `~/.local/bin` and the PowerShell script to `%LOCALAPPDATA%\Programs\yada`, adding it to your PATH. Set `YADA_INSTALL_DIR` to change the directory, and pin a version with `sh -s -- 0.9.1` or `$env:YADA_VERSION = "0.9.1"`. Homebrew and WinGet upgrade it for you; with the scripts, run them again.
+The installers download a single native binary from the GitHub release and check it against the release's `SHA256SUMS`. The curl script installs to `~/.local/bin` and the PowerShell script to `%LOCALAPPDATA%\Programs\yada`, adding it to your PATH. Set `YADA_INSTALL_DIR` to change the directory, and pin a version with `sh -s -- 0.10.0` or `$env:YADA_VERSION = "0.10.0"`. Homebrew and WinGet upgrade it for you; with the scripts, run them again.
 
 With npm, `ink` and `react` are optional. Without them, `yada` uses the line interface. The native binaries include them.
 
@@ -58,11 +58,31 @@ In a session:
 | `/computer [kind]` | Start `browser` or `docker`, `off` to stop, or show the current one |
 | `/exit`            | Quit                                                                |
 
-Replies are shown as formatted markdown: headings, bold, inline code, lists, quotes, tables and code blocks; plans appear in a box. `-p` and piped output print the raw markdown.
+Replies and plans are shown as formatted markdown: headings, emphasis, inline code, links, lists, quotes, tables and code blocks, with plans in a box. `-p` and piped output print the raw markdown.
 
 Ctrl+C or Esc stops the current turn. Ctrl+C on an empty prompt quits. Shift+Tab cycles the permission mode between turns.
 
-While the agent works, type a message and press Enter to give it more direction. It shows as queued until the agent reads it, after the current tool calls finish; until then the agent makes no further edits or commands, so it can reconsider them first. If the turn ends before the agent reads it, the message goes back into the prompt for you to send or edit. A slash command typed while the agent works waits until it stops: `--plain` runs it then, the full-screen interface keeps it in the prompt for you to send. At an approval prompt, `t` lets you decline and tell the agent what to do instead; with `--plain`, type the instructions in place of `y`, `n` or `a`. Approval keys count only after you have stopped typing for half a second and while nothing is typed; otherwise your keys go to your message, and Enter sends it as direction, so a prompt that opens mid-word cannot be answered by accident. Piped (non-terminal) input is never used as direction: each line waits for the next prompt.
+### Direct it while it works
+
+You don't have to wait for a turn to end. Type a message and press Enter, and the agent reads it as soon as its current tool calls finish.
+
+- The message shows as queued until then. Meanwhile the agent makes no further edits and runs no commands, so it can reconsider them in light of what you said.
+- If the turn ends before the agent reads it, the message goes back into the prompt for you to send or edit.
+- Slash commands wait until the agent stops: `--plain` runs them then, and the full-screen interface keeps them in the prompt for you to send.
+- Piped input is never treated as direction; each line waits for the next prompt.
+
+### Approvals
+
+Before each change that needs approval, yada shows the diff or command and asks:
+
+| Key        | Does                                          |
+| ---------- | --------------------------------------------- |
+| `y`        | Allow it once                                 |
+| `a`        | Allow this tool for the rest of the session   |
+| `n` or Esc | Decline                                       |
+| `t`        | Decline and tell the agent what to do instead |
+
+In the full-screen interface, a key counts only once you have stopped typing for half a second and nothing is typed in the prompt. Until then keys go to your message, and Enter sends it as direction, so a prompt that opens mid-sentence cannot be answered by accident. With `--plain`, type `y`, `a` or `n` and press Enter, or type the instructions instead; an empty answer declines. Answers typed before the prompt appears never count.
 
 ## Permission modes
 
@@ -74,9 +94,9 @@ While the agent works, type a message and press Enter to give it more direction.
 | `read-only` | yes   | no         | no             | no               |
 | `plan`      | yes   | no         | no             | no               |
 
-`ask` is the default. `-p` defaults to `read-only`, since nobody is there to approve. Answering "always" allows that tool for the rest of the session. Every edit and new file shows a diff first. Paths outside the project, including through symlinks, are refused. In `auto-edit`, writes under `.git` or `.husky` still ask. Shell commands do not see `YADA_*` environment variables. Answers to approval prompts must be typed after the prompt appears. `/undo` restores files only; it cannot undo shell commands.
+`ask` is the default. `-p` defaults to `read-only`, since nobody is there to approve. Every edit and new file shows a diff first. Paths outside the project, including through symlinks, are refused. In `auto-edit`, writes under `.git` or `.husky` still ask. Shell commands do not see `YADA_*` environment variables. `/undo` restores files only; it cannot undo shell commands.
 
-In `plan` mode the agent reads the code and replies with a numbered plan: the files to change and the checks that verify them. yada then asks whether to run it: `1` in `ask`, `2` in `auto-edit` or `3` in `auto`, each followed by Enter, which switches to that mode and carries the plan out. Any other answer is sent as feedback and the agent revises the plan. `n` or Esc stays in `plan` without sending anything; Enter on an empty answer does nothing. With `-p`, it prints the plan and exits. In your own agents, `agent.execute(mode, signal)` runs the approved plan.
+In `plan` mode the agent reads the code and replies with a numbered plan: the files to change and the checks that verify them. yada then asks whether to run it. Type `1`, `2` or `3` and press Enter to switch to `ask`, `auto-edit` or `auto` and carry the plan out. Type anything else to send it as feedback: the agent revises the plan and asks again. `n` or Esc keeps you in `plan` without sending anything. With `-p`, it prints the plan and exits. In your own agents, `agent.execute(mode, signal)` runs the approved plan.
 
 ## Tools
 
@@ -126,7 +146,7 @@ const agent = await createCodingAgent({
 await agent.send("Add a test for parseConfig", AbortSignal.timeout(600_000));
 ```
 
-While `send` runs, `agent.steer(text)` gives the agent more direction. The message is delivered as a user turn at the next round, after the current tool calls finish. The promise resolves `true` once the agent has read it and `false` if the run ended first; outside a run it resolves `false` at once. `agent.running` tells whether a run is in progress. While a message is queued, write actions are not run, even ones approved meanwhile: each returns a `skipped` error, so the model reconsiders them after reading the message. To decline an approval with instructions, call `agent.steer(text)` and then answer `"no"`; the model is told that instructions follow.
+While `send` runs, `agent.steer(text)` queues more direction, delivered as a user turn once the current tool calls finish. It resolves `true` when the agent has read the message and `false` if the run ended first, or at once when no run is active; `agent.running` tells whether one is. While a message is queued, write actions do not run, even ones approved meanwhile: each returns a `skipped` error, so the model reconsiders them after reading the message. To decline an approval with instructions, call `agent.steer(text)`, then answer `"no"`; the model is told that instructions follow.
 
 `edit_file`, `write_file` and `bash` are write tools, so in `run()` they go through `executeWrite` like any other approved action.
 

@@ -10,7 +10,7 @@ Yada is an open-source agent harness for TypeScript. Plug in any model, MCP serv
 - **Safe actions:** writes need explicit approval, run at most once and keep durable receipts.
 - **Durable by default:** conversations, runs and approvals survive restarts on SQLite, PostgreSQL or MySQL.
 - **Ready for users:** streaming service API, browser client and an accessible chat widget.
-- **Coding agent:** `yada` in your terminal, with approvals, plan mode and computer use.
+- **Coding agent:** `yada` in your terminal, with approvals, plan mode, mid-run direction and computer use.
 
 ## Used by
 
@@ -33,13 +33,13 @@ curl -fsSL https://yada.edgar.co.ke/install.sh | sh
 
 On Windows, `irm https://yada.edgar.co.ke/install.ps1 | iex`. Homebrew, WinGet and npm work too.
 
-Tell yada what you want changed. It finds the code, writes the diff and checks its own work, then waits for your yes. See the [terminal guide](docs/terminal.md).
+Tell yada what you want changed. It finds the code, writes the diff and checks its own work, then waits for your yes. Changed your mind mid-run? Type and press Enter: it reads your message before its next change. See the [terminal guide](docs/terminal.md).
 
 ![yada installs with curl, then edits a file after showing the diff and asking for approval](site/assets/demo/yada-terminal.gif)
 
 #### Plan first
 
-`yada --mode plan` reads the code and proposes the changes and the checks before touching anything. Approve the plan and choose how often it asks; it then makes the edits and runs the tests.
+`yada --mode plan` reads the code and proposes the changes and the checks before touching anything. Type what to change and it revises the plan; approve it and choose how often it asks, and it makes the edits and runs the tests.
 
 ![yada plans a multiply function and its test, then edits both files and runs node --test after the plan is approved](site/assets/demo/yada-plan-mode.gif)
 
