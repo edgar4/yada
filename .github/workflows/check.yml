@@ -46,6 +46,7 @@ jobs:
       - run: bun scripts/build-binaries.mjs linux-x64
       - run: dist-bin/yada-linux-x64/yada --version
       - run: dist-bin/yada-linux-x64/yada --help | grep -q 'Usage. yada'
+      - run: "! YADA_LLM_PROVIDER=gemini YADA_LLM_API_KEY=x dist-bin/yada-linux-x64/yada -p hi 2>&1 | grep '@google/genai'"
   storage:
     runs-on: ubuntu-latest
     services:
