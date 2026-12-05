@@ -141,8 +141,10 @@ export async function chat(
       return Promise.resolve(fresh ? undefined : lines.shift());
     rl.setPrompt(prompt);
     rl.prompt();
-    if (draft) rl.write(draft);
-    draft = "";
+    if (!fresh && draft) {
+      rl.write(draft);
+      draft = "";
+    }
     return new Promise<string | undefined>((done) => {
       waiting = (line) => {
         waiting = undefined;

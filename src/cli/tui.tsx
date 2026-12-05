@@ -151,7 +151,6 @@ function App(props: {
   const draft = useRef("");
   const lastKey = useRef(0);
   const asked = useRef(0);
-  const typed = useRef(false);
 
   const add = (entry: Omit<Entry, "id">) => {
     setEntries((list) => [...list, { ...entry, id: nextId++ }]);
@@ -169,7 +168,6 @@ function App(props: {
       (request) =>
         new Promise((resolve) => {
           asked.current = Date.now();
-          typed.current = false;
           setPending({ request, resolve });
         }),
     );
@@ -313,7 +311,6 @@ function App(props: {
       return;
     }
     setInput("");
-    typed.current = false;
     steer(input);
   };
 
@@ -340,7 +337,7 @@ function App(props: {
     }
     if (pending) {
       const choice =
-        paused && !typed.current
+        paused && !input
           ? { y: "yes", n: "no", a: "always", t: "tell" }[char.toLowerCase()]
           : undefined;
       if (key.escape || (key.ctrl && char === "c")) answer("no");
@@ -350,10 +347,7 @@ function App(props: {
         setTelling(true);
       } else if (choice) answer(choice as Approval);
       else if (key.return) direct();
-      else {
-        if (paused && char && !key.ctrl && !key.meta) typed.current = true;
-        edit(char, key);
-      }
+      else edit(char, key);
       if (key.ctrl && char === "c") controller.current?.abort();
       return;
     }

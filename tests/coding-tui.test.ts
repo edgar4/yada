@@ -101,11 +101,10 @@ it("steers a running turn before it changes anything", async () => {
   await tui.exit();
 });
 
-it("declines with instructions and keeps keys typed as the prompt opens", async () => {
+it("keeps a message typed as an approval opens and declines with instructions", async () => {
   const first = gate();
   const provider = createFakeProvider(async (_request, n) => {
-    if (n > 2) return say("done");
-    if (n === 2) return say("ok");
+    if (n > 1) return say("done");
     await first.waiting;
     return call("bash", { command: "rm -rf x" });
   });
@@ -117,25 +116,21 @@ it("declines with instructions and keeps keys typed as the prompt opens", async 
   });
   await tui.type(" ", "t", "o", "o");
   await sleep(pause);
+  await tui.type("y", "\u007f", "\r");
+  expect(tui.screen).not.toContain("Allowed");
+  await sleep(pause);
   await tui.type("t", "only x/tmp", "\r");
   await vi.waitFor(() => {
     expect(provider.requests).toHaveLength(2);
   });
-  expect(provider.requests[1]?.messages.slice(-2)).toMatchObject([
+  expect(provider.requests[1]?.messages.slice(-3)).toMatchObject([
     {
       role: "tool",
       content: expect.stringContaining("instructions follow") as string,
     },
+    { role: "user", content: "my draft too" },
     { role: "user", content: "only x/tmp" },
   ]);
-  await tui.type("\r");
-  await vi.waitFor(() => {
-    expect(provider.requests).toHaveLength(3);
-  });
-  expect(provider.requests[2]?.messages.at(-1)).toEqual({
-    role: "user",
-    content: "my draft too",
-  });
   await tui.exit();
 });
 
