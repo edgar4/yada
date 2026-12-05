@@ -12,6 +12,7 @@ import {
   resultSummary,
 } from "./format.js";
 import type { Commands } from "./coding.js";
+import { markdownLines, renderMarkdown } from "./markdown.js";
 
 const write = (text: string) => process.stdout.write(text);
 
@@ -28,15 +29,30 @@ export function colorDiff(preview: string) {
     .join("\n");
 }
 
-export function printer() {
+export function printer(markdown = false) {
   let streamed = false;
+  let partial = "";
+  let render = markdownLines();
+  const line = (text: string, end: string) => {
+    const shown = render(text);
+    if (shown !== undefined) write(shown + end);
+  };
+  const flush = () => {
+    if (partial) line(partial, "");
+    partial = "";
+  };
   const onEvent = (event: AgentEvent) => {
     if (event.type === "text_delta") {
       streamed = true;
-      write(event.delta);
-    } else if (event.type === "tool_started")
+      if (!markdown) return write(event.delta);
+      const lines = (partial + event.delta).split("\n");
+      partial = lines.pop() ?? "";
+      for (const text of lines) line(text, "\n");
+    } else if (event.type === "model_finished") flush();
+    else if (event.type === "tool_started") {
+      flush();
       write(`\n${styleText("cyan", "●")} ${callSummary(event.call)}\n`);
-    else if (event.type === "tool_finished")
+    } else if (event.type === "tool_finished")
       write(
         styleText(
           event.failed ? "red" : "dim",
@@ -48,6 +64,13 @@ export function printer() {
     onEvent,
     reset() {
       streamed = false;
+      partial = "";
+      render = markdownLines();
+    },
+    final(text: string) {
+      flush();
+      if (!streamed) write(markdown ? renderMarkdown(text) : text);
+      write("\n");
     },
     get streamed() {
       return streamed;
@@ -66,8 +89,7 @@ export async function printOnce(
   });
   const result = await agent.send(prompt, controller.signal);
   if (result.status === "completed") {
-    if (!out.streamed) write(result.text);
-    write("\n");
+    out.final(result.text);
     return 0;
   }
   console.error(failureText("code" in result ? result.code : result.status));
@@ -195,9 +217,9 @@ export async function chat(
     try {
       let result = await agent.send(input, controller.signal);
       while (result.status === "completed") {
-        if (!out.streamed) write(result.text);
-        write("\n");
+        out.final(result.text);
         if (agent.mode !== "plan" || unread.length) break;
+        write(`${styleText("dim", "─".repeat(40))}\n`);
         const choice = (
           (await ask(
             styleText("yellow", `${planQuestion}: `),
