@@ -1,0 +1,117 @@
+import { Console } from "node:console";
+import { mkdtemp } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { PassThrough } from "node:stream";
+import { setTimeout as sleep } from "node:timers/promises";
+import { afterEach, expect, it, vi } from "vitest";
+import { createCodingAgent, createFakeProvider } from "../src/index.js";
+import { commands, type Commands } from "../src/cli/coding.js";
+import { runTui } from "../src/cli/tui.js";
+import type { AgentEvent } from "../src/core/hooks.js";
+import { call, gate, say } from "./helpers/fixtures.js";
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+async function start(provider: ReturnType<typeof createFakeProvider>) {
+  const stdin = Object.assign(new PassThrough(), {
+    isTTY: true,
+    setRawMode: () => stdin,
+    ref: () => stdin,
+    unref: () => stdin,
+  });
+  const stdout = Object.assign(new PassThrough(), {
+    isTTY: true,
+    columns: 100,
+    rows: 40,
+  });
+  stdout.resume();
+  vi.stubGlobal("console", Object.assign(Object.create(console), { Console }));
+  vi.spyOn(process, "stdin", "get").mockReturnValue(stdin as never);
+  vi.spyOn(process, "stdout", "get").mockReturnValue(stdout as never);
+  const ref: { handlers?: Commands; asked: boolean } = { asked: false };
+  let listener: ((event: AgentEvent) => void) | undefined;
+  const agent = await createCodingAgent({
+    root: await mkdtemp(join(tmpdir(), "yada-tui-")),
+    home: await mkdtemp(join(tmpdir(), "yada-home-")),
+    provider,
+    approve: (request) => {
+      ref.asked = true;
+      return ref.handlers?.approve(request) ?? Promise.resolve("no");
+    },
+    onEvent: (event) => listener?.(event),
+  });
+  const handlers = (ref.handlers = commands(agent, {} as never));
+  const done = runTui(agent, handlers, "go", (next) => {
+    listener = next;
+  });
+  const type = async (...keys: string[]) => {
+    for (const key of keys) {
+      stdin.write(key);
+      await sleep(50);
+    }
+  };
+  await vi.waitFor(() => {
+    expect(provider.requests).toHaveLength(1);
+  });
+  await sleep(50);
+  return {
+    ref,
+    type,
+    exit: async () => {
+      await type("/exit", "\r");
+      await done;
+    },
+  };
+}
+
+it("steers a running turn and declines with instructions", async () => {
+  const first = gate();
+  const provider = createFakeProvider(async (_request, n) => {
+    if (n > 1) return say("done");
+    await first.waiting;
+    return call("bash", { command: "rm -rf x" });
+  });
+  const tui = await start(provider);
+  await tui.type("also b", "\r");
+  first.release();
+  await vi.waitFor(() => {
+    expect(tui.ref.asked).toBe(true);
+  });
+  await tui.type("t", "only x/tmp", "\r");
+  await vi.waitFor(() => {
+    expect(provider.requests).toHaveLength(2);
+  });
+  expect(provider.requests[1]?.messages.slice(-3)).toMatchObject([
+    {
+      role: "tool",
+      content: expect.stringContaining("instructions follow") as string,
+    },
+    { role: "user", content: "also b" },
+    { role: "user", content: "only x/tmp" },
+  ]);
+  await tui.exit();
+});
+
+it("puts unread direction back in the prompt when the turn stops", async () => {
+  const first = gate();
+  const provider = createFakeProvider(async (_request, n) => {
+    if (n === 1) await first.waiting;
+    return say("done");
+  });
+  const tui = await start(provider);
+  await tui.type("later", "\r", "\u001b");
+  first.release();
+  await tui.type("\r");
+  await vi.waitFor(() => {
+    expect(provider.requests).toHaveLength(2);
+  });
+  expect(provider.requests[1]?.messages).toEqual([
+    { role: "user", content: "go" },
+    { role: "user", content: "later" },
+  ]);
+  await tui.exit();
+});

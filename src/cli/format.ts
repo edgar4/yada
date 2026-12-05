@@ -30,7 +30,8 @@ export const help = `Commands:
   /model <name>     switch model
   /computer [kind]  browser, docker or off: let the agent use a screen
   /exit             quit
-Ctrl+C stops the current turn; press it again on an empty prompt to quit.`;
+Ctrl+C stops the current turn; press it again on an empty prompt to quit.
+While the agent works, Enter sends it more direction.`;
 
 export function callSummary(call: ToolCall) {
   const args = (call.args ?? {}) as Record<string, unknown>;
