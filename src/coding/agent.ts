@@ -28,7 +28,7 @@ import { codingTools } from "./tools.js";
 
 export type PermissionMode =
   "ask" | "auto-edit" | "auto" | "read-only" | "plan";
-export type Approval = "yes" | "no" | "always" | Readonly<{ instead: string }>;
+export type Approval = "yes" | "no" | "always";
 export type ApprovalRequest = Readonly<{ tool: string; preview: string }>;
 export type Session = {
   id: string;
@@ -148,10 +148,6 @@ export async function createCodingAgent(options: {
     done: (consumed: boolean) => void;
   }[] = [];
   let active = false;
-  const enqueue = (content: string) =>
-    new Promise<boolean>((done) => {
-      queue.push({ id: randomUUID(), content, done });
-    });
   function fresh(): Session {
     return {
       id: randomUUID(),
@@ -167,12 +163,15 @@ export async function createCodingAgent(options: {
         ? "yes"
         : await options.approve({ tool, preview });
     if (answer === "always") allowed.add(tool);
-    if (typeof answer === "object") void enqueue(answer.instead);
-    return answer;
+    return answer !== "no";
   };
-  const approved = (answer: Approval) =>
-    answer === "yes" || answer === "always";
   const executeWrite: ActionExecutor = async (tool, call, signal, run) => {
+    if (queue.length)
+      return JSON.stringify({
+        error: "skipped",
+        message:
+          "Not run: the user sent new instructions, which follow. Run it again only if it still fits them.",
+      });
     try {
       const { preview, version } = await tool.prepare(
         call.args,
@@ -184,18 +183,17 @@ export async function createCodingAgent(options: {
         protectedPath(
           relative(root, resolve(root, (call.args as { path: string }).path)),
         );
-      const answer = await confirm(
+      const approved = await confirm(
         tool.spec.name,
         preview,
         mode === "auto-edit" && tool.spec.name !== "bash" && !editsProtected,
       );
-      if (!approved(answer))
+      if (!approved)
         return JSON.stringify({
           error: "denied",
-          message:
-            answer === "no"
-              ? "The user declined this action. Ask what to do instead before trying again."
-              : "The user declined this action. Their instructions follow.",
+          message: queue.length
+            ? "The user declined this action. Their instructions follow."
+            : "The user declined this action. Ask what to do instead before trying again.",
         });
       if (["edit_file", "write_file"].includes(tool.spec.name)) {
         const path = resolve(root, (call.args as { path: string }).path);
@@ -223,8 +221,9 @@ export async function createCodingAgent(options: {
     const fields = Object.keys(
       (request.requestedSchema as { properties?: object }).properties ?? {},
     );
-    if (fields.length || readOnly()) return { action: "decline" };
-    return approved(await confirm(call.name, request.message))
+    if (fields.length || readOnly() || queue.length)
+      return { action: "decline" };
+    return (await confirm(call.name, request.message))
       ? { action: "accept", content: {} }
       : { action: "decline" };
   };
@@ -290,8 +289,11 @@ export async function createCodingAgent(options: {
         signal,
       );
     },
-    steer(text: string): Promise<boolean> {
-      return active ? enqueue(text) : Promise.resolve(false);
+    steer(content: string): Promise<boolean> {
+      return new Promise((done) => {
+        if (active) queue.push({ id: randomUUID(), content, done });
+        else done(false);
+      });
     },
     async send(input: Content, signal: AbortSignal): Promise<RunResult> {
       if (!session.title && typeof input === "string")

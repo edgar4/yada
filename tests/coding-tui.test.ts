@@ -11,6 +11,8 @@ import { runTui } from "../src/cli/tui.js";
 import type { AgentEvent } from "../src/core/hooks.js";
 import { call, gate, say } from "./helpers/fixtures.js";
 
+const pause = 600;
+
 afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -72,7 +74,7 @@ async function start(
   };
 }
 
-it("steers a running turn and declines with instructions", async () => {
+it("steers a running turn before it changes anything", async () => {
   const first = gate();
   const provider = createFakeProvider(async (_request, n) => {
     if (n > 1) return say("done");
@@ -83,20 +85,51 @@ it("steers a running turn and declines with instructions", async () => {
   await tui.type("also b", "\r");
   first.release();
   await vi.waitFor(() => {
+    expect(provider.requests).toHaveLength(2);
+  });
+  expect(tui.ref.asked).toBe(false);
+  expect(provider.requests[1]?.messages.slice(-2)).toMatchObject([
+    { role: "tool", content: expect.stringContaining("Not run") as string },
+    { role: "user", content: "also b" },
+  ]);
+  await tui.exit();
+});
+
+it("declines with instructions and ignores keys typed as the prompt opens", async () => {
+  const first = gate();
+  const provider = createFakeProvider(async (_request, n) => {
+    if (n > 2) return say("done");
+    if (n === 2) return say("ok");
+    await first.waiting;
+    return call("bash", { command: "rm -rf x" });
+  });
+  const tui = await start(provider);
+  await tui.type("my draft");
+  first.release();
+  await vi.waitFor(() => {
     expect(tui.ref.asked).toBe(true);
   });
+  await tui.type("a");
+  await sleep(pause);
   await tui.type("t", "only x/tmp", "\r");
   await vi.waitFor(() => {
     expect(provider.requests).toHaveLength(2);
   });
-  expect(provider.requests[1]?.messages.slice(-3)).toMatchObject([
+  expect(provider.requests[1]?.messages.slice(-2)).toMatchObject([
     {
       role: "tool",
       content: expect.stringContaining("instructions follow") as string,
     },
-    { role: "user", content: "also b" },
     { role: "user", content: "only x/tmp" },
   ]);
+  await tui.type("\r");
+  await vi.waitFor(() => {
+    expect(provider.requests).toHaveLength(3);
+  });
+  expect(provider.requests[2]?.messages.at(-1)).toEqual({
+    role: "user",
+    content: "my draft",
+  });
   await tui.exit();
 });
 
@@ -120,19 +153,22 @@ it("puts unread direction back in the prompt when the turn stops", async () => {
   await tui.exit();
 });
 
-it("revises a plan with typed feedback", async () => {
-  const provider = createFakeProvider((_request, n) =>
-    say(n === 1 ? "1. a" : "1. b"),
-  );
+it("revises a plan with typed feedback, then runs it", async () => {
+  const provider = createFakeProvider((_request, n) => say(`${String(n)}.`));
   const tui = await start(provider, "plan");
-  await tui.type("use b", "\r");
+  await tui.type("3 tests too", "\r");
   await vi.waitFor(() => {
     expect(provider.requests).toHaveLength(2);
   });
   expect(provider.requests[1]?.system).toContain("Plan mode is on");
   expect(provider.requests[1]?.messages.at(-1)).toEqual({
     role: "user",
-    content: "use b",
+    content: "3 tests too",
   });
+  await tui.type("1", "\r");
+  await vi.waitFor(() => {
+    expect(provider.requests).toHaveLength(3);
+  });
+  expect(provider.requests[2]?.system).not.toContain("Plan mode is on");
   await tui.exit();
 });

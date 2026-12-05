@@ -12,7 +12,7 @@ import {
   resultSummary,
 } from "./format.js";
 import type { Commands } from "./coding.js";
-import { markdownLines, renderMarkdown } from "./markdown.js";
+import { markdownStream, renderMarkdown } from "./markdown.js";
 
 const write = (text: string) => process.stdout.write(text);
 
@@ -31,28 +31,17 @@ export function colorDiff(preview: string) {
 
 export function printer(markdown = false) {
   let streamed = false;
-  let partial = "";
-  let render = markdownLines();
-  const line = (text: string, end: string) => {
-    const shown = render(text);
-    if (shown !== undefined) write(shown + end);
-  };
-  const flush = () => {
-    if (partial) line(partial, "");
-    partial = "";
-  };
+  const stream = markdownStream();
   const onEvent = (event: AgentEvent) => {
     if (event.type === "text_delta") {
       streamed = true;
-      if (!markdown) return write(event.delta);
-      const lines = (partial + event.delta).split("\n");
-      partial = lines.pop() ?? "";
-      for (const text of lines) line(text, "\n");
-    } else if (event.type === "model_finished") flush();
-    else if (event.type === "tool_started") {
-      flush();
-      write(`\n${styleText("cyan", "●")} ${callSummary(event.call)}\n`);
-    } else if (event.type === "tool_finished")
+      write(markdown ? stream.push(event.delta) : event.delta);
+    } else if (event.type === "model_finished") write(stream.end());
+    else if (event.type === "tool_started")
+      write(
+        `${stream.end()}\n${styleText("cyan", "●")} ${callSummary(event.call)}\n`,
+      );
+    else if (event.type === "tool_finished")
       write(
         styleText(
           event.failed ? "red" : "dim",
@@ -64,13 +53,12 @@ export function printer(markdown = false) {
     onEvent,
     reset() {
       streamed = false;
-      partial = "";
-      render = markdownLines();
+      stream.end();
     },
     final(text: string) {
-      flush();
-      if (!streamed) write(markdown ? renderMarkdown(text) : text);
-      write("\n");
+      const rest = stream.end();
+      if (!streamed) write(`${markdown ? renderMarkdown(text) : text}\n`);
+      else write(markdown ? rest : "\n");
     },
     get streamed() {
       return streamed;
@@ -128,13 +116,7 @@ export async function chat(
     if (waiting) waiting(line);
     else lines.push(line);
   };
-  const steer = (line: string) => {
-    const text = line.trim();
-    if (!text) return;
-    if (text.startsWith("/")) {
-      write("Commands run after the agent stops.\n");
-      return;
-    }
+  const steer = (text: string) => {
     write(styleText("dim", "(queued)\n"));
     void agent.steer(text).then((consumed) => {
       if (consumed) return;
@@ -143,8 +125,12 @@ export async function chat(
     });
   };
   rl.on("line", (line) => {
-    if (controller && !waiting) steer(line);
-    else deliver(line);
+    const text = line.trim();
+    if (!controller || waiting) deliver(line);
+    else if (text.startsWith("/")) {
+      lines.push(text);
+      write(styleText("dim", "(runs after the agent stops)\n"));
+    } else if (text) steer(text);
   });
   rl.once("close", () => {
     closed = true;
@@ -188,7 +174,9 @@ export async function chat(
         "": "no",
       } as Record<string, Approval>
     )[answer.toLowerCase()];
-    return choice ?? { instead: answer };
+    if (choice) return choice;
+    steer(answer);
+    return "no";
   });
   write(
     styleText("bold", "Yada") +
@@ -257,7 +245,7 @@ export async function chat(
       controller = undefined;
     }
     const left = unread.splice(0).join("\n");
-    if (left && completed) pending = left;
+    if (left && completed) pending = [left, pending].filter(Boolean).join("\n");
     else if (left) draft = left.replaceAll("\n", " ");
   }
   rl.close();

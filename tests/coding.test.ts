@@ -320,23 +320,46 @@ describe("coding agent", () => {
     expect(await consumed[0]).toBe(false);
   });
 
-  it("declines with the user's instructions", async () => {
+  it("stops making changes once the user sends instructions", async () => {
     const provider = createFakeProvider((_request, n) =>
-      n === 1 ? call("bash", { command: "rm -rf x" }) : say("ok"),
+      n === 1
+        ? {
+            content: "",
+            toolCalls: [
+              { id: "c1", name: "bash", args: { command: "rm -rf x" } },
+              {
+                id: "c2",
+                name: "write_file",
+                args: { path: "y", content: "" },
+              },
+            ],
+            finishReason: "tool_calls",
+          }
+        : say("ok"),
     );
+    const asked: string[] = [];
     const agent = await createCodingAgent({
       root,
       home,
       provider,
-      approve: () => Promise.resolve({ instead: "delete only x/tmp" }),
+      mode: "auto-edit",
+      approve: ({ tool }) => {
+        asked.push(tool);
+        void agent.steer("delete only x/tmp");
+        return Promise.resolve("no");
+      },
     });
     await agent.send("clean", signal);
-    const [result, steer] = provider.requests[1]?.messages.slice(-2) ?? [];
-    expect(result).toMatchObject({
-      role: "tool",
-      content: expect.stringContaining("instructions follow") as string,
-    });
-    expect(steer).toEqual({ role: "user", content: "delete only x/tmp" });
+    expect(asked).toEqual(["bash"]);
+    expect(provider.requests[1]?.messages.slice(-3)).toMatchObject([
+      {
+        role: "tool",
+        content: expect.stringContaining("instructions follow") as string,
+      },
+      { role: "tool", content: expect.stringContaining("Not run") as string },
+      { role: "user", content: "delete only x/tmp" },
+    ]);
+    await expect(readFile(join(root, "y"))).rejects.toThrow();
   });
 
   it("drops unanswered tool calls after a cancelled turn", async () => {
