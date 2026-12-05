@@ -205,7 +205,10 @@ export async function chat(
             true,
           )) ?? ""
         ).trim();
-        if (!Object.hasOwn(planModes, choice)) break;
+        if (!Object.hasOwn(planModes, choice)) {
+          if (choice.toLowerCase() !== "n") pending = choice;
+          break;
+        }
         out.reset();
         write("\n");
         result = await agent.execute(

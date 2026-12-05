@@ -318,13 +318,13 @@ function App(props: {
       return;
     }
     if (planReady) {
-      if (
-        Object.hasOwn(planModes, char) ||
-        char.toLowerCase() === "n" ||
-        key.escape ||
-        (key.ctrl && char === "c")
-      )
-        decidePlan(char);
+      if (!input && Object.hasOwn(planModes, char)) decidePlan(char);
+      else if (key.escape || (key.ctrl && char === "c")) decidePlan("n");
+      else if (key.return) {
+        setInput("");
+        decidePlan("n");
+        if (input.trim().toLowerCase() !== "n") void submit(input);
+      } else edit(char, key);
       return;
     }
     if (key.ctrl && char === "c") {
@@ -345,7 +345,7 @@ function App(props: {
   });
 
   const seconds = Math.floor((Date.now() - started.current) / 1000);
-  const typing = pending ? telling : !planReady;
+  const typing = !pending || telling;
   return (
     <Box flexDirection="column">
       <Static items={entries}>

@@ -16,7 +16,10 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-async function start(provider: ReturnType<typeof createFakeProvider>) {
+async function start(
+  provider: ReturnType<typeof createFakeProvider>,
+  mode?: "plan",
+) {
   const stdin = Object.assign(new PassThrough(), {
     isTTY: true,
     setRawMode: () => stdin,
@@ -38,6 +41,7 @@ async function start(provider: ReturnType<typeof createFakeProvider>) {
     root: await mkdtemp(join(tmpdir(), "yada-tui-")),
     home: await mkdtemp(join(tmpdir(), "yada-home-")),
     provider,
+    ...(mode && { mode }),
     approve: (request) => {
       ref.asked = true;
       return ref.handlers?.approve(request) ?? Promise.resolve("no");
@@ -113,5 +117,22 @@ it("puts unread direction back in the prompt when the turn stops", async () => {
     { role: "user", content: "go" },
     { role: "user", content: "later" },
   ]);
+  await tui.exit();
+});
+
+it("revises a plan with typed feedback", async () => {
+  const provider = createFakeProvider((_request, n) =>
+    say(n === 1 ? "1. a" : "1. b"),
+  );
+  const tui = await start(provider, "plan");
+  await tui.type("use b", "\r");
+  await vi.waitFor(() => {
+    expect(provider.requests).toHaveLength(2);
+  });
+  expect(provider.requests[1]?.system).toContain("Plan mode is on");
+  expect(provider.requests[1]?.messages.at(-1)).toEqual({
+    role: "user",
+    content: "use b",
+  });
   await tui.exit();
 });
