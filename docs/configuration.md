@@ -50,7 +50,7 @@ When switching providers, replace all three values: provider, its model ID, and 
 | `llamacpp`          | Select the served model alias | Optional server API key       |
 | `openai-compatible` | Required; also set `baseUrl`  | Optional gateway API key      |
 
-Gemini uses the official `@google/genai` SDK, an optional peer dependency: run `npm install @google/genai` before selecting `gemini`. `chatModelAdapter` (from `@edgaralochi/yada/langchain`) needs `@langchain/core`. The other providers use their native SDKs, which ship with Yada. Without the package, `createProvider` fails with an error naming it.
+Gemini uses the official `@google/genai` SDK, an optional peer dependency: run `npm install @google/genai` before selecting `gemini`. `chatModelAdapter` (from `@edgaralochi/yada/langchain`) needs `@langchain/core`. The other providers use their native SDKs, which ship with Yada. Without the package, the first model call fails with an error naming it.
 
 Local and OpenAI-compatible providers do not accept images unless the config sets `vision: true`.
 
