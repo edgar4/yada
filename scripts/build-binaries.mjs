@@ -16,7 +16,6 @@ const external = [
   "pg",
   "pg-query-stream",
   "pg-native",
-  "@google/genai",
   "@langchain/core",
   "@opentelemetry/api",
 ];
