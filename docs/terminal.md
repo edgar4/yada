@@ -14,7 +14,7 @@ description: "Install yada with curl, PowerShell, Homebrew, WinGet or npm and us
 | -------------- | ------------------------------------------------------ |
 | macOS, Linux   | `curl -fsSL https://yada.edgar.co.ke/install.sh \| sh` |
 | Windows        | `irm https://yada.edgar.co.ke/install.ps1 \| iex`      |
-| Homebrew       | `brew tap edgar4/yada && brew install yada`            |
+| Homebrew       | `brew install edgar4/yada/yada`                        |
 | WinGet         | `winget install EdgarAlochi.Yada`                      |
 | npm (Node 24+) | `npm install -g @edgaralochi/yada ink react`           |
 
