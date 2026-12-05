@@ -122,6 +122,8 @@ const agent = await createCodingAgent({
 await agent.send("Add a test for parseConfig", AbortSignal.timeout(600_000));
 ```
 
+While `send` runs, `agent.steer(text)` gives the agent more direction. The message is delivered as a user turn at the next round, after the current tool calls finish. The promise resolves `true` once the agent has read it and `false` if the run ended first; outside a run it resolves `false` at once. `approve` can also return `{ instead: text }`: the action is declined and the text reaches the agent with the refusal.
+
 `edit_file`, `write_file` and `bash` are write tools, so in `run()` they go through `executeWrite` like any other approved action.
 
 ## Publishing the binaries
