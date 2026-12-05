@@ -46,3 +46,17 @@ it("ignores identical copies of a skill when lenient", async () => {
   expect(loaded.skills.map((item) => item.name)).toEqual(["same"]);
   expect(loaded.warnings).toEqual([]);
 });
+
+it("loads a skill without its oversized files when lenient", async () => {
+  const base = await mkdtemp(join(tmpdir(), "yada-lenient-"));
+  await mkdir(join(base, "big"));
+  await writeFile(join(base, "big", "SKILL.md"), skill("big"));
+  await writeFile(join(base, "big", "diagram.js"), "a".repeat(65_537));
+  const loaded = await loadSkills({
+    directories: [base],
+    authorize: () => Promise.resolve(true),
+    lenient: true,
+  });
+  expect(loaded.skills.map((item) => item.name)).toEqual(["big"]);
+  expect(loaded.warnings).toEqual([]);
+});

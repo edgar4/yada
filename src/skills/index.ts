@@ -63,7 +63,7 @@ async function scan(
     for (const path of found) {
       const name = basename(path);
       try {
-        const files = await skillFiles(path);
+        const files = await skillFiles(path, lenient);
         const source = files.get("SKILL.md");
         if (source === undefined)
           throw new Error(`Skill ${name}: missing SKILL.md`);

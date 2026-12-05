@@ -109,7 +109,7 @@ In `plan` mode the agent reads the code and replies with a numbered plan: the fi
 | `write_file` | Create or overwrite a file                                     |
 | `bash`       | Run a command in the project, with a timeout and capped output |
 
-Skills in `.claude/skills`, `.agents/skills` and `~/.yada/skills` are loaded too; identical copies of a skill are ignored, invalid or conflicting duplicates are skipped and listed on one warning line, and the first directory wins.
+Skills in `.claude/skills`, `.agents/skills` and `~/.yada/skills` are loaded too; identical copies of a skill are ignored, invalid or conflicting duplicates are skipped and listed on one warning line, and the first directory wins. Files over 64 KiB are left out of a skill rather than skipping it.
 
 ## Computer use
 
@@ -122,7 +122,7 @@ Skills in `.claude/skills`, `.agents/skills` and `~/.yada/skills` are loaded too
 
 The system prompt includes the working directory, the git branch, status and recent commits, and the contents of `~/.yada/YADA.md`, `AGENTS.md`, `CLAUDE.md` and `YADA.md` in the project. Long sessions are summarized automatically.
 
-Sessions are saved as JSON in `~/.yada/sessions`, readable only by you. Set `YADA_HOME` to use another directory.
+Sessions are saved as JSON in `~/.yada/sessions`, readable only by you. Set `YADA_HOME` to use another directory. Yada can look them up itself: ask what you worked on last time, or say "resume my last session", and it reads the earlier session, recaps it and continues there.
 
 ## In your own agents
 

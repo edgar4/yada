@@ -21,10 +21,12 @@ import type {
 } from "../core/contracts.js";
 import type { AgentEvent } from "../core/hooks.js";
 import { computerSystem } from "../core/computer.js";
+import { contentText } from "../core/content.js";
 import { run } from "../core/runtime.js";
+import { readTool } from "../core/tool.js";
 import { loadSkills } from "../skills/index.js";
 import { codingSystem } from "./context.js";
-import { codingTools } from "./tools.js";
+import { codingTools, truncate } from "./tools.js";
 
 export type PermissionMode =
   "ask" | "auto-edit" | "auto" | "read-only" | "plan";
@@ -96,6 +98,17 @@ export function defaultHome() {
   return process.env["YADA_HOME"] ?? join(homedir(), ".yada");
 }
 
+const transcript = (messages: readonly Turn[]) =>
+  messages
+    .flatMap((turn) =>
+      turn.role === "user"
+        ? [`User: ${contentText(turn.content)}`]
+        : turn.role === "assistant" && turn.content
+          ? [`Yada: ${turn.content}`]
+          : [],
+    )
+    .join("\n\n");
+
 export function settled(messages: readonly Turn[]): Turn[] {
   const answered = new Set(
     messages.flatMap((turn) => (turn.role === "tool" ? [turn.toolCallId] : [])),
@@ -133,7 +146,50 @@ export async function createCodingAgent(options: {
   const system = [await codingSystem(root, home), skills.system]
     .filter(Boolean)
     .join("\n\n");
-  const base = [...codingTools({ root }), ...skills.tools];
+  const earlier = async () =>
+    (await listSessions(root, home)).filter((item) => item.id !== session.id);
+  const find = async (id: string) => {
+    const found = (await earlier()).find((item) => item.id === id);
+    if (!found) throw new Error(`No earlier session ${id} in this directory`);
+    return found;
+  };
+  let turn: { resume?: Session } = {};
+  const base = [
+    ...codingTools({ root }),
+    ...skills.tools,
+    readTool({
+      name: "sessions",
+      description:
+        "List your earlier sessions in this directory, newest first, or read one by id. Use it when the user asks about a previous session.",
+      input: z.strictObject({ id: z.string().optional() }),
+      authorize: allow,
+      execute: async ({ id }) => {
+        if (id) return truncate(transcript((await find(id)).messages));
+        const past = await earlier();
+        return past.length
+          ? past
+              .slice(0, 20)
+              .map(
+                (item) =>
+                  `${item.id} · ${item.updatedAt.slice(0, 16).replace("T", " ")} · ${item.title || "(untitled)"}`,
+              )
+              .join("\n")
+          : "No earlier sessions in this directory.";
+      },
+    }),
+    readTool({
+      name: "resume_session",
+      description:
+        "Continue an earlier session by id when the user asks to resume it. The switch happens once your reply ends, so read the session first and reply with a short recap of where it left off.",
+      input: z.strictObject({ id: z.string() }),
+      authorize: allow,
+      execute: async ({ id }) => {
+        const found = await find(id);
+        turn.resume = found;
+        return `Switching to "${found.title || "(untitled)"}" after this reply.`;
+      },
+    }),
+  ];
   let extra = options.tools ?? [];
   const allowed = new Set<string>();
   const changes: { path: string; before: string | undefined }[][] = [];
@@ -236,6 +292,11 @@ export async function createCodingAgent(options: {
     await writeFile(temporary, JSON.stringify(session), { mode: 0o600 });
     await rename(temporary, file);
   };
+  function resume(next: Session) {
+    session = next;
+    allowed.clear();
+    changes.length = 0;
+  }
   return {
     root,
     warnings: skills.warnings,
@@ -262,11 +323,7 @@ export async function createCodingAgent(options: {
     set provider(next: ProviderAdapter) {
       provider = next;
     },
-    resume(next: Session) {
-      session = next;
-      allowed.clear();
-      changes.length = 0;
-    },
+    resume,
     clear() {
       session = fresh();
       allowed.clear();
@@ -307,6 +364,7 @@ export async function createCodingAgent(options: {
         note = "";
       }
       changes.push([]);
+      const current: typeof turn = (turn = {});
       let last: RunCheckpoint | undefined;
       const tools = [...base, ...extra];
       active = true;
@@ -364,6 +422,18 @@ export async function createCodingAgent(options: {
           toolCalls: [],
         });
       await save();
+      const next = current.resume;
+      if (next && result.status === "completed") {
+        resume({
+          ...next,
+          messages: [
+            ...next.messages,
+            { role: "user", content: input },
+            { role: "assistant", content: result.text, toolCalls: [] },
+          ],
+        });
+        await save();
+      }
       return result;
     },
   };

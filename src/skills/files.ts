@@ -60,7 +60,7 @@ export async function skillDirectories(
   return found;
 }
 
-export async function skillFiles(root: string) {
+export async function skillFiles(root: string, lenient = false) {
   const files = new Map<string, string>();
   let bytes = 0;
   let count = 0;
@@ -87,6 +87,7 @@ export async function skillFiles(root: string) {
       );
       try {
         const stat = await handle.stat();
+        if (lenient && stat.size > 65_536) continue;
         if (!stat.isFile() || stat.size > 65_536)
           throw new Error(`Skill text file exceeds 64 KiB: ${path}`);
         const buffer = Buffer.alloc(65_537);

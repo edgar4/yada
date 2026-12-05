@@ -383,6 +383,50 @@ describe("coding agent", () => {
     await expect(readFile(join(root, "y"))).rejects.toThrow();
   });
 
+  it("reads and resumes earlier sessions", async () => {
+    const make = (provider: ReturnType<typeof createFakeProvider>) =>
+      createCodingAgent({
+        root,
+        home,
+        provider,
+        approve: () => Promise.resolve("no"),
+      });
+    const first = await make(createFakeProvider(() => say("fixed login")));
+    await first.send("fix login", signal);
+    const id = first.session.id;
+    const results = (request: { messages: readonly { role: string }[] }) =>
+      JSON.stringify(request.messages.filter((turn) => turn.role === "tool"));
+    const provider = createFakeProvider((request, n) =>
+      n === 1
+        ? call("sessions", {}, "c1")
+        : n === 2
+          ? call("sessions", { id }, "c2")
+          : n === 3
+            ? call("resume_session", { id }, "c3")
+            : n === 4
+              ? say("Back to login.")
+              : say(results(request)),
+    );
+    const agent = await make(provider);
+    await agent.send("resume my last session", signal);
+    const seen = results(provider.requests[3] ?? { messages: [] });
+    expect(seen).toContain(`${id} · `);
+    expect(seen).toContain("User: fix login");
+    expect(seen).toContain("Yada: fixed login");
+    expect(seen).toContain('Switching to \\"fix login\\"');
+    expect(agent.session.id).toBe(id);
+    expect(agent.session.messages.slice(-2)).toMatchObject([
+      { role: "user", content: "resume my last session" },
+      { role: "assistant", content: "Back to login." },
+    ]);
+    await agent.send("go on", signal);
+    expect(provider.requests[4]?.messages[0]).toEqual({
+      role: "user",
+      content: "fix login",
+    });
+    expect((await listSessions(root, home))[0]?.id).toBe(id);
+  });
+
   it("drops unanswered tool calls after a cancelled turn", async () => {
     const controller = new AbortController();
     const agent = await createCodingAgent({
