@@ -26,7 +26,13 @@ import { run } from "../core/runtime.js";
 import { readTool } from "../core/tool.js";
 import { loadSkills } from "../skills/index.js";
 import { codingSystem } from "./context.js";
-import { loadSettings, matches, ruleFor, saveRule } from "./settings.js";
+import {
+  loadSettings,
+  matches,
+  ruleFor,
+  ruleTool,
+  saveRule,
+} from "./settings.js";
 import { codingTools, truncate } from "./tools.js";
 
 export type PermissionMode =
@@ -131,6 +137,7 @@ export async function createCodingAgent(options: {
   provider: ProviderAdapter;
   approve: (request: ApprovalRequest) => Promise<Approval>;
   onEvent?: (event: AgentEvent) => void;
+  onWarning?: (message: string) => void;
   mode?: PermissionMode;
   session?: Session;
   home?: string;
@@ -225,19 +232,25 @@ export async function createCodingAgent(options: {
     { name, args }: { name: string; args: unknown },
     preview: string,
     automatic = false,
+    guarded = false,
   ) => {
     const rule = ruleFor(name, args);
     const answer =
       automatic ||
-      allowed.has(name) ||
       mode === "auto" ||
-      settings.allow.some((item) => matches(item, name, args, root))
+      (!guarded &&
+        (allowed.has(name) ||
+          settings.allow.some((item) => matches(item, name, args, root))))
         ? "yes"
         : await options.approve({ tool: name, preview, rule });
     if (answer === "always") allowed.add(name);
     if (answer === "save") {
       settings.allow.push(rule);
-      await saveRule(root, home, rule);
+      await saveRule(root, home, rule).catch((error: unknown) => {
+        options.onWarning?.(
+          `Could not save ${rule}: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      });
     }
     return answer !== "no";
   };
@@ -248,12 +261,6 @@ export async function createCodingAgent(options: {
   });
   const executeWrite: ActionExecutor = async (tool, call, signal, run) => {
     if (queue.length) return skipped;
-    if (denied(call))
-      return JSON.stringify({
-        error: "denied",
-        message:
-          "A deny rule in the user's settings blocks this action. Do not try it another way; tell the user if it is needed.",
-      });
     try {
       const { preview, version } = await tool.prepare(
         call.args,
@@ -269,6 +276,7 @@ export async function createCodingAgent(options: {
         call,
         preview,
         mode === "auto-edit" && tool.spec.name !== "bash" && !editsProtected,
+        editsProtected,
       );
       if (!approved)
         return JSON.stringify({
@@ -304,7 +312,7 @@ export async function createCodingAgent(options: {
     const fields = Object.keys(
       (request.requestedSchema as { properties?: object }).properties ?? {},
     );
-    if (fields.length || readOnly() || queue.length || denied(call))
+    if (fields.length || readOnly() || queue.length)
       return { action: "decline" };
     return (await confirm(call, request.message)) && !queue.length
       ? { action: "accept", content: {} }
@@ -318,6 +326,14 @@ export async function createCodingAgent(options: {
     await writeFile(temporary, JSON.stringify(session), { mode: 0o600 });
     await rename(temporary, file);
   };
+  const known = new Set([
+    ...[...base, ...extra].map((tool) => tool.spec.name),
+    "computer",
+    "browser",
+  ]);
+  const unknown = [...settings.allow, ...settings.deny].filter(
+    (rule) => !known.has(ruleTool(rule)?.[1] ?? ""),
+  );
   function resume(next: Session) {
     session = next;
     allowed.clear();
@@ -327,6 +343,10 @@ export async function createCodingAgent(options: {
     root,
     warnings: [
       ...skills.warnings,
+      ...settings.warnings,
+      ...(unknown.length
+        ? [`Unknown tools in permission rules: ${unknown.join(", ")}`]
+        : []),
       ...(settings.untrusted
         ? [
             `Ignored the allow rules and mode in ${join(root, ".yada", "settings.json")} until you trust this project`,
@@ -397,6 +417,7 @@ export async function createCodingAgent(options: {
         note = "";
       }
       changes.push([]);
+      const started = session.messages.length;
       const current: typeof turn = (turn = {});
       let last: RunCheckpoint | undefined;
       const tools = [...base, ...extra];
@@ -425,6 +446,12 @@ export async function createCodingAgent(options: {
             options.onEvent?.(event);
             return undefined;
           },
+          beforeTool: (call) =>
+            denied(call)
+              ? {
+                  deny: "A deny rule in the user's settings blocks this action. Do not try it another way; tell the user if it is needed.",
+                }
+              : undefined,
         },
         drainSteering: () => Promise.resolve(queue),
         persist: (checkpoint) => {
@@ -457,6 +484,7 @@ export async function createCodingAgent(options: {
       await save();
       const next = current.resume;
       if (next && result.status === "completed") {
+        const left = session.id;
         resume({
           ...next,
           messages: [
@@ -466,6 +494,8 @@ export async function createCodingAgent(options: {
           ],
         });
         await save();
+        if (!started)
+          await rm(join(sessionsDir(home), `${left}.json`), { force: true });
       }
       return result;
     },

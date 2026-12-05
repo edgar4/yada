@@ -424,7 +424,9 @@ describe("coding agent", () => {
       role: "user",
       content: "fix login",
     });
-    expect((await listSessions(root, home))[0]?.id).toBe(id);
+    expect((await listSessions(root, home)).map((item) => item.id)).toEqual([
+      id,
+    ]);
   });
 
   it("drops unanswered tool calls after a cancelled turn", async () => {
