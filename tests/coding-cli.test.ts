@@ -1,4 +1,4 @@
-import { mkdtemp, readFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough, Readable } from "node:stream";
@@ -8,6 +8,15 @@ import { chat, colorDiff, printer, printOnce } from "../src/cli/chat.js";
 import { commands, startCoding } from "../src/cli/coding.js";
 import { call, gate, say } from "./helpers/fixtures.js";
 
+vi.mock("node:readline/promises", () => ({
+  createInterface: () => ({
+    question: (text: string) => {
+      output += text;
+      return Promise.resolve("y");
+    },
+    close: () => undefined,
+  }),
+}));
 vi.mock("../src/cli/tui.js", () => ({
   runTui: vi.fn(
     (
@@ -71,10 +80,13 @@ it("chats, approves tools and runs commands in the line interface", async () => 
   await vi.waitFor(() => {
     expect(output).toContain("Allow write_file?");
   });
-  input.write("y\n");
+  input.write("d\n");
   await vi.waitFor(() => {
     expect(output).toContain("done");
   });
+  expect(
+    await readFile(join(root, ".yada", "settings.json"), "utf8"),
+  ).toContain('"write_file"');
   input.write("/mode auto\n/exit\n");
   await done;
   expect(await readFile(join(root, "a.txt"), "utf8")).toBe("hi");
@@ -194,6 +206,11 @@ it("opens the full-screen interface in a terminal", async () => {
   vi.stubEnv("YADA_LLM_PROVIDER", "ollama");
   vi.stubEnv("YADA_LLM_MODEL", "m");
   vi.spyOn(process, "cwd").mockReturnValue(root);
+  await mkdir(join(root, ".yada"));
+  await writeFile(
+    join(root, ".yada", "settings.json"),
+    JSON.stringify({ mode: "auto-edit" }),
+  );
   const tty = [process.stdout, process.stdin].map((stream) =>
     Object.getOwnPropertyDescriptor(stream, "isTTY"),
   );
@@ -208,7 +225,14 @@ it("opens the full-screen interface in a terminal", async () => {
       else Reflect.deleteProperty(stream, "isTTY");
     });
   }
+  expect(output).toContain("sets mode auto-edit. Trust this project?");
   expect(output).toContain("tui:fix it");
+  expect(
+    await readFile(
+      join(process.env["YADA_HOME"] ?? "", "settings.json"),
+      "utf8",
+    ),
+  ).toContain(root);
 });
 
 it("waits for lines typed later", async () => {

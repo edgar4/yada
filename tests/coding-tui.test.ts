@@ -167,6 +167,22 @@ it("treats keys as text once the user types into an approval", async () => {
   await tui.exit();
 });
 
+it("saves an approval so it is not asked again", async () => {
+  const provider = createFakeProvider((_request, n) =>
+    n === 1 ? call("bash", { command: "echo x" }) : say("done"),
+  );
+  const tui = await start(provider);
+  await vi.waitFor(() => {
+    expect(tui.ref.asked).toBe(true);
+  });
+  await sleep(pause);
+  await tui.type("d");
+  await vi.waitFor(() => {
+    expect(tui.screen).toContain("Allowed bash(echo x) from now on");
+  });
+  await tui.exit();
+});
+
 it("puts unread direction back in the prompt when the turn stops", async () => {
   const first = gate();
   const provider = createFakeProvider(async (_request, n) => {

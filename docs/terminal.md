@@ -79,10 +79,11 @@ Before each change that needs approval, yada shows the diff or command and asks:
 | ---------- | --------------------------------------------- |
 | `y`        | Allow it once                                 |
 | `a`        | Allow this tool for the rest of the session   |
+| `d`        | Allow it and don't ask again in this project  |
 | `n` or Esc | Decline                                       |
 | `t`        | Decline and tell the agent what to do instead |
 
-In the full-screen interface, a key counts only once you have stopped typing for half a second and nothing is typed in the prompt. Until then keys go to your message, and Enter sends it as direction, so a prompt that opens mid-sentence cannot be answered by accident. With `--plain`, type `y`, `a` or `n` and press Enter, or type the instructions instead; an empty answer declines. Answers typed before the prompt appears never count.
+In the full-screen interface, a key counts only once you have stopped typing for half a second and nothing is typed in the prompt. Until then keys go to your message, and Enter sends it as direction, so a prompt that opens mid-sentence cannot be answered by accident. With `--plain`, type `y`, `a`, `d` or `n` and press Enter, or type the instructions instead; an empty answer declines. Answers typed before the prompt appears never count.
 
 ## Permission modes
 
@@ -94,9 +95,30 @@ In the full-screen interface, a key counts only once you have stopped typing for
 | `read-only` | yes   | no         | no             | no               |
 | `plan`      | yes   | no         | no             | no               |
 
-`ask` is the default. `-p` defaults to `read-only`, since nobody is there to approve. Every edit and new file shows a diff first. Paths outside the project, including through symlinks, are refused. In `auto-edit`, writes under `.git` or `.husky` still ask. Shell commands do not see `YADA_*` environment variables. `/undo` restores files only; it cannot undo shell commands.
+`ask` is the default, unless [settings](#settings) choose another. `-p` defaults to `read-only`, since nobody is there to approve. Every edit and new file shows a diff first. Paths outside the project, including through symlinks, are refused. In `auto-edit`, writes under `.git` or `.husky` still ask. Shell commands do not see `YADA_*` environment variables. `/undo` restores files only; it cannot undo shell commands.
 
 In `plan` mode the agent reads the code and replies with a numbered plan: the files to change and the checks that verify them. yada then asks whether to run it. Type `1`, `2` or `3` and press Enter to switch to `ask`, `auto-edit` or `auto` and carry the plan out. Type anything else to send it as feedback: the agent revises the plan and asks again. `n` or Esc keeps you in `plan` without sending anything. With `-p`, it prints the plan and exits. In your own agents, `agent.execute(mode, signal)` runs the approved plan.
+
+### Settings
+
+Permissions and the default mode can be saved in JSON, globally in `~/.yada/settings.json` and per project in `.yada/settings.json`:
+
+```json
+{
+  "mode": "auto-edit",
+  "permissions": {
+    "allow": ["bash(npm test*)", "bash(git status)", "edit_file(src/*)"],
+    "deny": ["bash(rm *)", "bash(git push*)"]
+  }
+}
+```
+
+- A rule is a tool name, which matches every call, or a tool with a pattern: the command for `bash` and the project-relative path for `edit_file` and `write_file`. A pattern matches exactly, or as a prefix when it ends in `*`.
+- `allow` rules run without asking. A `bash` prefix rule does not match when the rest of the command contains `;`, `&`, `|`, `$`, a backtick, a redirect or brackets, so `bash(npm test*)` never allows `npm test; rm -rf .`.
+- `deny` rules block an action without asking, even in `auto`, and win over `allow`. A `bash` deny rule is checked against each part of a chained command. They guard against mistakes; they are not a sandbox.
+- The project's `mode` and `allow` rules add to and override the global ones, but only in a project you trust. The first time yada finds them it asks whether to trust the project and remembers the answer in `~/.yada/settings.json`; until then they are ignored with a warning. `deny` rules always apply.
+- `d` at an approval adds the rule to the project's `.yada/settings.json` and trusts the project, so the approval holds only there. For `bash` it saves the exact command; for other tools, the tool. Only rules you add to `~/.yada/settings.json` apply everywhere. In your home directory the two files are the same.
+- `--mode` overrides the saved mode, and `-p` stays `read-only` unless you pass `--mode`.
 
 ## Tools
 
@@ -147,6 +169,8 @@ await agent.send("Add a test for parseConfig", AbortSignal.timeout(600_000));
 ```
 
 While `send` runs, `agent.steer(text)` queues more direction, delivered as a user turn once the current tool calls finish. It resolves `true` when the agent has read the message and `false` if the run ended first, or at once when no run is active; `agent.running` tells whether one is. While a message is queued, write actions do not run, even ones approved meanwhile: each returns a `skipped` error, so the model reconsiders them after reading the message. To decline an approval with instructions, call `agent.steer(text)`, then answer `"no"`; the model is told that instructions follow.
+
+`createCodingAgent` reads the same settings files. Each approval request carries the `rule` that `d` would save; answer `"save"` to save it, or `"always"` to allow the tool until the session changes.
 
 `edit_file`, `write_file` and `bash` are write tools, so in `run()` they go through `executeWrite` like any other approved action.
 

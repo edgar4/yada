@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { createInterface } from "node:readline/promises";
 import { parseArgs } from "node:util";
 import {
   createCodingAgent,
@@ -10,6 +11,7 @@ import {
   type ApprovalRequest,
   type CodingAgent,
 } from "../coding/agent.js";
+import { loadSettings, trustProject } from "../coding/settings.js";
 import { createProvider, providerConfigFromEnv } from "../providers/config.js";
 import { chat, printer, printOnce } from "./chat.js";
 import {
@@ -139,14 +141,33 @@ export async function startCoding(argv: readonly string[]) {
       throw new Error(codingUsage);
     }
   })();
-  const mode = values.mode ?? (values.print ? "read-only" : "ask");
-  if (!isMode(mode)) throw new Error(codingUsage);
+  const mode =
+    values.mode ?? (values.print === undefined ? undefined : "read-only");
+  if (mode !== undefined && !isMode(mode)) throw new Error(codingUsage);
   if (values.computer !== undefined && !isComputerKind(values.computer))
     throw new Error(codingUsage);
   const envFile = join(defaultHome(), ".env");
   if (existsSync(envFile)) process.loadEnvFile(envFile);
   const config = providerConfigFromEnv(process.env);
   const root = process.cwd();
+  const { untrusted } = await loadSettings(root, defaultHome());
+  if (untrusted && values.print === undefined && process.stdin.isTTY) {
+    const rl = createInterface({
+      input: process.stdin,
+      output: process.stderr,
+    });
+    const sets = [
+      untrusted.mode && `mode ${untrusted.mode}`,
+      untrusted.permissions.allow.length &&
+        `allow ${untrusted.permissions.allow.join(", ")}`,
+    ].filter(Boolean);
+    const answer = await rl.question(
+      `.yada/settings.json here sets ${sets.join(" and ")}. Trust this project? [y/N] `,
+    );
+    rl.close();
+    if (/^y(es)?$/i.test(answer.trim()))
+      await trustProject(root, defaultHome());
+  }
   const sessions =
     values.continue || values.resume ? await listSessions(root) : [];
   const session = values.resume
@@ -161,7 +182,7 @@ export async function startCoding(argv: readonly string[]) {
   const agent = await createCodingAgent({
     root,
     provider: createProvider(config),
-    mode,
+    ...(mode && { mode }),
     ...(session ? { session } : {}),
     approve: (request) =>
       ref.handlers?.approve(request) ?? Promise.resolve("no"),

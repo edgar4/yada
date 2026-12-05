@@ -53,6 +53,7 @@ it("asks before computer actions according to the permission mode", async () => 
   expect(s.approve).toHaveBeenCalledOnce();
   expect(s.approve).toHaveBeenCalledWith({
     tool: "computer",
+    rule: "computer",
     preview:
       'Allow the computer action {"action":"left_click","coordinate":[10,10]}?',
   });
