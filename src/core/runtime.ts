@@ -234,10 +234,11 @@ async function runLoop(
     } catch {
       throw new CheckpointError();
     }
-    tasks.stopAll();
+    await tasks.stopAll();
     delete state.background;
     delete state.budgets;
     delete state.billed;
+    delete state.children;
     delete state.nudged;
     state.outcome = result;
     await save();
@@ -320,13 +321,19 @@ async function runLoop(
           : { status: "failed", code: "dependency_failed" },
     );
   } finally {
-    if (!options.nest) tasks.stopAll();
+    if (!options.nest) await tasks.stopAll();
   }
 }
 async function recallChild(loop: Loop, name: string, id: string) {
-  const call = loop.state.messages
-    .flatMap((turn) => (turn.role === "assistant" ? turn.toolCalls : []))
-    .find((item) => item.id === id && item.name === name);
+  const call = [
+    ...loop.state.messages.flatMap((turn) =>
+      turn.role === "assistant" ? turn.toolCalls : [],
+    ),
+    ...Object.entries(loop.state.children ?? {}).map(([key, value]) => ({
+      id: key,
+      ...value,
+    })),
+  ].find((item) => item.id === id && item.name === name);
   if (!call || (loop.tasks.has(id) && !loop.tasks.finished(id)))
     return undefined;
   const messages = loop.histories.get(id) ?? (await loop.options.recall?.(id));
@@ -559,10 +566,8 @@ async function executeGroup(
       if (!outcome) break;
       loop.signal.throwIfAborted();
       if ("stop" in outcome) {
-        if (state.started?.includes(call.id)) {
-          unstart(state, call.id);
-          await loop.save();
-        }
+        unstart(state, call.id);
+        await loop.save();
         return outcome.stop;
       }
       if ("terminal" in outcome) return await loop.finish(outcome.terminal);
@@ -922,6 +927,14 @@ async function summarize(loop: Loop): Promise<RunResult | undefined> {
     return loop.finish({ status: "failed", code: "refused" });
   if (result.finishReason !== "stop" || !result.content.trim())
     return loop.finish({ status: "failed", code: "invalid_response" });
+  for (const call of state.messages
+    .slice(from, to)
+    .flatMap((turn) => (turn.role === "assistant" ? turn.toolCalls : [])))
+    if (loop.histories.has(call.id) || (await options.recall?.(call.id)))
+      state.children = {
+        ...state.children,
+        [call.id]: { name: call.name, args: call.args },
+      };
   state.messages.splice(from, to - from, {
     role: "user",
     content: summaryPrefix + result.content,

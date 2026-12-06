@@ -219,7 +219,7 @@ export async function createCodingAgent(options: {
           preview: `Files:\n${trees
             .files(id)
             .map((path) => `  ${relative(root, path)}`)
-            .join("\n")}\n\n${truncate(patch, 20_000)}`,
+            .join("\n")}\n\n${trees.preview(id) ?? ""}`,
           version: patch.length.toString(),
         });
       },
@@ -619,7 +619,7 @@ export async function createCodingAgent(options: {
                     (tool) => tool.effect === "read" && !tool.spec.native,
                   ),
                 ],
-                system: `Working directory: ${tree.path}\nThis is your own git worktree, a copy of the project made for this task: edit files and run commands here, and nowhere else. Earlier messages may mention another copy at a different path; it is gone, so use this one. Ignored files such as dependencies and .env are not copied. Your changes stay here until the agent that started you applies them, so finish with a short summary of what you changed and how you checked it.`,
+                system: `Working directory: ${tree.path}\nThis is your own git worktree, a copy of the project made for this task: edit files and run commands here, and nowhere else. Earlier messages may mention another copy at a different path; it is gone, so use this one. Ignored files such as dependencies and .env are not copied.${tree.skipped ? ` Only the first 1000 untracked files were copied; ${String(tree.skipped)} more were left out.` : ""} Your changes stay here until the agent that started you applies them, so finish with a short summary of what you changed and how you checked it.`,
                 executeWrite: isolatedWrite(role, tree.path),
                 hooks: { beforeTool: guard(tree.path) },
                 finish: tree.finish,

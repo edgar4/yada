@@ -1,6 +1,14 @@
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { cp, mkdir, readdir, realpath, rm, writeFile } from "node:fs/promises";
+import {
+  cp,
+  mkdir,
+  readdir,
+  realpath,
+  rm,
+  stat,
+  writeFile,
+} from "node:fs/promises";
 import { join, relative } from "node:path";
 import { promisify } from "node:util";
 
@@ -16,11 +24,14 @@ const alive = (pid: number) => {
   }
 };
 const maxUntracked = 1000;
+const staleMs = 24 * 60 * 60 * 1000;
 
 export function worktrees(root: string, home: string) {
-  const changes = new Map<string, { patch: string; files: string[] }>();
+  const changes = new Map<
+    string,
+    { patch: string; preview: string; files: string[] }
+  >();
   const dir = join(home, "worktrees");
-  let swept = false;
   const apply = async (cwd: string, patch: string, check = false) => {
     await mkdir(dir, { recursive: true });
     const file = join(dir, `${randomUUID()}.patch`);
@@ -39,16 +50,21 @@ export function worktrees(root: string, home: string) {
     }
   };
   const sweep = async (repo: string) => {
-    swept = true;
     for (const name of await readdir(dir).catch(() => [])) {
       const pid = Number(/^(\d+)-/.exec(name)?.[1]);
-      if (pid && !alive(pid))
+      if (!pid || pid === process.pid) continue;
+      const old = await stat(join(dir, name)).then(
+        (info) => Date.now() - info.mtimeMs > staleMs,
+        () => false,
+      );
+      if (old || !alive(pid))
         await rm(join(dir, name), { recursive: true, force: true });
     }
     await git(repo, ["worktree", "prune"]).catch(() => undefined);
   };
   return {
     patch: (id: string) => changes.get(id)?.patch,
+    preview: (id: string) => changes.get(id)?.preview,
     files: (id: string) => changes.get(id)?.files ?? [],
     clear: () => {
       changes.clear();
@@ -59,7 +75,7 @@ export function worktrees(root: string, home: string) {
       if (inside.startsWith(".."))
         throw new Error("The project is outside its git repository");
       await mkdir(dir, { recursive: true });
-      if (!swept) await sweep(repo);
+      await sweep(repo);
       const start = (await git(repo, ["stash", "create"])).trim() || "HEAD";
       const path = join(
         dir,
@@ -73,6 +89,7 @@ export function worktrees(root: string, home: string) {
       };
       let inTree: (args: string[]) => Promise<string>;
       let base: string;
+      let skipped: number;
       try {
         const gitDir = (
           await git(path, ["rev-parse", "--absolute-git-dir"])
@@ -93,9 +110,9 @@ export function worktrees(root: string, home: string) {
           await git(repo, ["ls-files", "--others", "--exclude-standard", "-z"])
         )
           .split("\0")
-          .filter(Boolean)
-          .slice(0, maxUntracked);
-        for (const file of untracked)
+          .filter(Boolean);
+        skipped = Math.max(0, untracked.length - maxUntracked);
+        for (const file of untracked.slice(0, maxUntracked))
           await cp(join(repo, file), join(path, file), {
             force: true,
             verbatimSymlinks: true,
@@ -122,6 +139,7 @@ export function worktrees(root: string, home: string) {
       const real = await realpath(root);
       return {
         path: join(path, inside),
+        skipped,
         finish: async () => {
           await inTree(["add", "-A"]);
           const patch = await inTree(["diff", "--cached", "--binary", base]);
@@ -139,7 +157,8 @@ export function worktrees(root: string, home: string) {
             .split("\0")
             .filter(Boolean)
             .map((file) => join(root, relative(real, join(repo, file))));
-          changes.set(id, { patch, files });
+          const preview = await inTree(["diff", "--cached", base]);
+          changes.set(id, { patch, preview, files });
           const stat = await inTree(["diff", "--cached", "--stat", base]);
           return `Its changes are in a separate worktree and not in the project yet:\n${stat.trimEnd()}\nApply them with apply_agent_changes (id ${id}) after checking them.`;
         },
