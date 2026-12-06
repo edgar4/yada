@@ -354,7 +354,7 @@ export async function createCodingAgent(options: {
     }
   };
   const isolatedWrite =
-    (role: string): ActionExecutor =>
+    (role: string, tree: string): ActionExecutor =>
     async (tool, call, signal, run) => {
       try {
         const { preview, version } = await tool.prepare(
@@ -362,11 +362,19 @@ export async function createCodingAgent(options: {
           identity,
           signal,
         );
+        const edit = ["edit_file", "write_file"].includes(tool.spec.name);
+        const guarded =
+          edit &&
+          protectedPath(
+            relative(tree, resolve(tree, (call.args as { path: string }).path)),
+          );
         if (
-          !["edit_file", "write_file"].includes(tool.spec.name) &&
+          (!edit || guarded) &&
           !(await confirm(
             call,
             `[${role} sub-agent, in its own worktree]\n${preview}`,
+            false,
+            guarded,
           ))
         )
           return JSON.stringify({
@@ -531,7 +539,7 @@ export async function createCodingAgent(options: {
                   ),
                 ],
                 system: `Working directory: ${tree.path}\nThis is your own git worktree, a copy of the project made for this task: edit files and run commands here. Your changes stay here until the agent that started you applies them, so finish with a short summary of what you changed and how you checked it.`,
-                executeWrite: isolatedWrite(role),
+                executeWrite: isolatedWrite(role, tree.path),
                 finish: tree.finish,
                 dispose: tree.dispose,
               };

@@ -1,0 +1,59 @@
+import { describe, expect, it } from "vitest";
+import { agentTeam, createFakeProvider } from "../src/index.js";
+import { identity } from "./helpers/fixtures.js";
+
+const signal = new AbortController().signal;
+
+describe("agentTeam", () => {
+  it("runs jobs with a concurrency cap and keeps their order", async () => {
+    let active = 0;
+    let peak = 0;
+    const provider = createFakeProvider(async (request) => {
+      peak = Math.max(peak, ++active);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      active--;
+      return {
+        content: `${request.system.split(".")[0] ?? ""}: ${JSON.stringify(request.messages[0])}`,
+        toolCalls: [],
+        finishReason: "stop",
+        usage: { inputTokens: 10, outputTokens: 1 },
+      };
+    });
+    const team = agentTeam({
+      provider,
+      tools: [],
+      identity,
+      concurrency: 2,
+      roles: [{ name: "checker", description: "d", system: "Check it." }],
+    });
+    const reports = await team.run(
+      [{ task: "a" }, { task: "b" }, { task: "c", role: "checker" }],
+      signal,
+    );
+    expect(reports[0]).toContain('"a"');
+    expect(reports[1]).toContain('"b"');
+    expect(reports[2]).toMatch(/^Check it: .*"c"/);
+    expect(peak).toBe(2);
+    expect(team.usage).toEqual({ inputTokens: 30, outputTokens: 3 });
+  });
+
+  it("stops a job when the shared budget runs out", async () => {
+    const provider = createFakeProvider((_request, n) => ({
+      content: "",
+      toolCalls: [{ id: `c${String(n)}`, name: "missing", args: {} }],
+      finishReason: "tool_calls",
+      usage: { inputTokens: 1000, outputTokens: 0 },
+    }));
+    const team = agentTeam({
+      provider,
+      tools: [],
+      identity,
+      limits: {
+        maxCostMicros: 1500,
+        pricing: { inputMicrosPer1k: 1000, outputMicrosPer1k: 0 },
+      },
+    });
+    const [report] = await team.run([{ task: "loop" }], signal);
+    expect(report).toContain("limit");
+  });
+});

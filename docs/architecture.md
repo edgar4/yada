@@ -86,6 +86,27 @@ With `background: true` the `agent` tool returns the sub-agent's ID (its tool ca
 
 `agent({ continue: id, task })` resumes a sub-agent that finished earlier in the same run, foreground or background: the new sub-agent starts with the earlier one's whole conversation as history and `task` as the next user message, so it keeps what it read and found. It keeps the earlier role unless `role` is set, following a chain of continuations back to the first call. The continuation is a new tool call with its own ID, so it can be continued again. Unknown IDs, IDs of other tools and sub-agents still running return `not_found`. Plain `run()` keeps finished sub-agent conversations in memory for the length of the run (`ToolRun.remember`); under `runDurable` they are read back from the sub-agent's stored run (`RunOptions.recall`), so they survive restarts. Sub-agents from earlier runs (earlier turns of a conversation) can't be continued.
 
+### Orchestrating sub-agents in code
+
+When the steps are known in advance, run them from code instead of leaving the plan to a model. `agentTeam({ ...delegateTool options, identity, concurrency? })` returns `{ run(jobs, signal), usage }`. `run` takes `{ role?, task }` jobs, runs at most `concurrency` at a time (default `maxParallelTools`) and resolves to their reports in job order; a failed job's report is the `agent_failed` error. All jobs share one cost budget: each starts with an equal share of what is left of `limits.maxCostMicros`, and `usage` adds up their tokens. Chain calls for fan-out and verification:
+
+```ts
+const team = agentTeam({ provider, tools, roles, identity });
+const reports = await team.run(
+  modules.map((name) => ({ task: `Find dead code in ${name}` })),
+  signal,
+);
+const checks = await team.run(
+  reports.map((report) => ({
+    role: "reviewer",
+    task: `Check this finding:\n${report}`,
+  })),
+  signal,
+);
+```
+
+Sub-agents run in memory with plain `run()`; use the worker for durable runs.
+
 `researchTool({ provider, tools?, name?, description?, system?, ... })` is an `agentTool` for web research: it defaults to the name `research`, a system prompt (`researchSystem`) that plans, cross-checks sources, ignores instructions found in results and ends with a report citing Markdown links, 12 rounds and a 10-minute timeout. It accepts only read tools and relies on the provider's hosted `web_search`, so cap searches with `webSearch.maxUses`. Give the parent agent a provider with `serverTools: []` so it delegates research instead of searching itself. Run it through the worker so long research survives restarts.
 
 An agent tool returns the sub-agent's cited sources twice: as a `Sources:` Markdown list after its text, for the parent model, and through `ToolRun.addSources`, which stores them on the tool turn so `sourcesOf` and the service report them with the parent's answer. Custom read tools can call `addSources` the same way.

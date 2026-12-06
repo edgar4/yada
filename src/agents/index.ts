@@ -14,7 +14,11 @@ import type {
 } from "../core/contracts.js";
 import type { ActionExecutor } from "../core/action.js";
 import type { RunHooks } from "../core/hooks.js";
-import type { RunLimits } from "../core/limits.js";
+import {
+  limitsSchema,
+  usageCostMicros,
+  type RunLimits,
+} from "../core/limits.js";
 import { readTool, toolDepths, toolError } from "../core/tool.js";
 import { contentText } from "../core/content.js";
 
@@ -398,4 +402,57 @@ export function agentControlTools(): ReadTool[] {
         ),
     }),
   ];
+}
+
+export function agentTeam(
+  options: Parameters<typeof delegateTool>[0] & {
+    identity: Identity;
+    concurrency?: number;
+  },
+) {
+  const tool = delegateTool(options);
+  const limits = limitsSchema.parse(options.limits ?? {});
+  const concurrency = options.concurrency ?? limits.maxParallelTools;
+  const usage = { inputTokens: 0, outputTokens: 0 };
+  const remaining = () =>
+    limits.maxCostMicros === undefined
+      ? undefined
+      : Math.max(
+          0,
+          Math.floor(
+            (limits.maxCostMicros -
+              (limits.pricing ? usageCostMicros(limits.pricing, usage) : 0)) /
+              concurrency,
+          ),
+        );
+  return {
+    usage: usage as Readonly<typeof usage>,
+    async run(
+      jobs: readonly Readonly<{ role?: string; task: string }>[],
+      signal: AbortSignal,
+    ): Promise<string[]> {
+      const reports: string[] = [];
+      let next = 0;
+      const worker = async () => {
+        for (let index = next++; index < jobs.length; index = next++) {
+          const remainingCostMicros = remaining();
+          reports[index] = contentText(
+            await tool.execute(jobs[index], options.identity, signal, {
+              addUsage: (added) => {
+                usage.inputTokens += added?.inputTokens ?? 0;
+                usage.outputTokens += added?.outputTokens ?? 0;
+              },
+              maxOutput: limits.maxToolOutput,
+              limits: options.limits ?? {},
+              remainingCostMicros,
+            }),
+          );
+        }
+      };
+      await Promise.all(
+        Array.from({ length: Math.min(concurrency, jobs.length) }, worker),
+      );
+      return reports;
+    },
+  };
 }

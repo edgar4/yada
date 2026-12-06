@@ -108,6 +108,33 @@ describe("worktree sub-agents", { timeout: 30_000 }, () => {
     expect(await readFile(join(root, "a.txt"), "utf8")).toBe("one\ntwo\n");
   });
 
+  it("asks before a sub-agent edits git metadata in its worktree", async () => {
+    const { root, home } = await repo();
+    const asked: string[] = [];
+    const steps = [
+      call("agent", { task: "x", isolated: true }, "c1"),
+      call("write_file", { path: ".git", content: "gitdir: /tmp" }, "w1"),
+      say("tried"),
+    ];
+    const provider = createFakeProvider(
+      (request, n) => steps[n - 1] ?? say(last(request)),
+    );
+    const agent = await createCodingAgent({
+      root,
+      home,
+      provider,
+      mode: "auto-edit",
+      approve: ({ tool, preview }) => {
+        asked.push(`${tool}: ${preview.slice(0, 18)}`);
+        return Promise.resolve("no");
+      },
+    });
+    await agent.send("go", signal);
+    expect(asked).toEqual(["write_file: [general sub-agent"]);
+    expect(JSON.stringify(provider.requests[2]?.messages)).toContain("denied");
+    expect(git(root, "worktree", "list").trim().split("\n")).toHaveLength(1);
+  });
+
   it("reports when the project is not a git repository", async () => {
     const root = await mkdtemp(join(tmpdir(), "yada-nogit-"));
     const home = await mkdtemp(join(tmpdir(), "yada-home-"));
