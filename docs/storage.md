@@ -46,7 +46,7 @@ YADA_STORAGE_URL=mysql://user:password@localhost:3306/yada
 YADA_STORAGE_KEY=your-64-character-hex-key
 ```
 
-Use dedicated database credentials and configure TLS for remote database connections. Database credentials, the storage encryption key, model keys, and OAuth tokens serve different purposes.
+Use dedicated database credentials and configure TLS for remote database connections. For a local MySQL 8 server without TLS, `mysql2` 3.26 and later need `?allowPublicKeyRetrieval=true` on the URL. Database credentials, the storage encryption key, model keys, and OAuth tokens serve different purposes.
 
 ## Conversations
 

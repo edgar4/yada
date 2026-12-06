@@ -17,7 +17,6 @@ const external = [
   "pg-query-stream",
   "pg-native",
   "@langchain/core",
-  "@opentelemetry/api",
 ];
 const stub = {
   name: "stub-devtools",

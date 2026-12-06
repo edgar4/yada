@@ -20,6 +20,9 @@ export default ts.config(
         tsconfigRootDir: import.meta.dirname,
       },
     },
+    rules: {
+      "@typescript-eslint/no-unsafe-class-instance-assignment": "off",
+    },
   },
   { files: ["**/*.{js,mjs}"], extends: [ts.configs.disableTypeChecked] },
   {
