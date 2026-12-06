@@ -83,6 +83,7 @@ export interface ReadTool {
   ): Promise<Content>;
 }
 export type ToolRun = Readonly<{
+  callId?: string;
   ask?: Ask;
   addUsage: (usage: ProviderResult["usage"]) => void;
   addSources?: (sources: readonly Source[]) => void;

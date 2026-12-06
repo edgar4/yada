@@ -55,6 +55,7 @@ In a session:
 | `/resume [n]`      | List this directory's sessions, or resume number n                  |
 | `/mode <mode>`     | Change the permission mode                                          |
 | `/model <name>`    | Switch model                                                        |
+| `/agents`          | List the sub-agent roles                                            |
 | `/computer [kind]` | Start `browser` or `docker`, `off` to stop, or show the current one |
 | `/exit`            | Quit                                                                |
 
@@ -138,7 +139,11 @@ Skills in `.claude/skills`, `.agents/skills` and `~/.yada/skills` are loaded too
 
 ### Sub-agents
 
-yada decides by itself when to hand work to a sub-agent with the `agent` tool: broad searches, long research or independent pieces it can run in parallel. Each sub-agent starts with only the task yada writes, uses the read tools (including skills and MCP read tools) and returns a short report, so yada's own context stays small. Sub-agents can't edit files, run `bash` or start their own sub-agents, your `deny` rules apply inside them, and they work in `plan` and `read-only` mode too. yada can also start them in the background, keep working and collect their reports later with `wait_agents`; it doesn't answer before reading them, and stops any that are still running when the turn ends. Within a turn it can send a finished sub-agent a follow-up, which keeps everything that sub-agent already read.
+yada decides by itself when to hand work to a sub-agent with the `agent` tool: broad searches, long research or independent pieces it can run in parallel. Each sub-agent starts with only the task yada writes, uses the read tools (including skills and MCP read tools) and returns a short report, so yada's own context stays small. Unless isolated, sub-agents can't edit files or run `bash`; they never start their own sub-agents, your `deny` rules apply inside them, and they work in `plan` and `read-only` mode too. yada can also start them in the background, keep working and collect their reports later with `wait_agents`; it doesn't answer before reading them, and stops any that are still running when the turn ends. Within a turn it can send a finished sub-agent a follow-up, which keeps everything that sub-agent already read.
+
+#### Sub-agents that change code
+
+In a git repository, and outside `plan` and `read-only` mode, yada can hand a code change to an isolated sub-agent. It gets its own git worktree under `~/.yada/worktrees`, made from your current files (committed and uncommitted changes to tracked files; untracked files are left out), where it edits files without asking and runs `bash` after your approval, shown with its role. Its edits never touch your project directly: when it finishes, the worktree is removed and its diff comes back to yada, which reviews it and applies it with `apply_agent_changes`. That asks for approval with the full diff, like any edit, applies the patch only if it applies cleanly, and `/undo` reverts it. A follow-up to an isolated sub-agent starts from its earlier changes. Isolated sub-agents can run in the background, so several changes can be made in parallel without stepping on each other.
 
 The built-in `general` role is always available. Add roles as Markdown files in `.yada/agents`, `.claude/agents` or `~/.yada/agents` (the first definition of a name wins; invalid files are skipped with a warning):
 

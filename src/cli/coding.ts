@@ -98,6 +98,13 @@ export function commands(
           if (!arg) return "Usage: /model <name>";
           agent.provider = createProvider({ ...config, model: arg });
           return `Model set to ${arg}.`;
+        case "agents":
+          return [
+            ...(agent.agents.some((role) => role.name === "general")
+              ? []
+              : ["general · General-purpose helper (built in)"]),
+            ...agent.agents.map((role) => `${role.name} · ${role.description}`),
+          ].join("\n");
         case "resume": {
           const sessions = await agent.sessions();
           const chosen = sessions[Number(arg) - 1];

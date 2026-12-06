@@ -629,6 +629,7 @@ async function executeCall(loop: Loop, call: ToolCall): Promise<ToolOutcome> {
   const sources: Source[] = [];
   let failed = false;
   const toolRun: ToolRun = {
+    callId: call.id,
     addUsage: (usage) => {
       addUsage(loop.state, usage);
     },
@@ -653,6 +654,7 @@ async function executeCall(loop: Loop, call: ToolCall): Promise<ToolOutcome> {
         tasks.start(call.id, label, share ?? 0, (taskSignal) =>
           start(
             {
+              callId: call.id,
               addUsage: toolRun.addUsage,
               maxOutput: toolRun.maxOutput,
               limits: loop.limits,
