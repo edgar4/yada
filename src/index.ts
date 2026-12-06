@@ -10,6 +10,7 @@ export { agentTool } from "./core/agent-tool.js";
 export { researchTool, researchSystem } from "./core/research.js";
 export {
   agentControlTools,
+  agentTeam,
   delegateTool,
   delegationSystem,
   generalRole,
