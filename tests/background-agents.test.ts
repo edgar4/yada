@@ -308,6 +308,108 @@ describe("background sub-agents", () => {
     expect(cleaned).toBe(true);
   });
 
+  it("keeps a running background call through summarization and restarts it", async () => {
+    const { release, tools } = children();
+    const kept: unknown[] = [];
+    const parent = createFakeProvider((request, n) => {
+      if (n === 1) return { ...background("gamma"), content: "y".repeat(3000) };
+      if (n === 2)
+        return { ...call("list_agents", {}, "c2"), content: "z".repeat(3000) };
+      if (n === 3) {
+        release();
+        return call("wait_agents", {}, "c3");
+      }
+      return say(last(request));
+    });
+    await run({
+      provider: parent,
+      tools,
+      identity,
+      input: "go",
+      system: "p",
+      signal,
+      limits: { maxContextChars: 7000 },
+      summarize: { provider: createFakeProvider(() => say("Earlier: work")) },
+      persist: (checkpoint) => {
+        if (checkpoint.children) kept.push(checkpoint.children);
+        return Promise.resolve();
+      },
+    });
+    expect(kept[0]).toEqual({
+      c1: { name: "agent", args: { task: "gamma", background: true } },
+    });
+    const resumed = children();
+    resumed.release();
+    const result = await run({
+      provider: createFakeProvider((request, n) =>
+        n === 1 ? call("wait_agents", {}, "c4") : say(last(request)),
+      ),
+      tools: resumed.tools,
+      identity,
+      input: "unused",
+      system: "p",
+      signal,
+      checkpoint: {
+        version: 1,
+        messages: [
+          { role: "user", content: "go" },
+          { role: "user", content: "[summary of earlier conversation]\nwork" },
+        ],
+        pending: [],
+        rounds: 2,
+        calls: 1,
+        background: ["c1"],
+        children: kept[0] as Record<string, { name: string; args: unknown }>,
+      },
+    });
+    expect(result).toMatchObject({
+      text: expect.stringContaining("gamma") as string,
+    });
+  });
+
+  it("gives durable background sub-agents only read tools", async () => {
+    const s = await storageFixture("sqlite");
+    const child = createFakeProvider((request) =>
+      say(request.tools.map((tool) => tool.name).join(",") || "none"),
+    );
+    const rename = writeTool({
+      name: "rename",
+      description: "Rename",
+      version: "1",
+      input: z.strictObject({}),
+      authorize: () => Promise.resolve(true),
+      prepare: () => Promise.resolve({ preview: "Rename", version: "1" }),
+      execute: () => Promise.resolve("renamed"),
+    });
+    const result = await runDurable({
+      provider: createFakeProvider((request, n) =>
+        n === 1
+          ? background("x")
+          : n === 2
+            ? call("wait_agents", {}, "c2")
+            : n === 3
+              ? call("agent", { task: "y" }, "c3")
+              : say(JSON.stringify(request.messages.slice(-3))),
+      ),
+      tools: [
+        delegateTool({ provider: child, tools: [rename], writes: true }),
+        ...agentControlTools(),
+      ],
+      identity: s.identity,
+      input: "go",
+      system: "p",
+      runId: "p",
+      profileId: "v1",
+      leaseMs: 1000,
+      store: s.storage.runs,
+      signal: AbortSignal.timeout(5000),
+      executeWrite: actionExecutor(s.storage.actions, s.identity, "p"),
+    });
+    const text = result.status === "completed" ? result.text : "";
+    expect(text).toContain("none");
+    expect(text).toContain("rename");
+  });
+
   it("refuses background mode without runtime support", async () => {
     const tool = delegateTool({
       provider: createFakeProvider(() => say("x")),

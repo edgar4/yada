@@ -18,6 +18,7 @@ import {
 import {
   InvalidArguments,
   ToolCallError,
+  toolDepths,
   toolError,
   type ToolCallDelivery,
   type ToolCallErrorCode,
@@ -324,16 +325,19 @@ async function runLoop(
     if (!options.nest) await tasks.stopAll();
   }
 }
+const knownCalls = (state: RunCheckpoint) => [
+  ...state.messages.flatMap((turn) =>
+    turn.role === "assistant" ? turn.toolCalls : [],
+  ),
+  ...Object.entries(state.children ?? {}).map(([id, value]) => ({
+    id,
+    ...value,
+  })),
+];
 async function recallChild(loop: Loop, name: string, id: string) {
-  const call = [
-    ...loop.state.messages.flatMap((turn) =>
-      turn.role === "assistant" ? turn.toolCalls : [],
-    ),
-    ...Object.entries(loop.state.children ?? {}).map(([key, value]) => ({
-      id: key,
-      ...value,
-    })),
-  ].find((item) => item.id === id && item.name === name);
+  const call = knownCalls(loop.state).find(
+    (item) => item.id === id && item.name === name,
+  );
   if (!call || (loop.tasks.has(id) && !loop.tasks.finished(id)))
     return undefined;
   const messages = loop.histories.get(id) ?? (await loop.options.recall?.(id));
@@ -341,9 +345,7 @@ async function recallChild(loop: Loop, name: string, id: string) {
 }
 async function relaunch(loop: Loop) {
   const { state, tasks } = loop;
-  const calls = state.messages.flatMap((turn) =>
-    turn.role === "assistant" ? turn.toolCalls : [],
-  );
+  const calls = knownCalls(state);
   for (const id of state.background ?? []) {
     const call = calls.find((item) => item.id === id);
     if (call && !tasks.has(id)) await executeCall(loop, call);
@@ -354,6 +356,11 @@ async function relaunch(loop: Loop) {
         ),
       );
   }
+}
+function unbill(state: RunCheckpoint, id: string) {
+  const billed = state.billed?.filter((item) => item !== id);
+  if (billed?.length) state.billed = billed;
+  else delete state.billed;
 }
 function dropBudget(state: RunCheckpoint, id: string) {
   const budgets = Object.entries(state.budgets ?? {}).filter(
@@ -368,9 +375,7 @@ function backgroundTasks({ state, tasks }: Loop): BackgroundTasks {
     if (kept?.length) state.background = kept;
     else delete state.background;
     dropBudget(state, id);
-    const billed = state.billed?.filter((item) => item !== id);
-    if (billed?.length) state.billed = billed;
-    else delete state.billed;
+    unbill(state, id);
   };
   return {
     list: () =>
@@ -559,13 +564,23 @@ async function executeGroup(
       }
     }
   };
+  const siblings = async () => {
+    if (!loop.signal.aborted)
+      await Promise.allSettled(slots.map((slot) => slot.promise));
+  };
   try {
     for (let n = Math.min(concurrency, group.length); n > 0; n--) void worker();
     for (const [index, call] of group.entries()) {
-      const outcome = await slots[index]?.promise;
+      const outcome = await slots[index]?.promise.catch(
+        async (error: unknown) => {
+          await siblings();
+          throw error;
+        },
+      );
       if (!outcome) break;
       loop.signal.throwIfAborted();
       if ("stop" in outcome) {
+        await siblings();
         unstart(state, call.id);
         await loop.save();
         return outcome.stop;
@@ -574,6 +589,7 @@ async function executeGroup(
       const { content, failed, cause, error, sources } = outcome;
       if (failed && statefulTool(loop, call)) failedStateful.add(call.name);
       unstart(state, call.id);
+      if (!state.background?.includes(call.id)) unbill(state, call.id);
       state.messages.push({
         role: "tool",
         toolCallId: call.id,
@@ -664,6 +680,10 @@ async function executeCall(loop: Loop, call: ToolCall): Promise<ToolOutcome> {
     addSources: (found) => {
       sources.push(...found);
     },
+    addReserved: (micros) => {
+      loop.state.reservedCostMicros =
+        (loop.state.reservedCostMicros ?? 0) + micros;
+    },
     maxOutput: loop.limits.maxToolOutput,
     limits: loop.limits,
     remainingCostMicros: share,
@@ -673,13 +693,22 @@ async function executeCall(loop: Loop, call: ToolCall): Promise<ToolOutcome> {
     ...(nest
       ? {
           runChild: async (child) => {
+            const { state } = loop;
             if (share !== undefined)
-              loop.state.budgets = { ...loop.state.budgets, [call.id]: share };
-            const done = await nest(call, child);
+              state.budgets = { ...state.budgets, [call.id]: share };
+            const done = await nest(call, child).catch((error: unknown) => {
+              if (!(error instanceof CheckpointError))
+                dropBudget(state, call.id);
+              throw error;
+            });
             if (
-              !["awaiting_approval", "reconciling"].includes(done.result.status)
+              ["awaiting_approval", "reconciling"].includes(done.result.status)
             )
-              dropBudget(loop.state, call.id);
+              return done;
+            dropBudget(state, call.id);
+            if (state.billed?.includes(call.id))
+              return { ...done, usage: undefined, reserved: undefined };
+            state.billed = [...(state.billed ?? []), call.id];
             return done;
           },
         }
@@ -700,10 +729,15 @@ async function executeCall(loop: Loop, call: ToolCall): Promise<ToolOutcome> {
           callId: call.id,
           addUsage: (usage) => {
             if (nest && state.billed?.includes(call.id)) return;
-            if (nest) state.billed = [...(state.billed ?? []), call.id];
+            if (nest && state.background?.includes(call.id))
+              state.billed = [...(state.billed ?? []), call.id];
             addUsage(state, usage);
             if (usage && limits.pricing)
               tasks.spend(call.id, usageCostMicros(limits.pricing, usage));
+          },
+          addReserved: (micros) => {
+            state.reservedCostMicros = (state.reservedCostMicros ?? 0) + micros;
+            tasks.spend(call.id, micros);
           },
           maxOutput: toolRun.maxOutput,
           limits,
@@ -929,12 +963,22 @@ async function summarize(loop: Loop): Promise<RunResult | undefined> {
     return loop.finish({ status: "failed", code: "invalid_response" });
   for (const call of state.messages
     .slice(from, to)
-    .flatMap((turn) => (turn.role === "assistant" ? turn.toolCalls : [])))
-    if (loop.histories.has(call.id) || (await options.recall?.(call.id)))
+    .flatMap((turn) => (turn.role === "assistant" ? turn.toolCalls : []))) {
+    const tool = loop.tools.get(call.name);
+    const kept =
+      state.background?.includes(call.id) ||
+      loop.histories.has(call.id) ||
+      (tool &&
+        toolDepths.has(tool) &&
+        (await options.recall?.(call.id).catch(() => {
+          throw new CheckpointError();
+        })));
+    if (kept)
       state.children = {
         ...state.children,
         [call.id]: { name: call.name, args: call.args },
       };
+  }
   state.messages.splice(from, to - from, {
     role: "user",
     content: summaryPrefix + result.content,

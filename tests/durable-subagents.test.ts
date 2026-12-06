@@ -118,6 +118,55 @@ for (const driver of drivers)
         outputTokens: 22,
       });
     });
+    it("keeps a sibling's result and bills it once when another child suspends", async () => {
+      const { s, t, options } = await setup();
+      const slow = createFakeProvider(async (_r, n) => {
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        return n === 1 ? call("w1", "rename", {}, 10) : say("a done", 10);
+      });
+      const fast = createFakeProvider(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        return say("b done", 10);
+      });
+      const opts = options(agent(slow, [t.write]), {
+        tools: [
+          agent(slow, [t.write]),
+          agentTool({
+            name: "other",
+            description: "d",
+            system: "s",
+            provider: fast,
+            tools: [],
+          }),
+        ],
+        provider: createFakeProvider((request, n) =>
+          n === 1
+            ? {
+                ...call("c1", "sub", { task: "a" }),
+                toolCalls: [
+                  { id: "c1", name: "sub", args: { task: "a" } },
+                  { id: "c2", name: "other", args: { task: "b" } },
+                ],
+              }
+            : say(JSON.stringify(request.messages)),
+        ),
+      });
+      const first = await runDurable(opts);
+      expect(first.status).toBe("awaiting_approval");
+      await s.storage.actions.decide(
+        s.identity,
+        (first as { approvalId: string }).approvalId,
+        true,
+      );
+      const result = await runDurable(opts);
+      expect(result).toMatchObject({
+        text: expect.stringContaining("b done") as string,
+      });
+      expect(fast.requests).toHaveLength(1);
+      expect(
+        (await s.storage.runs.load(s.identity, "p"))?.checkpoint?.usage,
+      ).toEqual({ inputTokens: 32, outputTokens: 32 });
+    });
     it("does not re-run a child that finished before the parent saved", async () => {
       const { s, t, options } = await setup();
       const sub = childProvider("lookup");
