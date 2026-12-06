@@ -186,6 +186,14 @@ describe("coding agent delegation", () => {
     expect(agent.warnings).toEqual([]);
     const result = await agent.send("check", signal);
     expect(provider.requests[0]?.system).toContain(delegationSystem);
+    expect(provider.requests[0]?.tools.map((spec) => spec.name)).toEqual(
+      expect.arrayContaining([
+        "agent",
+        "wait_agents",
+        "list_agents",
+        "stop_agent",
+      ]),
+    );
     expect(
       provider.requests[0]?.tools.find((spec) => spec.name === "agent")
         ?.description,

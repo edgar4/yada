@@ -91,6 +91,22 @@ export type ToolRun = Readonly<{
   remainingCostMicros?: number | undefined;
   fail?: () => void;
   runChild?: (options: RunOptions) => Promise<ChildRun>;
+  background?: (
+    label: string,
+    start: (run: ToolRun, signal: AbortSignal) => Promise<Content>,
+  ) => string | undefined;
+  tasks?: BackgroundTasks;
+}>;
+export type BackgroundTasks = Readonly<{
+  list: () => readonly { id: string; label: string; running: boolean }[];
+  wait: (
+    ids: readonly string[] | undefined,
+    timeoutMs: number,
+  ) => Promise<{
+    reports: readonly { id: string; label: string; content: Content }[];
+    running: readonly string[];
+  }>;
+  stop: (id: string) => boolean;
 }>;
 export type ChildRun = Readonly<{
   result: RunResult;

@@ -123,21 +123,22 @@ Permissions and the default mode can be saved in JSON, globally in `~/.yada/sett
 
 ## Tools
 
-| Tool         | Effect                                                         |
-| ------------ | -------------------------------------------------------------- |
-| `read_file`  | Read numbered lines, with offset and limit                     |
-| `list_files` | Glob files, skipping `node_modules` and `.git`                 |
-| `grep`       | Regex search; uses ripgrep and `.gitignore` when installed     |
-| `edit_file`  | Replace an exact, unique string                                |
-| `write_file` | Create or overwrite a file                                     |
-| `bash`       | Run a command in the project, with a timeout and capped output |
-| `agent`      | Start a read-only sub-agent and return its report              |
+| Tool                                       | Effect                                                         |
+| ------------------------------------------ | -------------------------------------------------------------- |
+| `read_file`                                | Read numbered lines, with offset and limit                     |
+| `list_files`                               | Glob files, skipping `node_modules` and `.git`                 |
+| `grep`                                     | Regex search; uses ripgrep and `.gitignore` when installed     |
+| `edit_file`                                | Replace an exact, unique string                                |
+| `write_file`                               | Create or overwrite a file                                     |
+| `bash`                                     | Run a command in the project, with a timeout and capped output |
+| `agent`                                    | Start a read-only sub-agent, in the background if asked        |
+| `wait_agents`, `list_agents`, `stop_agent` | Collect, list or stop background sub-agents                    |
 
 Skills in `.claude/skills`, `.agents/skills` and `~/.yada/skills` are loaded too; identical copies of a skill are ignored, invalid or conflicting duplicates are skipped and listed on one warning line, and the first directory wins. Files over 64 KiB are left out of a skill rather than skipping it.
 
 ### Sub-agents
 
-yada decides by itself when to hand work to a sub-agent with the `agent` tool: broad searches, long research or independent pieces it can run in parallel. Each sub-agent starts with only the task yada writes, uses the read tools (including skills and MCP read tools) and returns a short report, so yada's own context stays small. Sub-agents can't edit files, run `bash` or start their own sub-agents, your `deny` rules apply inside them, and they work in `plan` and `read-only` mode too.
+yada decides by itself when to hand work to a sub-agent with the `agent` tool: broad searches, long research or independent pieces it can run in parallel. Each sub-agent starts with only the task yada writes, uses the read tools (including skills and MCP read tools) and returns a short report, so yada's own context stays small. Sub-agents can't edit files, run `bash` or start their own sub-agents, your `deny` rules apply inside them, and they work in `plan` and `read-only` mode too. yada can also start them in the background, keep working and collect their reports later with `wait_agents`; it doesn't answer before reading them, and stops any that are still running when the turn ends.
 
 The built-in `general` role is always available. Add roles as Markdown files in `.yada/agents`, `.claude/agents` or `~/.yada/agents` (the first definition of a name wins; invalid files are skipped with a warning):
 

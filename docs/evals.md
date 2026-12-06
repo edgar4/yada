@@ -6,7 +6,7 @@ description: "Run fixture-based agent scenarios against the deterministic fake p
 
 # Evals
 
-Scenarios in `evals/scenarios.ts` describe an input, scripted tools, a deterministic fake-provider script and assertions: final status, final text and the tool calls the model made (arguments are matched by the keys you list). Shipped scenarios cover tool error self-correction, multiple tools, approval suspension, skill reads, truncated long output, reasoning replay across tool rounds, parallel reads, delegation to parallel sub-agents and multimodal input. `build` receives the provider under test, for tools such as `delegateTool` that run their own model calls. `input` is a string or content parts.
+Scenarios in `evals/scenarios.ts` describe an input, scripted tools, a deterministic fake-provider script and assertions: final status, final text and the tool calls the model made (arguments are matched by the keys you list). Shipped scenarios cover tool error self-correction, multiple tools, approval suspension, skill reads, truncated long output, reasoning replay across tool rounds, parallel reads, delegation to parallel and background sub-agents and multimodal input. `build` receives the provider under test, for tools such as `delegateTool` that run their own model calls. `input` is a string or content parts.
 
 ## CI
 
