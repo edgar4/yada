@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { agentTeam, createFakeProvider } from "../src/index.js";
+import { z } from "zod";
+import { agentTeam, createFakeProvider, readTool } from "../src/index.js";
 import { identity } from "./helpers/fixtures.js";
 
 const signal = new AbortController().signal;
@@ -55,6 +56,40 @@ describe("agentTeam", () => {
     });
     const [report] = await team.run([{ task: "loop" }], signal);
     expect(report).toContain("limit");
+  });
+
+  it("counts running jobs' shares when a later job starts", async () => {
+    const provider = createFakeProvider(async (request, n) => {
+      if (JSON.stringify(request.messages[0]).includes("slow"))
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      return {
+        content: "",
+        toolCalls: [{ id: `c${String(n)}`, name: "noop", args: {} }],
+        finishReason: "tool_calls",
+        usage: { inputTokens: 100, outputTokens: 0 },
+      };
+    });
+    const team = agentTeam({
+      provider,
+      tools: [
+        readTool({
+          name: "noop",
+          description: "d",
+          input: z.strictObject({}),
+          authorize: () => Promise.resolve(true),
+          execute: () => Promise.resolve("ok"),
+        }),
+      ],
+      identity,
+      concurrency: 2,
+      maxRounds: 200,
+      limits: {
+        maxCostMicros: 10_000,
+        pricing: { inputMicrosPer1k: 1000, outputMicrosPer1k: 0 },
+      },
+    });
+    await team.run([{ task: "slow" }, { task: "a" }, { task: "b" }], signal);
+    expect(team.usage.inputTokens).toBeLessThanOrEqual(10_300);
   });
 
   it("cancels the other jobs when one throws", async () => {

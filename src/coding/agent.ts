@@ -8,7 +8,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { homedir, userInfo } from "node:os";
-import { join, relative, resolve, sep } from "node:path";
+import { dirname, join, relative, resolve, sep } from "node:path";
 import { z } from "zod";
 import {
   agentControlTools,
@@ -298,8 +298,15 @@ export async function createCodingAgent(options: {
         : undefined;
   const beforeTool = guard();
   let approvals: Promise<unknown> = Promise.resolve();
-  const ask = (request: ApprovalRequest) => {
-    const answer = approvals.then(() => options.approve(request));
+  const ask = (
+    request: ApprovalRequest,
+    signal?: AbortSignal,
+    granted = () => false,
+  ) => {
+    const answer = approvals.then(() => {
+      signal?.throwIfAborted();
+      return granted() ? "yes" : options.approve(request);
+    });
     approvals = answer.catch(() => undefined);
     return answer;
   };
@@ -310,16 +317,18 @@ export async function createCodingAgent(options: {
     automatic = false,
     guarded = false,
     scope?: Set<string>,
+    signal?: AbortSignal,
   ) => {
     const rule = ruleFor(name, args);
-    const answer =
-      automatic ||
+    const granted = () =>
       mode === "auto" ||
       (!guarded &&
         ((scope ?? allowed).has(name) ||
-          settings.allow.some((item) => matches(item, name, args, root))))
+          settings.allow.some((item) => matches(item, name, args, root))));
+    const answer =
+      automatic || granted()
         ? "yes"
-        : await ask({ tool: name, preview, rule });
+        : await ask({ tool: name, preview, rule }, signal, granted);
     if (scope && (answer === "always" || answer === "save")) {
       scope.add(name);
       return true;
@@ -353,6 +362,19 @@ export async function createCodingAgent(options: {
         : tool.spec.name === "apply_agent_changes"
           ? trees.files((call.args as { id: string }).id)
           : [];
+      if (
+        tool.spec.name === "apply_agent_changes" &&
+        paths.some((path) =>
+          ["edit_file", "write_file"].some((name) =>
+            denied({ name, args: { path } }),
+          ),
+        )
+      )
+        return JSON.stringify({
+          error: "denied",
+          message:
+            "A deny rule in the user's settings blocks a file in these changes. Tell the user.",
+        });
       const editsProtected = paths.some((path) =>
         protectedPath(relative(root, path)),
       );
@@ -361,6 +383,8 @@ export async function createCodingAgent(options: {
         preview,
         mode === "auto-edit" && tool.spec.name !== "bash" && !editsProtected,
         editsProtected,
+        undefined,
+        signal,
       );
       if (!approved)
         return JSON.stringify({
@@ -370,6 +394,7 @@ export async function createCodingAgent(options: {
             : "The user declined this action. Ask what to do instead before trying again.",
         });
       if (queue.length) return skipped;
+      signal.throwIfAborted();
       for (const path of paths)
         changes.at(-1)?.push({
           path,
@@ -393,6 +418,7 @@ export async function createCodingAgent(options: {
   const isolatedWrite =
     (role: string, tree: string): ActionExecutor =>
     async (tool, call, signal, run) => {
+      if (queue.length) return skipped;
       try {
         const { preview, version } = await tool.prepare(
           call.args,
@@ -413,12 +439,15 @@ export async function createCodingAgent(options: {
             false,
             guarded,
             worktreeAllowed,
+            signal,
           ))
         )
           return JSON.stringify({
             error: "denied",
             message: "The user declined this action.",
           });
+        if (queue.length) return skipped;
+        signal.throwIfAborted();
         return await tool.execute(call.args, {
           identity,
           signal,
@@ -534,7 +563,10 @@ export async function createCodingAgent(options: {
       if (!group) return [];
       for (const { path, before } of [...group].reverse())
         if (before === undefined) await rm(path, { force: true });
-        else await writeFile(path, before);
+        else {
+          await mkdir(dirname(path), { recursive: true });
+          await writeFile(path, before);
+        }
       const paths = [...new Set(group.map(({ path }) => relative(root, path)))];
       note += `[The user reverted your file changes from an earlier turn to: ${paths.join(", ")}]\n`;
       return paths;

@@ -168,23 +168,32 @@ describe("background sub-agents", () => {
                 name: "agent",
                 args: { task: "gamma", background: true },
               },
+              {
+                id: "c3",
+                name: "agent",
+                args: { task: "delta", background: true },
+              },
             ],
           },
-          {
-            role: "tool",
-            toolCallId: "c1",
+          ...["c1", "c3"].map((id) => ({
+            role: "tool" as const,
+            toolCallId: id,
             name: "agent",
-            content: "Started general sub-agent c1 in the background.",
-          },
+            content: `Started general sub-agent ${id} in the background.`,
+          })),
         ],
         pending: [],
         rounds: 1,
-        calls: 1,
-        background: ["c1", "ghost"],
+        calls: 2,
+        background: ["c1", "c3", "ghost"],
       },
+      limits: { maxParallelTools: 1 },
     });
     expect(result).toMatchObject({
       text: expect.stringContaining("gamma") as string,
+    });
+    expect(result).toMatchObject({
+      text: expect.stringContaining("delta") as string,
     });
     expect(result).toMatchObject({
       text: expect.stringContaining("could not be restarted") as string,

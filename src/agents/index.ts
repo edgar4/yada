@@ -4,6 +4,8 @@ import { basename, join } from "node:path";
 import { parseDocument } from "yaml";
 import { z } from "zod";
 import { agentRunners, agentTool } from "../core/agent-tool.js";
+import { addUsage } from "../core/runtime.js";
+import type { RunCheckpoint } from "../core/checkpoint.js";
 import type {
   Identity,
   ProviderAdapter,
@@ -313,7 +315,13 @@ export function delegateTool(options: {
               workspace.hooks,
             ),
           )(task, history, identity, childSignal, child);
-          return `${contentText(report)}\n\n${await workspace.finish()}`;
+          const changes = await workspace
+            .finish()
+            .catch(
+              (error: unknown) =>
+                `Its changes could not be collected: ${error instanceof Error ? error.message : String(error)}`,
+            );
+          return `${contentText(report)}\n\n${changes}`;
         } finally {
           await workspace.dispose();
         }
@@ -431,20 +439,26 @@ export function agentTeam(
   const tool = delegateTool(options);
   const limits = limitsSchema.parse(options.limits ?? {});
   const concurrency = options.concurrency ?? limits.maxParallelTools;
-  const usage = { inputTokens: 0, outputTokens: 0 };
-  const remaining = () =>
+  const total: Pick<RunCheckpoint, "usage"> = {};
+  const cost = (usage: RunCheckpoint["usage"]) =>
+    limits.pricing && usage ? usageCostMicros(limits.pricing, usage) : 0;
+  const held = new Map<number, number>();
+  const share = () =>
     limits.maxCostMicros === undefined
       ? undefined
       : Math.max(
           0,
           Math.floor(
             (limits.maxCostMicros -
-              (limits.pricing ? usageCostMicros(limits.pricing, usage) : 0)) /
-              concurrency,
+              cost(total.usage) -
+              [...held.values()].reduce((sum, item) => sum + item, 0)) /
+              (concurrency - held.size),
           ),
         );
   return {
-    usage: usage as Readonly<typeof usage>,
+    get usage() {
+      return total.usage ?? { inputTokens: 0, outputTokens: 0 };
+    },
     async run(
       jobs: readonly Readonly<{ role?: string; task: string }>[],
       signal: AbortSignal,
@@ -453,25 +467,33 @@ export function agentTeam(
       const failed = new AbortController();
       const linked = AbortSignal.any([signal, failed.signal]);
       let next = 0;
-      const worker = async () => {
+      const worker = async (slot: number) => {
         for (let index = next++; index < jobs.length; index = next++) {
-          const remainingCostMicros = remaining();
-          reports[index] = contentText(
-            await tool.execute(jobs[index], options.identity, linked, {
-              addUsage: (added) => {
-                usage.inputTokens += added?.inputTokens ?? 0;
-                usage.outputTokens += added?.outputTokens ?? 0;
-              },
-              maxOutput: limits.maxToolOutput,
-              limits: options.limits ?? {},
-              remainingCostMicros,
-            }),
-          );
+          const remainingCostMicros = share();
+          if (remainingCostMicros !== undefined)
+            held.set(slot, remainingCostMicros);
+          try {
+            reports[index] = contentText(
+              await tool.execute(jobs[index], options.identity, linked, {
+                addUsage: (added) => {
+                  addUsage(total, added);
+                  const left = held.get(slot);
+                  if (left !== undefined && added)
+                    held.set(slot, Math.max(0, left - cost(added)));
+                },
+                maxOutput: limits.maxToolOutput,
+                limits: options.limits ?? {},
+                remainingCostMicros,
+              }),
+            );
+          } finally {
+            held.delete(slot);
+          }
         }
       };
       await Promise.all(
-        Array.from({ length: Math.min(concurrency, jobs.length) }, () =>
-          worker().catch((error: unknown) => {
+        Array.from({ length: Math.min(concurrency, jobs.length) }, (_, slot) =>
+          worker(slot).catch((error: unknown) => {
             failed.abort();
             throw error;
           }),

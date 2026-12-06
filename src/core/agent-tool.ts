@@ -91,10 +91,10 @@ export function agentTool(options: {
           usage: undefined,
           sources: undefined,
         };
-    signal.throwIfAborted();
     const suspended =
       result.status === "awaiting_approval" || result.status === "reconciling";
     if (!suspended) toolRun?.addUsage(usage);
+    signal.throwIfAborted();
     if (suspended) throw new Suspended(result);
     if (!nested && result.status === "completed") toolRun?.remember?.(messages);
     const cited = sources ?? sourcesOf(messages);

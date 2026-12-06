@@ -222,6 +222,84 @@ describe("worktree sub-agents", { timeout: 30_000 }, () => {
     expect(peak).toBe(1);
   });
 
+  it("restores deleted folders on undo and keeps deny rules for patches", async () => {
+    const { root, home } = await repo();
+    await mkdir(join(root, "sub"));
+    await writeFile(join(root, "sub", "b.txt"), "b\n");
+    git(root, "add", ".");
+    git(root, "commit", "-qm", "sub");
+    await writeFile(
+      join(home, "settings.json"),
+      JSON.stringify({ permissions: { deny: ["edit_file(a.txt)"] } }),
+    );
+    const steps = [
+      call("agent", { task: "x", isolated: true }, "c1"),
+      call("bash", { command: "rm -r sub && echo x > a.txt" }, "b1"),
+      say("done"),
+      call("apply_agent_changes", { id: "c1" }, "c2"),
+      undefined,
+      call("agent", { task: "y", isolated: true }, "c3"),
+      call("bash", { command: "rm -r sub" }, "b2"),
+      say("done"),
+      call("apply_agent_changes", { id: "c3" }, "c4"),
+    ];
+    const provider = createFakeProvider(
+      (request, n) => steps[n - 1] ?? say(last(request)),
+    );
+    const agent = await createCodingAgent({
+      root,
+      home,
+      provider,
+      approve: () => Promise.resolve("yes"),
+    });
+    expect(await agent.send("go", signal)).toMatchObject({
+      text: expect.stringContaining("deny rule") as string,
+    });
+    expect(await agent.send("again", signal)).toMatchObject({
+      text: expect.stringContaining("Applied") as string,
+    });
+    await expect(access(join(root, "sub"))).rejects.toThrow();
+    await agent.undo();
+    expect(await readFile(join(root, "sub", "b.txt"), "utf8")).toBe("b\n");
+  });
+
+  it("drops queued approvals when the turn is cancelled", async () => {
+    const { root, home } = await repo();
+    const controller = new AbortController();
+    let asked = 0;
+    const provider = createFakeProvider((request) => {
+      const tools = request.messages.filter((turn) => turn.role === "tool");
+      if (request.system.includes("own git worktree"))
+        return tools.length
+          ? say("done")
+          : call("bash", { command: "echo hi" }, "b");
+      return {
+        content: "",
+        finishReason: "tool_calls",
+        toolCalls: ["a", "b"].map((id) => ({
+          id,
+          name: "agent",
+          args: { task: id, isolated: true },
+        })),
+      };
+    });
+    const agent = await createCodingAgent({
+      root,
+      home,
+      provider,
+      approve: async () => {
+        asked++;
+        await new Promise((resolve) => setTimeout(resolve, 500));
+        controller.abort();
+        return "yes";
+      },
+    });
+    expect(await agent.send("go", controller.signal)).toMatchObject({
+      status: "cancelled",
+    });
+    expect(asked).toBe(1);
+  });
+
   it("guards git metadata and hooks in worktrees and when applying", async () => {
     const { root, home } = await repo();
     await mkdir(join(home, "worktrees", "99999999-stale"), { recursive: true });

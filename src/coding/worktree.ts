@@ -85,7 +85,9 @@ export function worktrees(root: string, home: string) {
             "core.hooksPath=/dev/null",
             `--git-dir=${gitDir}`,
             `--work-tree=${path}`,
-            ...args,
+            ...(args[0] === "diff"
+              ? ["diff", "--no-ext-diff", "--no-textconv", ...args.slice(1)]
+              : args),
           ]);
         const untracked = (
           await git(repo, ["ls-files", "--others", "--exclude-standard", "-z"])

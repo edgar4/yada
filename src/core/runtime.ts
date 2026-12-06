@@ -348,16 +348,19 @@ async function relaunch(loop: Loop) {
       );
   }
 }
+function dropBudget(state: RunCheckpoint, id: string) {
+  const budgets = Object.entries(state.budgets ?? {}).filter(
+    ([key]) => key !== id,
+  );
+  if (budgets.length) state.budgets = Object.fromEntries(budgets);
+  else delete state.budgets;
+}
 function backgroundTasks({ state, tasks }: Loop): BackgroundTasks {
   const forget = (id: string) => {
     const kept = state.background?.filter((item) => item !== id);
     if (kept?.length) state.background = kept;
     else delete state.background;
-    const budgets = Object.entries(state.budgets ?? {}).filter(
-      ([key]) => key !== id,
-    );
-    if (budgets.length) state.budgets = Object.fromEntries(budgets);
-    else delete state.budgets;
+    dropBudget(state, id);
     const billed = state.billed?.filter((item) => item !== id);
     if (billed?.length) state.billed = billed;
     else delete state.billed;
@@ -647,6 +650,7 @@ async function executeCall(loop: Loop, call: ToolCall): Promise<ToolOutcome> {
   const toolSignal = timeout ? AbortSignal.any([signal, timeout]) : signal;
   const sources: Source[] = [];
   let failed = false;
+  const share = loop.state.budgets?.[call.id] ?? remainingCost(loop);
   const toolRun: ToolRun = {
     callId: call.id,
     addUsage: (usage) => {
@@ -657,17 +661,30 @@ async function executeCall(loop: Loop, call: ToolCall): Promise<ToolOutcome> {
     },
     maxOutput: loop.limits.maxToolOutput,
     limits: loop.limits,
-    remainingCostMicros: remainingCost(loop),
+    remainingCostMicros: share,
     fail: () => {
       failed = true;
     },
-    ...(nest ? { runChild: (child) => nest(call, child) } : {}),
+    ...(nest
+      ? {
+          runChild: async (child) => {
+            if (share !== undefined)
+              loop.state.budgets = { ...loop.state.budgets, [call.id]: share };
+            const done = await nest(call, child);
+            if (
+              !["awaiting_approval", "reconciling"].includes(done.result.status)
+            )
+              dropBudget(loop.state, call.id);
+            return done;
+          },
+        }
+      : {}),
     ...(executeWrite?.ask ? { ask: executeWrite.ask(call) } : {}),
     background: (label, start) => {
       const { state, tasks, limits } = loop;
       const slots = limits.maxParallelTools - tasks.running();
       if (!tasks.has(call.id)) {
-        if (slots < 1) return undefined;
+        if (slots < 1 && !state.background?.includes(call.id)) return undefined;
         const free = remainingCost({ ...loop, costShare: 1 });
         const share =
           state.budgets?.[call.id] ??
@@ -696,7 +713,7 @@ async function executeCall(loop: Loop, call: ToolCall): Promise<ToolOutcome> {
             try {
               return await start(child, taskSignal);
             } catch (error) {
-              if (!(error instanceof CheckpointError) || attempt >= 60)
+              if (!(error instanceof CheckpointError) || attempt >= 360)
                 throw error;
               await abortable(
                 () => new Promise((resolve) => setTimeout(resolve, 1000)),
@@ -833,7 +850,10 @@ const optionalUsage = [
   "cacheWriteTokens",
   "serverToolCalls",
 ] as const;
-function addUsage(state: RunCheckpoint, usage: ProviderResult["usage"]) {
+export function addUsage(
+  state: Pick<RunCheckpoint, "usage">,
+  usage: ProviderResult["usage"],
+) {
   if (!usage) return;
   const before = state.usage;
   state.usage = {
