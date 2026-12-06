@@ -44,6 +44,7 @@ function toMessage(
               ...(turn.content ? [{ type: "text", text: turn.content }] : []),
             ]
           : turn.content,
+        // eslint-disable-next-line @typescript-eslint/no-deprecated -- the only field that round-trips provider metadata
         additional_kwargs: kwargs,
         tool_calls: turn.toolCalls.map((call) => ({
           id: call.id,

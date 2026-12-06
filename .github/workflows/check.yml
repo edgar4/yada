@@ -66,7 +66,7 @@ jobs:
         options: --tmpfs /var/lib/mysql --health-cmd "mysqladmin ping -pyada-test" --health-interval 2s --health-timeout 5s --health-retries 30
     env:
       YADA_TEST_POSTGRES_URL: postgres://postgres:yada-test@127.0.0.1:5432/yada_test
-      YADA_TEST_MYSQL_URL: mysql://root:yada-test@127.0.0.1:3306/yada_test
+      YADA_TEST_MYSQL_URL: mysql://root:yada-test@127.0.0.1:3306/yada_test?allowPublicKeyRetrieval=true
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup
