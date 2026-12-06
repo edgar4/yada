@@ -238,4 +238,36 @@ describe("coding agent delegation", () => {
     });
     expect(quiet.requests[0]?.system).toContain(onRequestDelegation);
   });
+
+  it("counts sub-agents' reserved call costs against the parent's budget", async () => {
+    const child = createFakeProvider((request, n) =>
+      request.messages.length < 8
+        ? call("noop", {}, `t${String(n)}`)
+        : say("ok"),
+    );
+    const parent = createFakeProvider((_request, n) =>
+      n <= 3
+        ? call("agent", { task: `t${String(n)}` }, `a${String(n)}`)
+        : say("done"),
+    );
+    const noop = readTool({
+      name: "noop",
+      description: "n",
+      input: z.strictObject({}),
+      authorize: () => Promise.resolve(true),
+      execute: () => Promise.resolve("x"),
+    });
+    await run({
+      provider: parent,
+      tools: [delegateTool({ provider: child, tools: [noop] })],
+      identity,
+      input: "go",
+      system: "s",
+      signal,
+      limits: { maxCostMicros: 100, costPerCallMicros: 10 },
+    });
+    expect(
+      (child.requests.length + parent.requests.length) * 10,
+    ).toBeLessThanOrEqual(100);
+  });
 });

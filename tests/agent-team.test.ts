@@ -92,6 +92,36 @@ describe("agentTeam", () => {
     expect(team.usage.inputTokens).toBeLessThanOrEqual(10_300);
   });
 
+  it("gives a lone job the whole budget", async () => {
+    const provider = createFakeProvider((_request, n) => ({
+      content: "",
+      toolCalls: [{ id: `c${String(n)}`, name: "noop", args: {} }],
+      finishReason: "tool_calls",
+      usage: { inputTokens: 100, outputTokens: 0 },
+    }));
+    const team = agentTeam({
+      provider,
+      tools: [
+        readTool({
+          name: "noop",
+          description: "d",
+          input: z.strictObject({}),
+          authorize: () => Promise.resolve(true),
+          execute: () => Promise.resolve("ok"),
+        }),
+      ],
+      identity,
+      concurrency: 4,
+      maxRounds: 200,
+      limits: {
+        maxCostMicros: 1000,
+        pricing: { inputMicrosPer1k: 1000, outputMicrosPer1k: 0 },
+      },
+    });
+    await team.run([{ task: "one" }], signal);
+    expect(team.usage.inputTokens).toBeGreaterThanOrEqual(1000);
+  });
+
   it("cancels the other jobs when one throws", async () => {
     let aborted = false;
     const provider = createFakeProvider(

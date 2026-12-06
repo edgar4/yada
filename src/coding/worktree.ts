@@ -34,7 +34,7 @@ export function worktrees(root: string, home: string) {
   const dir = join(home, "worktrees");
   const apply = async (cwd: string, patch: string, check = false) => {
     await mkdir(dir, { recursive: true });
-    const file = join(dir, `${randomUUID()}.patch`);
+    const file = join(dir, `patch-${randomUUID()}`);
     await writeFile(file, patch);
     try {
       await git(cwd, ["apply", ...(check ? ["--check"] : []), file]);

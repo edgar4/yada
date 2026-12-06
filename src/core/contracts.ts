@@ -88,6 +88,7 @@ export type ToolRun = Readonly<{
   ask?: Ask;
   addUsage: (usage: ProviderResult["usage"]) => void;
   addSources?: (sources: readonly Source[]) => void;
+  addReserved?: (micros: number) => void;
   maxOutput: number;
   limits?: RunLimits;
   remainingCostMicros?: number | undefined;
@@ -117,6 +118,7 @@ export type BackgroundTasks = Readonly<{
 export type ChildRun = Readonly<{
   result: RunResult;
   usage: ProviderResult["usage"];
+  reserved?: number | undefined;
   sources?: readonly Source[];
 }>;
 export type Tool = ReadTool | WriteTool;

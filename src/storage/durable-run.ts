@@ -85,6 +85,7 @@ export async function runDurable(
           return {
             result,
             usage: checkpoint?.usage,
+            reserved: checkpoint?.reservedCostMicros,
             sources: sourcesOf(checkpoint?.messages ?? []),
           };
         } catch (error) {

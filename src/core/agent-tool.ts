@@ -68,7 +68,8 @@ export function agentTool(options: {
     };
     const nested = toolRun?.runChild;
     let messages: readonly Turn[] = [];
-    const { result, usage, sources } = nested
+    let held: number | undefined;
+    const { result, usage, reserved, sources } = nested
       ? await nested(child)
       : {
           result: await run({
@@ -85,15 +86,21 @@ export function agentTool(options: {
             }),
             persist: (checkpoint) => {
               messages = checkpoint.messages;
+              held = checkpoint.reservedCostMicros;
               return Promise.resolve();
             },
           }),
           usage: undefined,
+          reserved: undefined,
           sources: undefined,
         };
     const suspended =
       result.status === "awaiting_approval" || result.status === "reconciling";
-    if (!suspended) toolRun?.addUsage(usage);
+    if (!suspended) {
+      toolRun?.addUsage(usage);
+      const charged = reserved ?? held;
+      if (charged) toolRun?.addReserved?.(charged);
+    }
     signal.throwIfAborted();
     if (suspended) throw new Suspended(result);
     if (!nested && result.status === "completed") toolRun?.remember?.(messages);

@@ -194,6 +194,17 @@ export function delegateTool(options: {
   const agents = new Map(
     [...roles.values()].map((role) => [role.name, build(role, available)]),
   );
+  const readers = options.writes
+    ? new Map(
+        [...roles.values()].map((role) => [
+          role.name,
+          build(
+            role,
+            available.filter((tool) => tool.effect === "read"),
+          ),
+        ]),
+      )
+    : agents;
   const runnerOf = (tool: Tool) => {
     const runner = agentRunners.get(tool);
     if (!runner) throw new Error(`Not an agent tool: ${tool.spec.name}`);
@@ -284,7 +295,11 @@ export function delegateTool(options: {
         childSignal: AbortSignal,
       ) => {
         if (!isolated || !isolate)
-          return runnerOf(agent)(task, history, identity, childSignal, child);
+          return runnerOf(
+            background && child?.runChild
+              ? (readers.get(name) ?? agent)
+              : agent,
+          )(task, history, identity, childSignal, child);
         if (child?.runChild)
           return toolError(
             "unsupported",
@@ -443,18 +458,23 @@ export function agentTeam(
   const cost = (usage: RunCheckpoint["usage"]) =>
     limits.pricing && usage ? usageCostMicros(limits.pricing, usage) : 0;
   const held = new Map<number, number>();
-  const share = () =>
+  let reserved = 0;
+  const share = (pending: number) =>
     limits.maxCostMicros === undefined
       ? undefined
       : Math.max(
           0,
           Math.floor(
             (limits.maxCostMicros -
-              cost(total.usage) -
+              Math.max(cost(total.usage), reserved) -
               [...held.values()].reduce((sum, item) => sum + item, 0)) /
-              (concurrency - held.size),
+              Math.min(concurrency - held.size, pending),
           ),
         );
+  const spend = (slot: number, micros: number) => {
+    const left = held.get(slot);
+    if (left !== undefined) held.set(slot, Math.max(0, left - micros));
+  };
   return {
     get usage() {
       return total.usage ?? { inputTokens: 0, outputTokens: 0 };
@@ -469,7 +489,7 @@ export function agentTeam(
       let next = 0;
       const worker = async (slot: number) => {
         for (let index = next++; index < jobs.length; index = next++) {
-          const remainingCostMicros = share();
+          const remainingCostMicros = share(jobs.length - index);
           if (remainingCostMicros !== undefined)
             held.set(slot, remainingCostMicros);
           try {
@@ -477,9 +497,11 @@ export function agentTeam(
               await tool.execute(jobs[index], options.identity, linked, {
                 addUsage: (added) => {
                   addUsage(total, added);
-                  const left = held.get(slot);
-                  if (left !== undefined && added)
-                    held.set(slot, Math.max(0, left - cost(added)));
+                  spend(slot, cost(added));
+                },
+                addReserved: (micros) => {
+                  reserved += micros;
+                  spend(slot, micros);
                 },
                 maxOutput: limits.maxToolOutput,
                 limits: options.limits ?? {},
