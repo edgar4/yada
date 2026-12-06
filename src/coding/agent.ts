@@ -41,6 +41,8 @@ import {
   saveRule,
 } from "./settings.js";
 import { codingTools, truncate } from "./tools.js";
+import { worktrees } from "./worktree.js";
+import { writeTool } from "../core/action.js";
 
 export type PermissionMode =
   "ask" | "auto-edit" | "auto" | "read-only" | "plan";
@@ -181,8 +183,29 @@ export async function createCodingAgent(options: {
   };
   let turn: { resume?: Session } = {};
   const shared = [...codingTools({ root }), ...skills.tools];
+  const trees = worktrees(root, home);
   const base = [
     ...shared,
+    writeTool({
+      name: "apply_agent_changes",
+      description:
+        "Apply the file changes a sub-agent made in its own copy of the project. Check its report first.",
+      version: "1",
+      input: z.strictObject({ id: z.string() }),
+      authorize: allow,
+      prepare: ({ id }) => {
+        const patch = trees.patches.get(id);
+        if (!patch) throw new Error(`No changes from sub-agent ${id}`);
+        return Promise.resolve({
+          preview: truncate(patch, 20_000),
+          version: patch.length.toString(),
+        });
+      },
+      execute: async ({ id }) => {
+        await trees.apply(id);
+        return `Applied the changes from sub-agent ${id}.`;
+      },
+    }),
     readTool({
       name: "sessions",
       description:
@@ -305,13 +328,16 @@ export async function createCodingAgent(options: {
             : "The user declined this action. Ask what to do instead before trying again.",
         });
       if (queue.length) return skipped;
-      if (["edit_file", "write_file"].includes(tool.spec.name)) {
-        const path = resolve(root, (call.args as { path: string }).path);
+      const paths = ["edit_file", "write_file"].includes(tool.spec.name)
+        ? [resolve(root, (call.args as { path: string }).path)]
+        : tool.spec.name === "apply_agent_changes"
+          ? await trees.files((call.args as { id: string }).id)
+          : [];
+      for (const path of paths)
         changes.at(-1)?.push({
           path,
           before: await readFile(path, "utf8").catch(() => undefined),
         });
-      }
       return await tool.execute(call.args, {
         identity,
         signal,
@@ -327,6 +353,41 @@ export async function createCodingAgent(options: {
       });
     }
   };
+  const isolatedWrite =
+    (role: string): ActionExecutor =>
+    async (tool, call, signal, run) => {
+      try {
+        const { preview, version } = await tool.prepare(
+          call.args,
+          identity,
+          signal,
+        );
+        if (
+          !["edit_file", "write_file"].includes(tool.spec.name) &&
+          !(await confirm(
+            call,
+            `[${role} sub-agent, in its own worktree]\n${preview}`,
+          ))
+        )
+          return JSON.stringify({
+            error: "denied",
+            message: "The user declined this action.",
+          });
+        return await tool.execute(call.args, {
+          identity,
+          signal,
+          operationId: call.id,
+          version,
+          ...(run && { run }),
+        });
+      } catch (error) {
+        signal.throwIfAborted();
+        return JSON.stringify({
+          error: "tool_failed",
+          message: error instanceof Error ? error.message : String(error),
+        });
+      }
+    };
   executeWrite.ask = (call) => async (request) => {
     const fields = Object.keys(
       (request.requestedSchema as { properties?: object }).properties ?? {},
@@ -348,6 +409,7 @@ export async function createCodingAgent(options: {
   const known = new Set([
     ...[...base, ...extra].map((tool) => tool.spec.name),
     "agent",
+    "apply_agent_changes",
     "wait_agents",
     "list_agents",
     "stop_agent",
@@ -389,6 +451,9 @@ export async function createCodingAgent(options: {
     },
     get tools() {
       return extra;
+    },
+    get agents() {
+      return agents.roles;
     },
     set tools(next: readonly Tool[]) {
       for (const tool of extra) allowed.delete(tool.spec.name);
@@ -454,6 +519,24 @@ export async function createCodingAgent(options: {
           roles: agents.roles,
           system: `Working directory: ${root}`,
           hooks: { beforeTool },
+          ...(!readOnly() && {
+            isolate: async ({ id, from, role }) => {
+              const tree = await trees.create(id, from);
+              return {
+                tools: [
+                  ...codingTools({ root: tree.path }),
+                  ...skills.tools,
+                  ...extra.filter(
+                    (tool) => tool.effect === "read" && !tool.spec.native,
+                  ),
+                ],
+                system: `Working directory: ${tree.path}\nThis is your own git worktree, a copy of the project made for this task: edit files and run commands here. Your changes stay here until the agent that started you applies them, so finish with a short summary of what you changed and how you checked it.`,
+                executeWrite: isolatedWrite(role),
+                finish: tree.finish,
+                dispose: tree.dispose,
+              };
+            },
+          }),
         }),
         ...agentControlTools(),
       ];

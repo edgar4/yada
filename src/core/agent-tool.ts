@@ -11,7 +11,7 @@ import type {
 import { sourcesOf } from "./content.js";
 import { composeHooks, type RunHooks } from "./hooks.js";
 import type { RunLimits } from "./limits.js";
-import { Suspended } from "./action.js";
+import { Suspended, type ActionExecutor } from "./action.js";
 import { run } from "./runtime.js";
 import { readTool, toolDepths } from "./tool.js";
 const maxDepth = 2;
@@ -34,6 +34,7 @@ export function agentTool(options: {
   timeoutMs?: number;
   hooks?: RunHooks;
   authorize?: (identity: Identity) => Promise<boolean>;
+  executeWrite?: ActionExecutor;
 }): ReadTool {
   const depth =
     1 + Math.max(0, ...options.tools.map((tool) => toolDepths.get(tool) ?? 0));
@@ -72,6 +73,9 @@ export function agentTool(options: {
       : {
           result: await run({
             ...child,
+            ...(options.executeWrite
+              ? { executeWrite: options.executeWrite }
+              : {}),
             hooks: composeHooks(options.hooks ?? {}, {
               onEvent(event) {
                 if (event.type === "model_finished")
