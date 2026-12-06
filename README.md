@@ -10,7 +10,7 @@ Yada is an open-source agent harness for TypeScript. Plug in any model, MCP serv
 - **Safe actions:** writes need explicit approval, run at most once and keep durable receipts.
 - **Durable by default:** conversations, runs and approvals survive restarts on SQLite, PostgreSQL or MySQL.
 - **Ready for users:** streaming service API, browser client and an accessible chat widget.
-- **Coding agent:** `yada` in your terminal, with approvals, plan mode, mid-run direction and computer use.
+- **Coding agent:** `yada` in your terminal, with approvals, plan mode, mid-run direction, sub-agents and computer use.
 
 ## Used by
 

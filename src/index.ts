@@ -8,6 +8,15 @@ export { ActionRefused, readTool, ToolCallError } from "./core/tool.js";
 export type { ToolCallDelivery, ToolCallErrorCode } from "./core/tool.js";
 export { agentTool } from "./core/agent-tool.js";
 export { researchTool, researchSystem } from "./core/research.js";
+export {
+  delegateTool,
+  delegationSystem,
+  generalRole,
+  loadAgentRoles,
+  onRequestDelegation,
+  parseAgentRole,
+  type AgentRole,
+} from "./agents/index.js";
 export { computerTool, computerSystem } from "./core/computer.js";
 export type {
   Computer,
