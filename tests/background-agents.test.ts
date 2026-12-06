@@ -146,7 +146,7 @@ describe("background sub-agents", () => {
     const { release, tools } = children();
     release();
     const parent = createFakeProvider((request, n) =>
-      n === 1 ? call("wait_agents", { ids: ["c1"] }, "c2") : say(last(request)),
+      n === 1 ? call("wait_agents", {}, "c2") : say(last(request)),
     );
     const result = await run({
       provider: parent,
@@ -168,23 +168,67 @@ describe("background sub-agents", () => {
                 name: "agent",
                 args: { task: "gamma", background: true },
               },
+              {
+                id: "c3",
+                name: "agent",
+                args: { task: "delta", background: true },
+              },
             ],
           },
-          {
-            role: "tool",
-            toolCallId: "c1",
+          ...["c1", "c3"].map((id) => ({
+            role: "tool" as const,
+            toolCallId: id,
             name: "agent",
-            content: "Started general sub-agent c1 in the background.",
-          },
+            content: `Started general sub-agent ${id} in the background.`,
+          })),
         ],
         pending: [],
         rounds: 1,
-        calls: 1,
-        background: ["c1"],
+        calls: 2,
+        background: ["c1", "c3", "ghost"],
       },
+      limits: { maxParallelTools: 1 },
     });
     expect(result).toMatchObject({
       text: expect.stringContaining("gamma") as string,
+    });
+    expect(result).toMatchObject({
+      text: expect.stringContaining("delta") as string,
+    });
+    expect(result).toMatchObject({
+      text: expect.stringContaining("could not be restarted") as string,
+    });
+  });
+
+  it("waits for sub-agents started earlier in the same reply", async () => {
+    const { release, tools } = children();
+    release();
+    const parent = createFakeProvider((request, n) =>
+      n === 1
+        ? {
+            content: "",
+            finishReason: "tool_calls",
+            toolCalls: [
+              {
+                id: "a",
+                name: "agent",
+                args: { task: "one", background: true },
+              },
+              { id: "w", name: "wait_agents", args: {} },
+            ],
+          }
+        : say(last(request)),
+    );
+    const result = await run({
+      provider: parent,
+      tools,
+      identity,
+      input: "go",
+      system: "p",
+      signal,
+    });
+    expect(result).toMatchObject({
+      text: expect.stringContaining("report for") as string,
     });
   });
 
@@ -218,7 +262,7 @@ describe("background sub-agents", () => {
         pricing: { inputMicrosPer1k: 0, outputMicrosPer1k: 0 },
       },
     });
-    expect(seen).toEqual([250, 250]);
+    expect(seen).toEqual([200, 200]);
   });
 
   it("refuses background mode without runtime support", async () => {
@@ -237,14 +281,16 @@ describe("background sub-agents", () => {
 
   it("keeps a durable child's result across a parent crash", async () => {
     const s = await storageFixture("sqlite");
-    const child = createFakeProvider(() => say("child done"));
-    const parent = createFakeProvider((request, n) =>
-      n === 1
-        ? background("delta")
-        : n === 2
-          ? call("wait_agents", {}, "c2")
-          : say(last(request)),
-    );
+    const child = createFakeProvider(() => ({
+      ...say("child done"),
+      usage: { inputTokens: 5, outputTokens: 5 },
+    }));
+    const parent = createFakeProvider(async (request, n) => {
+      if (n === 1) return background("delta");
+      if (n !== 2) return say(last(request));
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      return call("wait_agents", {}, "c2");
+    });
     const options = (store: RunStore) => ({
       provider: parent,
       tools: [
@@ -259,6 +305,10 @@ describe("background sub-agents", () => {
       leaseMs: 60_000,
       store,
       signal: AbortSignal.timeout(5000),
+      limits: {
+        maxCostMicros: 1_000_000,
+        pricing: { inputMicrosPer1k: 1, outputMicrosPer1k: 1 },
+      },
     });
     const crashing = {
       ...s.storage.runs,
@@ -277,6 +327,9 @@ describe("background sub-agents", () => {
       text: expect.stringContaining("child done") as string,
     });
     expect(child.requests).toHaveLength(1);
+    expect(
+      (await s.storage.runs.load(s.identity, "p"))?.checkpoint?.usage,
+    ).toEqual({ inputTokens: 5, outputTokens: 5 });
     expect(
       (await s.storage.runs.load(s.identity, subRunId("p", "c1")))?.checkpoint
         ?.outcome,

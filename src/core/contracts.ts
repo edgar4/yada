@@ -74,6 +74,7 @@ export interface ReadTool {
   readonly effect: "read";
   readonly timeoutMs?: number;
   readonly stateful?: boolean;
+  readonly exclusive?: boolean;
   authorize(identity: Identity): Promise<boolean>;
   execute(
     args: unknown,

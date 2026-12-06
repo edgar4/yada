@@ -18,6 +18,7 @@ export {
   onRequestDelegation,
   parseAgentRole,
   type AgentRole,
+  type Workspace,
 } from "./agents/index.js";
 export { computerTool, computerSystem } from "./core/computer.js";
 export type {

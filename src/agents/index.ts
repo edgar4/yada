@@ -4,6 +4,8 @@ import { basename, join } from "node:path";
 import { parseDocument } from "yaml";
 import { z } from "zod";
 import { agentRunners, agentTool } from "../core/agent-tool.js";
+import { addUsage } from "../core/runtime.js";
+import type { RunCheckpoint } from "../core/checkpoint.js";
 import type {
   Identity,
   ProviderAdapter,
@@ -27,6 +29,7 @@ export type AgentRole = Readonly<{
   description: string;
   system: string;
   tools?: readonly string[];
+  disallowedTools?: readonly string[];
   model?: string;
   maxRounds?: number;
 }>;
@@ -39,6 +42,7 @@ const metadata = z.looseObject({
   name: roleName.optional(),
   description: z.string().trim().min(1).max(1024),
   tools: z.union([z.string(), z.array(z.string())]).optional(),
+  disallowedTools: z.union([z.string(), z.array(z.string())]).optional(),
   model: z.string().trim().min(1).optional(),
   maxRounds: z.number().int().positive().optional(),
 });
@@ -61,15 +65,18 @@ export function parseAgentRole(source: string, file: string): AgentRole {
     throw new Error(
       `Agent ${file}: expected YAML frontmatter with a description, then instructions`,
     );
-  const { description, tools, model, maxRounds } = parsed.data;
+  const { description, tools, disallowedTools, model, maxRounds } = parsed.data;
+  const list = (names: string | readonly string[]) =>
+    (typeof names === "string" ? names.split(",") : names)
+      .map((tool) => tool.trim())
+      .filter(Boolean);
   return {
     name,
     description,
     system,
-    ...(tools !== undefined && {
-      tools: (typeof tools === "string" ? tools.split(",") : tools)
-        .map((tool) => tool.trim())
-        .filter(Boolean),
+    ...(tools !== undefined && { tools: list(tools) }),
+    ...(disallowedTools !== undefined && {
+      disallowedTools: list(disallowedTools),
     }),
     ...(model && !modelAliases.has(model) && { model }),
     ...(maxRounds && { maxRounds }),
@@ -102,6 +109,7 @@ export type Workspace = Readonly<{
   tools: readonly Tool[];
   system?: string;
   executeWrite?: ActionExecutor;
+  hooks?: RunHooks;
   finish: () => Promise<string>;
   dispose: () => Promise<void>;
 }>;
@@ -164,20 +172,23 @@ export function delegateTool(options: {
     tools: readonly Tool[],
     extra?: string,
     executeWrite?: ActionExecutor,
+    hooks = options.hooks,
   ) =>
     agentTool({
       name: role.name,
       description: role.description,
       provider: providerFor(role.model),
-      tools: role.tools
-        ? tools.filter((tool) => role.tools?.includes(tool.spec.name))
-        : tools,
+      tools: tools.filter(
+        (tool) =>
+          (!role.tools || role.tools.includes(tool.spec.name)) &&
+          !role.disallowedTools?.includes(tool.spec.name),
+      ),
       system: [role.system, extra ?? options.system]
         .filter(Boolean)
         .join("\n\n"),
       maxRounds: role.maxRounds ?? options.maxRounds ?? 30,
       ...(options.limits && { limits: options.limits }),
-      ...(options.hooks && { hooks: options.hooks }),
+      ...(hooks && { hooks }),
       ...(executeWrite && { executeWrite }),
     });
   const agents = new Map(
@@ -274,6 +285,11 @@ export function delegateTool(options: {
       ) => {
         if (!isolated || !isolate)
           return runnerOf(agent)(task, history, identity, childSignal, child);
+        if (child?.runChild)
+          return toolError(
+            "unsupported",
+            "Isolated sub-agents are not available in durable runs.",
+          );
         const id = child?.callId ?? randomUUID();
         let workspace: Workspace;
         try {
@@ -296,9 +312,16 @@ export function delegateTool(options: {
               workspace.tools,
               workspace.system,
               workspace.executeWrite,
+              workspace.hooks,
             ),
           )(task, history, identity, childSignal, child);
-          return `${contentText(report)}\n\n${await workspace.finish()}`;
+          const changes = await workspace
+            .finish()
+            .catch(
+              (error: unknown) =>
+                `Its changes could not be collected: ${error instanceof Error ? error.message : String(error)}`,
+            );
+          return `${contentText(report)}\n\n${changes}`;
         } finally {
           await workspace.dispose();
         }
@@ -345,6 +368,7 @@ export function agentControlTools(): ReadTool[] {
         timeoutSeconds: z.number().int().min(1).max(600).default(120),
       }),
       timeoutMs: Infinity,
+      exclusive: true,
       authorize,
       execute: async ({ ids, timeoutSeconds }, _identity, _signal, run) => {
         if (!run?.tasks) return missing;
@@ -372,6 +396,7 @@ export function agentControlTools(): ReadTool[] {
       description:
         "List background sub-agents whose reports you have not collected yet.",
       input: z.strictObject({}),
+      exclusive: true,
       authorize,
       execute: (_args, _identity, _signal, run) =>
         Promise.resolve(
@@ -391,6 +416,7 @@ export function agentControlTools(): ReadTool[] {
       description:
         "Stop a background sub-agent you no longer need. Its report is discarded.",
       input: z.strictObject({ id: z.string() }),
+      exclusive: true,
       authorize,
       execute: ({ id }, _identity, _signal, run) =>
         Promise.resolve(
@@ -413,44 +439,65 @@ export function agentTeam(
   const tool = delegateTool(options);
   const limits = limitsSchema.parse(options.limits ?? {});
   const concurrency = options.concurrency ?? limits.maxParallelTools;
-  const usage = { inputTokens: 0, outputTokens: 0 };
-  const remaining = () =>
+  const total: Pick<RunCheckpoint, "usage"> = {};
+  const cost = (usage: RunCheckpoint["usage"]) =>
+    limits.pricing && usage ? usageCostMicros(limits.pricing, usage) : 0;
+  const held = new Map<number, number>();
+  const share = () =>
     limits.maxCostMicros === undefined
       ? undefined
       : Math.max(
           0,
           Math.floor(
             (limits.maxCostMicros -
-              (limits.pricing ? usageCostMicros(limits.pricing, usage) : 0)) /
-              concurrency,
+              cost(total.usage) -
+              [...held.values()].reduce((sum, item) => sum + item, 0)) /
+              (concurrency - held.size),
           ),
         );
   return {
-    usage: usage as Readonly<typeof usage>,
+    get usage() {
+      return total.usage ?? { inputTokens: 0, outputTokens: 0 };
+    },
     async run(
       jobs: readonly Readonly<{ role?: string; task: string }>[],
       signal: AbortSignal,
     ): Promise<string[]> {
       const reports: string[] = [];
+      const failed = new AbortController();
+      const linked = AbortSignal.any([signal, failed.signal]);
       let next = 0;
-      const worker = async () => {
+      const worker = async (slot: number) => {
         for (let index = next++; index < jobs.length; index = next++) {
-          const remainingCostMicros = remaining();
-          reports[index] = contentText(
-            await tool.execute(jobs[index], options.identity, signal, {
-              addUsage: (added) => {
-                usage.inputTokens += added?.inputTokens ?? 0;
-                usage.outputTokens += added?.outputTokens ?? 0;
-              },
-              maxOutput: limits.maxToolOutput,
-              limits: options.limits ?? {},
-              remainingCostMicros,
-            }),
-          );
+          const remainingCostMicros = share();
+          if (remainingCostMicros !== undefined)
+            held.set(slot, remainingCostMicros);
+          try {
+            reports[index] = contentText(
+              await tool.execute(jobs[index], options.identity, linked, {
+                addUsage: (added) => {
+                  addUsage(total, added);
+                  const left = held.get(slot);
+                  if (left !== undefined && added)
+                    held.set(slot, Math.max(0, left - cost(added)));
+                },
+                maxOutput: limits.maxToolOutput,
+                limits: options.limits ?? {},
+                remainingCostMicros,
+              }),
+            );
+          } finally {
+            held.delete(slot);
+          }
         }
       };
       await Promise.all(
-        Array.from({ length: Math.min(concurrency, jobs.length) }, worker),
+        Array.from({ length: Math.min(concurrency, jobs.length) }, (_, slot) =>
+          worker(slot).catch((error: unknown) => {
+            failed.abort();
+            throw error;
+          }),
+        ),
       );
       return reports;
     },

@@ -169,6 +169,14 @@ describe("coding agent delegation", () => {
     const home = await mkdtemp(join(tmpdir(), "yada-home-"));
     await mkdir(join(root, ".yada", "agents"), { recursive: true });
     await writeFile(join(root, ".yada", "agents", "reviewer.md"), reviewer);
+    await writeFile(
+      join(root, ".yada", "agents", "porter.md"),
+      "---\ndescription: Claude names\ntools: Read, Grep\ndisallowedTools: Grep\n---\nPort.",
+    );
+    await writeFile(
+      join(root, ".yada", "agents", "odd.md"),
+      "---\ndescription: Nothing known\ntools: Foo\n---\nOdd.",
+    );
     await writeFile(join(root, "a.txt"), "hello");
     const script = (request: ProviderRequest, n: number) =>
       n === 1
@@ -183,7 +191,11 @@ describe("coding agent delegation", () => {
       provider,
       approve: () => Promise.resolve("no"),
     });
-    expect(agent.warnings).toEqual([]);
+    expect(agent.warnings).toEqual(["Agent odd lists no tools yada has: Foo"]);
+    expect(agent.agents.find((role) => role.name === "porter")).toMatchObject({
+      tools: ["read_file", "grep"],
+      disallowedTools: ["grep"],
+    });
     const result = await agent.send("check", signal);
     expect(provider.requests[0]?.system).toContain(delegationSystem);
     expect(provider.requests[0]?.tools.map((spec) => spec.name)).toEqual(

@@ -5,6 +5,7 @@ import { toolError } from "./tool.js";
 type Task = {
   label: string;
   reserved: number;
+  spent: number;
   controller: AbortController;
   done: Promise<void>;
   content?: Content;
@@ -18,7 +19,15 @@ export function createTasks(signal: AbortSignal) {
     has: (id: string) => tasks.has(id),
     label: (id: string) => tasks.get(id)?.label,
     running: () => running().length,
-    reserved: () => running().reduce((sum, task) => sum + task.reserved, 0),
+    reserved: () =>
+      running().reduce(
+        (sum, task) => sum + Math.max(0, task.reserved - task.spent),
+        0,
+      ),
+    spend(id: string, micros: number) {
+      const task = tasks.get(id);
+      if (task) task.spent += micros;
+    },
     finished: (id: string) => tasks.get(id)?.content !== undefined,
     start(
       id: string,
@@ -30,6 +39,7 @@ export function createTasks(signal: AbortSignal) {
       const task: Task = {
         label,
         reserved,
+        spent: 0,
         controller,
         done: Promise.resolve(),
       };

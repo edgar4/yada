@@ -1,16 +1,26 @@
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdir, realpath, rm, writeFile } from "node:fs/promises";
+import { cp, mkdir, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { promisify } from "node:util";
 
 const run = promisify(execFile);
 const git = async (cwd: string, args: string[]) =>
   (await run("git", args, { cwd, maxBuffer: 64 * 1024 * 1024 })).stdout;
+const alive = (pid: number) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "EPERM";
+  }
+};
+const maxUntracked = 1000;
 
 export function worktrees(root: string, home: string) {
-  const patches = new Map<string, string>();
+  const changes = new Map<string, { patch: string; files: string[] }>();
   const dir = join(home, "worktrees");
+  let swept = false;
   const apply = async (cwd: string, patch: string, check = false) => {
     await mkdir(dir, { recursive: true });
     const file = join(dir, `${randomUUID()}.patch`);
@@ -28,71 +38,121 @@ export function worktrees(root: string, home: string) {
       throw new Error("Sub-agents can only edit files in a git repository");
     }
   };
+  const sweep = async (repo: string) => {
+    swept = true;
+    for (const name of await readdir(dir).catch(() => [])) {
+      const pid = Number(/^(\d+)-/.exec(name)?.[1]);
+      if (pid && !alive(pid))
+        await rm(join(dir, name), { recursive: true, force: true });
+    }
+    await git(repo, ["worktree", "prune"]).catch(() => undefined);
+  };
   return {
-    patches,
+    patch: (id: string) => changes.get(id)?.patch,
+    files: (id: string) => changes.get(id)?.files ?? [],
+    clear: () => {
+      changes.clear();
+    },
     async create(id: string, from?: string) {
       const repo = await top();
+      const inside = relative(repo, await realpath(root));
+      if (inside.startsWith(".."))
+        throw new Error("The project is outside its git repository");
+      await mkdir(dir, { recursive: true });
+      if (!swept) await sweep(repo);
       const start = (await git(repo, ["stash", "create"])).trim() || "HEAD";
       const path = join(
         dir,
-        `${id.replace(/\W/g, "")}-${randomUUID().slice(0, 8)}`,
+        `${String(process.pid)}-${id.replace(/\W/g, "")}-${randomUUID().slice(0, 8)}`,
       );
-      await mkdir(dir, { recursive: true });
       await git(repo, ["worktree", "add", "--detach", path, start]);
       const dispose = async () => {
         await git(repo, ["worktree", "remove", "--force", path]).catch(() =>
           rm(path, { recursive: true, force: true }),
         );
       };
+      let inTree: (args: string[]) => Promise<string>;
+      let base: string;
       try {
-        const earlier = from && patches.get(from);
+        const gitDir = (
+          await git(path, ["rev-parse", "--absolute-git-dir"])
+        ).trim();
+        inTree = (args) =>
+          git(path, [
+            "-c",
+            "core.fsmonitor=false",
+            "-c",
+            "core.hooksPath=/dev/null",
+            `--git-dir=${gitDir}`,
+            `--work-tree=${path}`,
+            ...(args[0] === "diff"
+              ? ["diff", "--no-ext-diff", "--no-textconv", ...args.slice(1)]
+              : args),
+          ]);
+        const untracked = (
+          await git(repo, ["ls-files", "--others", "--exclude-standard", "-z"])
+        )
+          .split("\0")
+          .filter(Boolean)
+          .slice(0, maxUntracked);
+        for (const file of untracked)
+          await cp(join(repo, file), join(path, file), {
+            force: true,
+            verbatimSymlinks: true,
+          }).catch(() => undefined);
+        await inTree(["add", "-A"]);
+        await inTree([
+          "-c",
+          "user.name=yada",
+          "-c",
+          "user.email=yada@localhost",
+          "commit",
+          "--allow-empty",
+          "--no-verify",
+          "-qm",
+          "base",
+        ]);
+        base = (await inTree(["rev-parse", "HEAD"])).trim();
+        const earlier = from && changes.get(from)?.patch;
         if (earlier) await apply(path, earlier);
       } catch (error) {
         await dispose();
         throw error;
       }
-      const inside = relative(repo, await realpath(root));
-      if (inside.startsWith("..")) {
-        await dispose();
-        throw new Error("The project is outside its git repository");
-      }
+      const real = await realpath(root);
       return {
         path: join(path, inside),
         finish: async () => {
-          await git(path, ["add", "-A"]);
-          const patch = await git(path, [
-            "diff",
-            "--cached",
-            "--binary",
-            start,
-          ]);
+          await inTree(["add", "-A"]);
+          const patch = await inTree(["diff", "--cached", "--binary", base]);
           if (!patch.trim()) return "The sub-agent made no file changes.";
-          patches.set(id, patch);
-          const stat = await git(path, ["diff", "--cached", "--stat", start]);
+          const files = (
+            await inTree([
+              "diff",
+              "--cached",
+              "--no-renames",
+              "--name-only",
+              "-z",
+              base,
+            ])
+          )
+            .split("\0")
+            .filter(Boolean)
+            .map((file) => join(root, relative(real, join(repo, file))));
+          changes.set(id, { patch, files });
+          const stat = await inTree(["diff", "--cached", "--stat", base]);
           return `Its changes are in a separate worktree and not in the project yet:\n${stat.trimEnd()}\nApply them with apply_agent_changes (id ${id}) after checking them.`;
         },
         dispose,
       };
     },
     async apply(id: string) {
-      const patch = patches.get(id);
+      const patch = changes.get(id)?.patch;
       if (!patch) throw new Error(`No changes from sub-agent ${id}`);
       const repo = await top();
       await apply(repo, patch, true);
       await apply(repo, patch);
-      patches.delete(id);
-    },
-    async files(id: string) {
-      const repo = await top();
-      const real = await realpath(root);
-      const patch = patches.get(id) ?? "";
-      return [
-        ...new Set(
-          [...patch.matchAll(/^diff --git a\/(.+) b\/(.+)$/gm)].flatMap(
-            (match) => [match[1] ?? "", match[2] ?? ""],
-          ),
-        ),
-      ].map((path) => join(root, relative(real, join(repo, path))));
+      changes.delete(id);
     },
   };
 }
