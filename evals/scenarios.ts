@@ -4,6 +4,8 @@ import { contentText } from "../src/core/content.js";
 import {
   computerTool,
   createFakeComputer,
+  delegateTool,
+  delegationSystem,
   loadSkills,
   readTool,
   writeTool,
@@ -261,6 +263,71 @@ export const scenarios: Scenario[] = [
       status: "completed",
       text: "5",
       calls: ["a1", "b2", "c3"].map((id) => ({ name: "stock", args: { id } })),
+    },
+  },
+  {
+    name: "delegation",
+    input:
+      "Audit the stock in the north and south warehouses with sub-agents, one per warehouse, in parallel. Report both totals.",
+    build: (provider) =>
+      Promise.resolve({
+        system: `You are a concise assistant.\n\n${delegationSystem}`,
+        tools: [
+          delegateTool({
+            provider,
+            tools: [
+              readTool({
+                name: "inventory",
+                description: "Total stock in a warehouse",
+                input: z.strictObject({
+                  warehouse: z.enum(["north", "south"]),
+                }),
+                authorize,
+                execute: ({ warehouse }) =>
+                  Promise.resolve(
+                    `${warehouse}: ${warehouse === "north" ? "120" : "75"} units`,
+                  ),
+              }),
+            ],
+          }),
+        ],
+      }),
+    fake: (request) => {
+      const task = contentText(request.messages[0]?.content ?? "");
+      if (request.system.includes("You are a sub-agent"))
+        return request.messages.length > 1
+          ? reply(lastTool(request))
+          : call("1", "inventory", {
+              warehouse: task.includes("north") ? "north" : "south",
+            });
+      return request.messages.length > 1
+        ? reply(
+            request.messages
+              .flatMap((turn) =>
+                turn.role === "tool" ? [contentText(turn.content)] : [],
+              )
+              .join("; "),
+          )
+        : {
+            content: "",
+            finishReason: "tool_calls",
+            toolCalls: ["north", "south"].map((warehouse) => ({
+              id: warehouse,
+              name: "agent",
+              args: {
+                task: `Report the total stock in the ${warehouse} warehouse.`,
+              },
+            })),
+          };
+    },
+    expect: {
+      status: "completed",
+      text: "120",
+      calls: [
+        { name: "agent" },
+        { name: "inventory", args: { warehouse: "north" } },
+        { name: "inventory", args: { warehouse: "south" } },
+      ],
     },
   },
   {

@@ -182,6 +182,7 @@ export async function startCoding(argv: readonly string[]) {
   const agent = await createCodingAgent({
     root,
     provider: createProvider(config),
+    providerFor: (model) => createProvider({ ...config, model }),
     ...(mode && { mode }),
     ...(session ? { session } : {}),
     approve: (request) =>

@@ -119,6 +119,7 @@ Permissions and the default mode can be saved in JSON, globally in `~/.yada/sett
 - The project's `mode` and `allow` rules add to and override the global ones, but only in a project you trust. The first time yada finds them it asks whether to trust the project and remembers the answer in `~/.yada/settings.json`, along with a hash of the file: if the file changes, for example after a `git pull`, yada asks again. Until then they are ignored with a warning. `deny` rules always apply. An invalid project file is ignored with a warning; an invalid `~/.yada/settings.json` stops yada with an error.
 - `d` at an approval adds the rule it shows to the project's `.yada/settings.json` and trusts the project, so the approval holds only there. For `bash` it saves the exact command; for other tools, the tool. If the file can't be written, the action still runs and yada warns. Only rules you add to `~/.yada/settings.json` apply everywhere. In your home directory the two files are the same.
 - `--mode` overrides the saved mode, and `-p` stays `read-only` unless you pass `--mode`.
+- `"autoDelegate": false` stops yada from starting [sub-agents](#sub-agents) on its own; it then uses them only when you ask. The project value wins over the global one and needs no trust.
 
 ## Tools
 
@@ -130,8 +131,28 @@ Permissions and the default mode can be saved in JSON, globally in `~/.yada/sett
 | `edit_file`  | Replace an exact, unique string                                |
 | `write_file` | Create or overwrite a file                                     |
 | `bash`       | Run a command in the project, with a timeout and capped output |
+| `agent`      | Start a read-only sub-agent and return its report              |
 
 Skills in `.claude/skills`, `.agents/skills` and `~/.yada/skills` are loaded too; identical copies of a skill are ignored, invalid or conflicting duplicates are skipped and listed on one warning line, and the first directory wins. Files over 64 KiB are left out of a skill rather than skipping it.
+
+### Sub-agents
+
+yada decides by itself when to hand work to a sub-agent with the `agent` tool: broad searches, long research or independent pieces it can run in parallel. Each sub-agent starts with only the task yada writes, uses the read tools (including skills and MCP read tools) and returns a short report, so yada's own context stays small. Sub-agents can't edit files, run `bash` or start their own sub-agents, your `deny` rules apply inside them, and they work in `plan` and `read-only` mode too.
+
+The built-in `general` role is always available. Add roles as Markdown files in `.yada/agents`, `.claude/agents` or `~/.yada/agents` (the first definition of a name wins; invalid files are skipped with a warning):
+
+```markdown
+---
+name: reviewer
+description: Reviews a diff for bugs. Use after a change touches several files.
+tools: read_file, grep
+model: claude-haiku-5-5
+---
+
+You review code for correctness bugs. Report each with path:line and why it breaks.
+```
+
+`description` tells yada when to use the role. `tools` limits it to the named yada tools; without it the role gets every read tool. `model` runs it on another model from your configured provider; Claude Code's `inherit`, `sonnet`, `opus`, `haiku` and `fable` keep yada's model. `maxRounds` caps its tool rounds (default 30). The file's body is the role's system prompt.
 
 ## Computer use
 

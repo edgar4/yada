@@ -6,6 +6,7 @@ import { z } from "zod";
 const rules = z.array(z.string()).default([]);
 const schema = z.looseObject({
   mode: z.enum(["ask", "auto-edit", "auto", "read-only", "plan"]).optional(),
+  autoDelegate: z.boolean().optional(),
   permissions: z
     .looseObject({ allow: rules, deny: rules })
     .default({ allow: [], deny: [] }),
@@ -70,6 +71,7 @@ export async function loadSettings(root: string, home: string) {
       : undefined;
   return {
     mode: (trusted ? project?.mode : undefined) ?? global.mode,
+    autoDelegate: project?.autoDelegate ?? global.autoDelegate ?? true,
     allow: [
       ...global.permissions.allow,
       ...(trusted ? (project?.permissions.allow ?? []) : []),

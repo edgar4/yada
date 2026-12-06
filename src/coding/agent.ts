@@ -10,6 +10,12 @@ import {
 import { homedir, userInfo } from "node:os";
 import { join, relative, resolve, sep } from "node:path";
 import { z } from "zod";
+import {
+  delegateTool,
+  delegationSystem,
+  loadAgentRoles,
+  onRequestDelegation,
+} from "../agents/index.js";
 import type { ActionExecutor } from "../core/action.js";
 import type { RunCheckpoint } from "../core/checkpoint.js";
 import type {
@@ -135,6 +141,7 @@ export function settled(messages: readonly Turn[]): Turn[] {
 export async function createCodingAgent(options: {
   root: string;
   provider: ProviderAdapter;
+  providerFor?: (model: string) => ProviderAdapter;
   approve: (request: ApprovalRequest) => Promise<Approval>;
   onEvent?: (event: AgentEvent) => void;
   onWarning?: (message: string) => void;
@@ -156,6 +163,11 @@ export async function createCodingAgent(options: {
     authorize: allow,
     lenient: true,
   });
+  const agents = await loadAgentRoles([
+    join(root, ".yada", "agents"),
+    join(root, ".claude", "agents"),
+    join(home, "agents"),
+  ]);
   const system = [await codingSystem(root, home), skills.system]
     .filter(Boolean)
     .join("\n\n");
@@ -167,9 +179,9 @@ export async function createCodingAgent(options: {
     return found;
   };
   let turn: { resume?: Session } = {};
+  const shared = [...codingTools({ root }), ...skills.tools];
   const base = [
-    ...codingTools({ root }),
-    ...skills.tools,
+    ...shared,
     readTool({
       name: "sessions",
       description:
@@ -228,6 +240,12 @@ export async function createCodingAgent(options: {
   }
   const denied = ({ name, args }: { name: string; args: unknown }) =>
     settings.deny.some((rule) => matches(rule, name, args, root, true));
+  const beforeTool = (call: { name: string; args: unknown }) =>
+    denied(call)
+      ? {
+          deny: "A deny rule in the user's settings blocks this action. Do not try it another way; tell the user if it is needed.",
+        }
+      : undefined;
   const confirm = async (
     { name, args }: { name: string; args: unknown },
     preview: string,
@@ -328,6 +346,7 @@ export async function createCodingAgent(options: {
   };
   const known = new Set([
     ...[...base, ...extra].map((tool) => tool.spec.name),
+    "agent",
     "computer",
     "browser",
   ]);
@@ -343,6 +362,7 @@ export async function createCodingAgent(options: {
     root,
     warnings: [
       ...skills.warnings,
+      ...agents.warnings,
       ...settings.warnings,
       ...(unknown.length
         ? [`Unknown tools in permission rules: ${unknown.join(", ")}`]
@@ -420,7 +440,18 @@ export async function createCodingAgent(options: {
       const started = session.messages.length;
       const current: typeof turn = (turn = {});
       let last: RunCheckpoint | undefined;
-      const tools = [...base, ...extra];
+      const tools = [
+        ...base,
+        ...extra,
+        delegateTool({
+          provider,
+          ...(options.providerFor && { providerFor: options.providerFor }),
+          tools: [...shared, ...extra].filter((tool) => !tool.spec.native),
+          roles: agents.roles,
+          system: `Working directory: ${root}`,
+          hooks: { beforeTool },
+        }),
+      ];
       active = true;
       const result = await run({
         provider,
@@ -432,6 +463,7 @@ export async function createCodingAgent(options: {
         system: [
           system,
           tools.some((tool) => tool.spec.native) && computerSystem,
+          settings.autoDelegate ? delegationSystem : onRequestDelegation,
           mode === "plan" && planSystem,
         ]
           .filter(Boolean)
@@ -446,12 +478,7 @@ export async function createCodingAgent(options: {
             options.onEvent?.(event);
             return undefined;
           },
-          beforeTool: (call) =>
-            denied(call)
-              ? {
-                  deny: "A deny rule in the user's settings blocks this action. Do not try it another way; tell the user if it is needed.",
-                }
-              : undefined,
+          beforeTool,
         },
         drainSteering: () => Promise.resolve(queue),
         persist: (checkpoint) => {

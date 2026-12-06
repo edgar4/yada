@@ -1,6 +1,7 @@
 import type { ActionExecutor } from "../core/action.js";
 import type {
   Content,
+  ProviderAdapter,
   ProviderRequest,
   ProviderResult,
   Tool,
@@ -9,7 +10,7 @@ import type {
 export type Scenario = {
   name: string;
   input: Content;
-  build: () => Promise<{
+  build: (provider: ProviderAdapter) => Promise<{
     tools: Tool[];
     system?: string;
     executeWrite?: ActionExecutor;

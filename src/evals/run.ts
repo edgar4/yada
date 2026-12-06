@@ -44,7 +44,7 @@ export async function runScenario(
   };
   const failures: string[] = [];
   try {
-    const { tools, system, executeWrite } = await scenario.build();
+    const { tools, system, executeWrite } = await scenario.build(recording);
     const outcome = await run({
       provider: recording,
       tools,
