@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import {
   agentControlTools,
@@ -12,6 +12,8 @@ import { runDurable } from "../src/storage/durable-run.js";
 import { subRunId, type RunStore } from "../src/storage/runs.js";
 import { CheckpointError } from "../src/core/checkpoint.js";
 import { storageFixture } from "./helpers/storage.js";
+import { writeTool } from "../src/core/action.js";
+import { actionExecutor } from "../src/service/actions.js";
 import { call, expireLeases, gate, identity, say } from "./helpers/fixtures.js";
 
 const signal = new AbortController().signal;
@@ -240,9 +242,13 @@ describe("background sub-agents", () => {
       input: z.strictObject({}),
       authorize: () => Promise.resolve(true),
       execute: (_args, _identity, _signal, toolRun) => {
-        toolRun?.background?.("x", (child) => {
+        toolRun?.background?.("x", (child, taskSignal) => {
           seen.push(child.remainingCostMicros);
-          return new Promise(() => undefined);
+          return new Promise((resolve) => {
+            taskSignal.addEventListener("abort", () => {
+              resolve("stopped");
+            });
+          });
         });
         return Promise.resolve("ok");
       },
@@ -263,6 +269,43 @@ describe("background sub-agents", () => {
       },
     });
     expect(seen).toEqual([200, 200]);
+  });
+
+  it("waits for stopped background work to clean up before returning", async () => {
+    let cleaned = false;
+    const spawn = readTool({
+      name: "spawn",
+      description: "d",
+      input: z.strictObject({}),
+      authorize: () => Promise.resolve(true),
+      execute: (_args, _identity, _signal, toolRun) => {
+        toolRun?.background?.(
+          "x",
+          (_child, taskSignal) =>
+            new Promise((resolve) => {
+              taskSignal.addEventListener("abort", () => {
+                setTimeout(() => {
+                  cleaned = true;
+                  resolve("stopped");
+                }, 50);
+              });
+            }),
+        );
+        return Promise.resolve("ok");
+      },
+    });
+    const parent = createFakeProvider((_request, n) =>
+      n === 1 ? call("spawn", {}, "s1") : say("done"),
+    );
+    await run({
+      provider: parent,
+      tools: [spawn, ...agentControlTools()],
+      identity,
+      input: "go",
+      system: "p",
+      signal,
+    });
+    expect(cleaned).toBe(true);
   });
 
   it("refuses background mode without runtime support", async () => {
@@ -334,5 +377,90 @@ describe("background sub-agents", () => {
       (await s.storage.runs.load(s.identity, subRunId("p", "c1")))?.checkpoint
         ?.outcome,
     ).toEqual({ status: "completed", text: "child done" });
+  });
+
+  it("keeps a suspended child's cost limit while a background child finishes", async () => {
+    const s = await storageFixture("sqlite");
+    const { release, waiting } = gate();
+    const child = createFakeProvider(async (request) => {
+      const task = JSON.stringify(request.messages[0]);
+      if (task.includes("bg")) {
+        await waiting;
+        return {
+          ...say("bg done"),
+          usage: { inputTokens: 500, outputTokens: 0 },
+        };
+      }
+      if (request.messages.length > 1) return say("fg done");
+      release();
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      return call("rename", {}, "w1");
+    });
+    const parent = createFakeProvider((request, n) =>
+      n === 1
+        ? background("bg")
+        : n === 2
+          ? call("agent", { task: "fg" }, "c2")
+          : n === 3
+            ? call("wait_agents", {}, "c3")
+            : say(last(request)),
+    );
+    const rename = writeTool({
+      name: "rename",
+      description: "Rename",
+      version: "1",
+      input: z.strictObject({}),
+      authorize: () => Promise.resolve(true),
+      prepare: () => Promise.resolve({ preview: "Rename", version: "1" }),
+      execute: () => Promise.resolve("renamed"),
+    });
+    const options = {
+      provider: parent,
+      tools: [
+        delegateTool({ provider: child, tools: [rename], writes: true }),
+        ...agentControlTools(),
+      ],
+      identity: s.identity,
+      input: "go",
+      system: "p",
+      runId: "p",
+      profileId: "v1",
+      leaseMs: 1000,
+      store: s.storage.runs,
+      signal: AbortSignal.timeout(5000),
+      executeWrite: actionExecutor(s.storage.actions, s.identity, "p"),
+      hooks: {
+        beforeTool: async (next: { id: string }) => {
+          if (next.id === "c2")
+            await new Promise((resolve) => setTimeout(resolve, 100));
+          return undefined;
+        },
+      },
+      limits: {
+        maxCostMicros: 1_000_000,
+        pricing: { inputMicrosPer1k: 1000, outputMicrosPer1k: 0 },
+      },
+    };
+    const first = await runDurable(options);
+    expect(first.status).toBe("awaiting_approval");
+    release();
+    await vi.waitFor(async () => {
+      expect(
+        (await s.storage.runs.load(s.identity, subRunId("p", "c1")))?.checkpoint
+          ?.outcome,
+      ).toBeDefined();
+    });
+    await s.storage.actions.decide(
+      s.identity,
+      (first as { approvalId: string }).approvalId,
+      true,
+    );
+    const result = await runDurable(options);
+    expect(result).toMatchObject({
+      text: expect.stringContaining("bg done") as string,
+    });
+    expect(JSON.stringify(parent.requests.at(-2)?.messages)).toContain(
+      "fg done",
+    );
   });
 });

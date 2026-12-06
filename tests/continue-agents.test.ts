@@ -57,6 +57,42 @@ describe("continuing sub-agents", () => {
     });
   });
 
+  it("continues a sub-agent whose call was summarized away", async () => {
+    const child = createFakeProvider((request) =>
+      say(`${request.system} ${String(request.messages.length)}`),
+    );
+    const parent = createFakeProvider(
+      (request, n) =>
+        [
+          {
+            ...call("agent", { role: "fast", task: "a" }, "c1"),
+            content: "y".repeat(3000),
+          },
+          { ...call("list_agents", {}, "c2"), content: "z".repeat(3000) },
+          call("agent", { continue: "c1", task: "b" }, "c3"),
+        ][n - 1] ?? say(last(request).slice(0, 200)),
+    );
+    const summarizer = createFakeProvider(() => say("Earlier: ran c1"));
+    const result = await run({
+      provider: parent,
+      tools: [
+        delegateTool({ provider: child, tools: [], roles }),
+        ...agentControlTools(),
+      ],
+      identity,
+      input: "go",
+      system: "p",
+      signal,
+      limits: { maxContextChars: 6500 },
+      summarize: { provider: summarizer },
+    });
+    expect(summarizer.requests).not.toHaveLength(0);
+    expect(JSON.stringify(parent.requests[2]?.messages)).not.toContain('"c1"');
+    expect(result).toMatchObject({
+      text: expect.stringContaining("Be quick. 3") as string,
+    });
+  });
+
   it("continues in the background and follows a chain of continuations", async () => {
     const child = createFakeProvider((request) =>
       say(`${request.system} saw ${String(request.messages.length)} turns`),

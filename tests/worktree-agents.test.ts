@@ -1,5 +1,12 @@
 import { execFileSync } from "node:child_process";
-import { access, mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
+import {
+  access,
+  mkdir,
+  mkdtemp,
+  readFile,
+  utimes,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -303,6 +310,9 @@ describe("worktree sub-agents", { timeout: 30_000 }, () => {
   it("guards git metadata and hooks in worktrees and when applying", async () => {
     const { root, home } = await repo();
     await mkdir(join(home, "worktrees", "99999999-stale"), { recursive: true });
+    await mkdir(join(home, "worktrees", "1-old"));
+    const old = new Date(Date.now() - 2 * 24 * 60 * 60 * 1000);
+    await utimes(join(home, "worktrees", "1-old"), old, old);
     const asked: string[] = [];
     const steps = [
       call("agent", { task: "x", isolated: true }, "c1"),
@@ -335,6 +345,41 @@ describe("worktree sub-agents", { timeout: 30_000 }, () => {
     await expect(
       access(join(home, "worktrees", "99999999-stale")),
     ).rejects.toThrow();
+    await expect(access(join(home, "worktrees", "1-old"))).rejects.toThrow();
+  });
+
+  it("tells the sub-agent about skipped files and previews binary changes as text", async () => {
+    const { root, home } = await repo();
+    await mkdir(join(root, "many"));
+    for (let i = 0; i < 1001; i++)
+      await writeFile(join(root, "many", String(i)), "");
+    const previews: string[] = [];
+    let system = "";
+    const provider = createFakeProvider((request, n) => {
+      if (request.system.includes("own git worktree")) system = request.system;
+      return (
+        [
+          call("agent", { task: "x", isolated: true }, "c1"),
+          call("bash", { command: "printf 'a\\0b' > b.bin" }, "b1"),
+          say("done"),
+          call("apply_agent_changes", { id: "c1" }, "c2"),
+        ][n - 1] ?? say(last(request))
+      );
+    });
+    const agent = await createCodingAgent({
+      root,
+      home,
+      provider,
+      approve: ({ preview }) => {
+        previews.push(preview);
+        return Promise.resolve("yes");
+      },
+    });
+    await agent.send("go", signal);
+    expect(system).toContain("2 more were left out");
+    expect(previews[1]).toContain("Binary files");
+    expect(previews[1]).not.toContain("GIT binary patch");
+    expect(await readFile(join(root, "b.bin"), "utf8")).toBe("a\0b");
   });
 
   it("reports when the project is not a git repository", async () => {

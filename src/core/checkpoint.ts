@@ -65,6 +65,9 @@ export const checkpointSchema = z.object({
   background: z.array(z.string()).optional(),
   budgets: z.record(z.string(), z.number().int().nonnegative()).optional(),
   billed: z.array(z.string()).optional(),
+  children: z
+    .record(z.string(), z.object({ name: z.string(), args: z.unknown() }))
+    .optional(),
   nudged: z.boolean().optional(),
   reservedCostMicros: z.number().int().nonnegative().optional(),
   usage: z

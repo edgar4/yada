@@ -85,9 +85,16 @@ export function createTasks(signal: AbortSignal) {
       tasks.get(id)?.controller.abort();
       tasks.delete(id);
     },
-    stopAll() {
-      for (const task of tasks.values()) task.controller.abort();
+    async stopAll() {
+      const stopped = [...tasks.values()];
+      for (const task of stopped) task.controller.abort();
       tasks.clear();
+      let timer: NodeJS.Timeout | undefined;
+      await Promise.race([
+        Promise.all(stopped.map((task) => task.done)),
+        new Promise((resolve) => (timer = setTimeout(resolve, 5000))),
+      ]);
+      clearTimeout(timer);
     },
   };
 }
