@@ -27,6 +27,7 @@ export type AgentRole = Readonly<{
   description: string;
   system: string;
   tools?: readonly string[];
+  disallowedTools?: readonly string[];
   model?: string;
   maxRounds?: number;
 }>;
@@ -39,6 +40,7 @@ const metadata = z.looseObject({
   name: roleName.optional(),
   description: z.string().trim().min(1).max(1024),
   tools: z.union([z.string(), z.array(z.string())]).optional(),
+  disallowedTools: z.union([z.string(), z.array(z.string())]).optional(),
   model: z.string().trim().min(1).optional(),
   maxRounds: z.number().int().positive().optional(),
 });
@@ -61,15 +63,18 @@ export function parseAgentRole(source: string, file: string): AgentRole {
     throw new Error(
       `Agent ${file}: expected YAML frontmatter with a description, then instructions`,
     );
-  const { description, tools, model, maxRounds } = parsed.data;
+  const { description, tools, disallowedTools, model, maxRounds } = parsed.data;
+  const list = (names: string | readonly string[]) =>
+    (typeof names === "string" ? names.split(",") : names)
+      .map((tool) => tool.trim())
+      .filter(Boolean);
   return {
     name,
     description,
     system,
-    ...(tools !== undefined && {
-      tools: (typeof tools === "string" ? tools.split(",") : tools)
-        .map((tool) => tool.trim())
-        .filter(Boolean),
+    ...(tools !== undefined && { tools: list(tools) }),
+    ...(disallowedTools !== undefined && {
+      disallowedTools: list(disallowedTools),
     }),
     ...(model && !modelAliases.has(model) && { model }),
     ...(maxRounds && { maxRounds }),
@@ -102,6 +107,7 @@ export type Workspace = Readonly<{
   tools: readonly Tool[];
   system?: string;
   executeWrite?: ActionExecutor;
+  hooks?: RunHooks;
   finish: () => Promise<string>;
   dispose: () => Promise<void>;
 }>;
@@ -164,20 +170,23 @@ export function delegateTool(options: {
     tools: readonly Tool[],
     extra?: string,
     executeWrite?: ActionExecutor,
+    hooks = options.hooks,
   ) =>
     agentTool({
       name: role.name,
       description: role.description,
       provider: providerFor(role.model),
-      tools: role.tools
-        ? tools.filter((tool) => role.tools?.includes(tool.spec.name))
-        : tools,
+      tools: tools.filter(
+        (tool) =>
+          (!role.tools || role.tools.includes(tool.spec.name)) &&
+          !role.disallowedTools?.includes(tool.spec.name),
+      ),
       system: [role.system, extra ?? options.system]
         .filter(Boolean)
         .join("\n\n"),
       maxRounds: role.maxRounds ?? options.maxRounds ?? 30,
       ...(options.limits && { limits: options.limits }),
-      ...(options.hooks && { hooks: options.hooks }),
+      ...(hooks && { hooks }),
       ...(executeWrite && { executeWrite }),
     });
   const agents = new Map(
@@ -274,6 +283,11 @@ export function delegateTool(options: {
       ) => {
         if (!isolated || !isolate)
           return runnerOf(agent)(task, history, identity, childSignal, child);
+        if (child?.runChild)
+          return toolError(
+            "unsupported",
+            "Isolated sub-agents are not available in durable runs.",
+          );
         const id = child?.callId ?? randomUUID();
         let workspace: Workspace;
         try {
@@ -296,6 +310,7 @@ export function delegateTool(options: {
               workspace.tools,
               workspace.system,
               workspace.executeWrite,
+              workspace.hooks,
             ),
           )(task, history, identity, childSignal, child);
           return `${contentText(report)}\n\n${await workspace.finish()}`;
@@ -345,6 +360,7 @@ export function agentControlTools(): ReadTool[] {
         timeoutSeconds: z.number().int().min(1).max(600).default(120),
       }),
       timeoutMs: Infinity,
+      exclusive: true,
       authorize,
       execute: async ({ ids, timeoutSeconds }, _identity, _signal, run) => {
         if (!run?.tasks) return missing;
@@ -372,6 +388,7 @@ export function agentControlTools(): ReadTool[] {
       description:
         "List background sub-agents whose reports you have not collected yet.",
       input: z.strictObject({}),
+      exclusive: true,
       authorize,
       execute: (_args, _identity, _signal, run) =>
         Promise.resolve(
@@ -391,6 +408,7 @@ export function agentControlTools(): ReadTool[] {
       description:
         "Stop a background sub-agent you no longer need. Its report is discarded.",
       input: z.strictObject({ id: z.string() }),
+      exclusive: true,
       authorize,
       execute: ({ id }, _identity, _signal, run) =>
         Promise.resolve(
@@ -432,12 +450,14 @@ export function agentTeam(
       signal: AbortSignal,
     ): Promise<string[]> {
       const reports: string[] = [];
+      const failed = new AbortController();
+      const linked = AbortSignal.any([signal, failed.signal]);
       let next = 0;
       const worker = async () => {
         for (let index = next++; index < jobs.length; index = next++) {
           const remainingCostMicros = remaining();
           reports[index] = contentText(
-            await tool.execute(jobs[index], options.identity, signal, {
+            await tool.execute(jobs[index], options.identity, linked, {
               addUsage: (added) => {
                 usage.inputTokens += added?.inputTokens ?? 0;
                 usage.outputTokens += added?.outputTokens ?? 0;
@@ -450,7 +470,12 @@ export function agentTeam(
         }
       };
       await Promise.all(
-        Array.from({ length: Math.min(concurrency, jobs.length) }, worker),
+        Array.from({ length: Math.min(concurrency, jobs.length) }, () =>
+          worker().catch((error: unknown) => {
+            failed.abort();
+            throw error;
+          }),
+        ),
       );
       return reports;
     },

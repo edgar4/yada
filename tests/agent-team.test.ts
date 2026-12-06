@@ -56,4 +56,23 @@ describe("agentTeam", () => {
     const [report] = await team.run([{ task: "loop" }], signal);
     expect(report).toContain("limit");
   });
+
+  it("cancels the other jobs when one throws", async () => {
+    let aborted = false;
+    const provider = createFakeProvider(
+      (request) =>
+        new Promise((resolve) => {
+          request.signal.addEventListener("abort", () => {
+            aborted = true;
+            resolve({ content: "x", toolCalls: [], finishReason: "stop" });
+          });
+        }),
+    );
+    const team = agentTeam({ provider, tools: [], identity });
+    await expect(
+      team.run([{ task: "slow" }, { task: "x", role: "nope" }], signal),
+    ).rejects.toThrow();
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(provider.requests.every(() => aborted)).toBe(true);
+  });
 });

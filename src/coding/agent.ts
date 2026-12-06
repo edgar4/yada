@@ -62,6 +62,16 @@ export type Session = {
 
 const planSystem = `Plan mode is on: you can read and search, but not edit files or run commands. Investigate what the request needs, then reply with a short numbered plan: the files to change, what changes in each, and the tests or commands that will verify it. Ask if the request is ambiguous. Do not make the changes yet; the user approves the plan first.`;
 const sessionsDir = (home: string) => join(home, "sessions");
+const claudeTools: Record<string, string> = {
+  Read: "read_file",
+  Grep: "grep",
+  Glob: "list_files",
+  LS: "list_files",
+  Edit: "edit_file",
+  MultiEdit: "edit_file",
+  Write: "write_file",
+  Bash: "bash",
+};
 const allow = () => Promise.resolve(true);
 const sessionSchema = z.object({
   id: z.string(),
@@ -166,11 +176,20 @@ export async function createCodingAgent(options: {
     authorize: allow,
     lenient: true,
   });
-  const agents = await loadAgentRoles([
+  const loaded = await loadAgentRoles([
     join(root, ".yada", "agents"),
     join(root, ".claude", "agents"),
     join(home, "agents"),
   ]);
+  const aliased = (names: readonly string[]) =>
+    names.map((name) => claudeTools[name] ?? name);
+  const roles = loaded.roles.map((role) => ({
+    ...role,
+    ...(role.tools && { tools: aliased(role.tools) }),
+    ...(role.disallowedTools && {
+      disallowedTools: aliased(role.disallowedTools),
+    }),
+  }));
   const system = [await codingSystem(root, home), skills.system]
     .filter(Boolean)
     .join("\n\n");
@@ -194,10 +213,13 @@ export async function createCodingAgent(options: {
       input: z.strictObject({ id: z.string() }),
       authorize: allow,
       prepare: ({ id }) => {
-        const patch = trees.patches.get(id);
+        const patch = trees.patch(id);
         if (!patch) throw new Error(`No changes from sub-agent ${id}`);
         return Promise.resolve({
-          preview: truncate(patch, 20_000),
+          preview: `Files:\n${trees
+            .files(id)
+            .map((path) => `  ${relative(root, path)}`)
+            .join("\n")}\n\n${truncate(patch, 20_000)}`,
           version: patch.length.toString(),
         });
       },
@@ -241,7 +263,7 @@ export async function createCodingAgent(options: {
   ];
   let extra = options.tools ?? [];
   const allowed = new Set<string>();
-  const changes: { path: string; before: string | undefined }[][] = [];
+  const changes: { path: string; before: Buffer | undefined }[][] = [];
   let note = "";
   let mode = options.mode ?? settings.mode ?? "ask";
   const readOnly = () => mode === "read-only" || mode === "plan";
@@ -262,29 +284,46 @@ export async function createCodingAgent(options: {
       messages: [],
     };
   }
-  const denied = ({ name, args }: { name: string; args: unknown }) =>
-    settings.deny.some((rule) => matches(rule, name, args, root, true));
-  const beforeTool = (call: { name: string; args: unknown }) =>
-    denied(call)
-      ? {
-          deny: "A deny rule in the user's settings blocks this action. Do not try it another way; tell the user if it is needed.",
-        }
-      : undefined;
+  const denied = (
+    { name, args }: { name: string; args: unknown },
+    base = root,
+  ) => settings.deny.some((rule) => matches(rule, name, args, base, true));
+  const guard =
+    (base = root) =>
+    (call: { name: string; args: unknown }) =>
+      denied(call, base)
+        ? {
+            deny: "A deny rule in the user's settings blocks this action. Do not try it another way; tell the user if it is needed.",
+          }
+        : undefined;
+  const beforeTool = guard();
+  let approvals: Promise<unknown> = Promise.resolve();
+  const ask = (request: ApprovalRequest) => {
+    const answer = approvals.then(() => options.approve(request));
+    approvals = answer.catch(() => undefined);
+    return answer;
+  };
+  const worktreeAllowed = new Set<string>();
   const confirm = async (
     { name, args }: { name: string; args: unknown },
     preview: string,
     automatic = false,
     guarded = false,
+    scope?: Set<string>,
   ) => {
     const rule = ruleFor(name, args);
     const answer =
       automatic ||
       mode === "auto" ||
       (!guarded &&
-        (allowed.has(name) ||
+        ((scope ?? allowed).has(name) ||
           settings.allow.some((item) => matches(item, name, args, root))))
         ? "yes"
-        : await options.approve({ tool: name, preview, rule });
+        : await ask({ tool: name, preview, rule });
+    if (scope && (answer === "always" || answer === "save")) {
+      scope.add(name);
+      return true;
+    }
     if (answer === "always") allowed.add(name);
     if (answer === "save") {
       settings.allow.push(rule);
@@ -309,11 +348,14 @@ export async function createCodingAgent(options: {
         identity,
         signal,
       );
-      const editsProtected =
-        ["edit_file", "write_file"].includes(tool.spec.name) &&
-        protectedPath(
-          relative(root, resolve(root, (call.args as { path: string }).path)),
-        );
+      const paths = ["edit_file", "write_file"].includes(tool.spec.name)
+        ? [resolve(root, (call.args as { path: string }).path)]
+        : tool.spec.name === "apply_agent_changes"
+          ? trees.files((call.args as { id: string }).id)
+          : [];
+      const editsProtected = paths.some((path) =>
+        protectedPath(relative(root, path)),
+      );
       const approved = await confirm(
         call,
         preview,
@@ -328,15 +370,10 @@ export async function createCodingAgent(options: {
             : "The user declined this action. Ask what to do instead before trying again.",
         });
       if (queue.length) return skipped;
-      const paths = ["edit_file", "write_file"].includes(tool.spec.name)
-        ? [resolve(root, (call.args as { path: string }).path)]
-        : tool.spec.name === "apply_agent_changes"
-          ? await trees.files((call.args as { id: string }).id)
-          : [];
       for (const path of paths)
         changes.at(-1)?.push({
           path,
-          before: await readFile(path, "utf8").catch(() => undefined),
+          before: await readFile(path).catch(() => undefined),
         });
       return await tool.execute(call.args, {
         identity,
@@ -375,6 +412,7 @@ export async function createCodingAgent(options: {
             `[${role} sub-agent, in its own worktree]\n${preview}`,
             false,
             guarded,
+            worktreeAllowed,
           ))
         )
           return JSON.stringify({
@@ -430,13 +468,22 @@ export async function createCodingAgent(options: {
   function resume(next: Session) {
     session = next;
     allowed.clear();
+    worktreeAllowed.clear();
+    trees.clear();
     changes.length = 0;
   }
   return {
     root,
     warnings: [
       ...skills.warnings,
-      ...agents.warnings,
+      ...loaded.warnings,
+      ...roles.flatMap((role) =>
+        role.tools?.length && !role.tools.some((name) => known.has(name))
+          ? [
+              `Agent ${role.name} lists no tools yada has: ${role.tools.join(", ")}`,
+            ]
+          : [],
+      ),
       ...settings.warnings,
       ...(unknown.length
         ? [`Unknown tools in permission rules: ${unknown.join(", ")}`]
@@ -461,7 +508,7 @@ export async function createCodingAgent(options: {
       return extra;
     },
     get agents() {
-      return agents.roles;
+      return roles;
     },
     set tools(next: readonly Tool[]) {
       for (const tool of extra) allowed.delete(tool.spec.name);
@@ -477,6 +524,8 @@ export async function createCodingAgent(options: {
     clear() {
       session = fresh();
       allowed.clear();
+      worktreeAllowed.clear();
+      trees.clear();
       changes.length = 0;
     },
     async undo() {
@@ -524,7 +573,7 @@ export async function createCodingAgent(options: {
           provider,
           ...(options.providerFor && { providerFor: options.providerFor }),
           tools: [...shared, ...extra].filter((tool) => !tool.spec.native),
-          roles: agents.roles,
+          roles,
           system: `Working directory: ${root}`,
           hooks: { beforeTool },
           ...(!readOnly() && {
@@ -538,8 +587,9 @@ export async function createCodingAgent(options: {
                     (tool) => tool.effect === "read" && !tool.spec.native,
                   ),
                 ],
-                system: `Working directory: ${tree.path}\nThis is your own git worktree, a copy of the project made for this task: edit files and run commands here. Your changes stay here until the agent that started you applies them, so finish with a short summary of what you changed and how you checked it.`,
+                system: `Working directory: ${tree.path}\nThis is your own git worktree, a copy of the project made for this task: edit files and run commands here, and nowhere else. Earlier messages may mention another copy at a different path; it is gone, so use this one. Ignored files such as dependencies and .env are not copied. Your changes stay here until the agent that started you applies them, so finish with a short summary of what you changed and how you checked it.`,
                 executeWrite: isolatedWrite(role, tree.path),
+                hooks: { beforeTool: guard(tree.path) },
                 finish: tree.finish,
                 dispose: tree.dispose,
               };

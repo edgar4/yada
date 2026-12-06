@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { access, mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -26,6 +26,7 @@ async function repo() {
   git(root, "add", ".");
   git(root, "commit", "-qm", "init");
   await writeFile(join(root, "a.txt"), "one\ntwo\n");
+  await writeFile(join(root, "notes.txt"), "untracked notes\n");
   return { root, home };
 }
 
@@ -133,6 +134,129 @@ describe("worktree sub-agents", { timeout: 30_000 }, () => {
     expect(asked).toEqual(["write_file: [general sub-agent"]);
     expect(JSON.stringify(provider.requests[2]?.messages)).toContain("denied");
     expect(git(root, "worktree", "list").trim().split("\n")).toHaveLength(1);
+  });
+
+  it("scopes approvals and deny rules to the worktree", async () => {
+    const { root, home } = await repo();
+    await writeFile(join(root, "secret.txt"), "s3cret\n");
+    await writeFile(
+      join(home, "settings.json"),
+      JSON.stringify({ permissions: { deny: ["read_file(secret.txt)"] } }),
+    );
+    const asked: string[] = [];
+    let tree = "";
+    const provider = createFakeProvider((request, n) => {
+      if (request.system.includes("own git worktree"))
+        tree ||= /Working directory: (.+)\n/.exec(request.system)?.[1] ?? "";
+      return (
+        [
+          call("agent", { task: "look", isolated: true }, "c1"),
+          call("read_file", { path: join(tree, "secret.txt") }, "r1"),
+          call("bash", { command: "echo one" }, "b1"),
+          call("bash", { command: "echo two" }, "b2"),
+          call("read_file", { path: "notes.txt" }, "r2"),
+          say(JSON.stringify(request.messages)),
+          call("bash", { command: "echo main" }, "b3"),
+        ][n - 1] ?? say(last(request))
+      );
+    });
+    const agent = await createCodingAgent({
+      root,
+      home,
+      provider,
+      approve: ({ preview }) => {
+        asked.push(preview.split("\n")[0] ?? "");
+        return Promise.resolve(asked.length === 1 ? "always" : "yes");
+      },
+    });
+    await agent.send("go", signal);
+    const child = JSON.stringify(provider.requests[5]?.messages);
+    expect(child).toContain("deny rule");
+    expect(child).not.toContain("s3cret");
+    expect(child).toContain("untracked notes");
+    expect(asked).toEqual([
+      "[general sub-agent, in its own worktree]",
+      "$ echo main",
+    ]);
+  });
+
+  it("asks once at a time when sub-agents run in parallel", async () => {
+    const { root, home } = await repo();
+    let active = 0;
+    let peak = 0;
+    const provider = createFakeProvider((request) => {
+      const tools = request.messages.filter((turn) => turn.role === "tool");
+      if (request.system.includes("own git worktree"))
+        return tools.length
+          ? say("done")
+          : call("bash", { command: "echo hi" }, "b");
+      return tools.length
+        ? say(last(request))
+        : {
+            content: "",
+            finishReason: "tool_calls",
+            toolCalls: [
+              ...["a", "b"].map((id) => ({
+                id,
+                name: "agent",
+                args: { task: id, isolated: true, background: true },
+              })),
+              { id: "w", name: "wait_agents", args: {} },
+            ],
+          };
+    });
+    const agent = await createCodingAgent({
+      root,
+      home,
+      provider,
+      approve: async () => {
+        peak = Math.max(peak, ++active);
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        active--;
+        return "yes";
+      },
+    });
+    expect(await agent.send("go", signal)).toMatchObject({
+      text: expect.stringContaining("made no file changes") as string,
+    });
+    expect(peak).toBe(1);
+  });
+
+  it("guards git metadata and hooks in worktrees and when applying", async () => {
+    const { root, home } = await repo();
+    await mkdir(join(home, "worktrees", "99999999-stale"), { recursive: true });
+    const asked: string[] = [];
+    const steps = [
+      call("agent", { task: "x", isolated: true }, "c1"),
+      call("write_file", { path: ".husky/pre-commit", content: "x" }, "w1"),
+      call("write_file", { path: ".git", content: "gitdir: /nowhere" }, "w2"),
+      say("wrote"),
+      call("apply_agent_changes", { id: "c1" }, "c2"),
+    ];
+    const provider = createFakeProvider(
+      (request, n) => steps[n - 1] ?? say(last(request)),
+    );
+    const agent = await createCodingAgent({
+      root,
+      home,
+      provider,
+      mode: "auto-edit",
+      approve: ({ tool }) => {
+        asked.push(tool);
+        return Promise.resolve("yes");
+      },
+    });
+    const result = await agent.send("go", signal);
+    expect(asked).toEqual(["write_file", "write_file", "apply_agent_changes"]);
+    expect(result).toMatchObject({
+      text: expect.stringContaining("Applied the changes") as string,
+    });
+    expect(await readFile(join(root, ".husky", "pre-commit"), "utf8")).toBe(
+      "x",
+    );
+    await expect(
+      access(join(home, "worktrees", "99999999-stale")),
+    ).rejects.toThrow();
   });
 
   it("reports when the project is not a git repository", async () => {
