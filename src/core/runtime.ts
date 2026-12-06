@@ -87,6 +87,7 @@ export type RunOptions = {
   summarize?: SummarizeOptions;
   output?: z.ZodType;
   nest?: (call: ToolCall, child: RunOptions) => Promise<ChildRun>;
+  recall?: (callId: string) => Promise<readonly Turn[] | undefined>;
 };
 type Loop = {
   options: RunOptions;
@@ -102,6 +103,7 @@ type Loop = {
   visible: Tool[];
   state: RunCheckpoint;
   tasks: Tasks;
+  histories: Map<string, readonly Turn[]>;
   ids: Set<string>;
   fresh: Set<string>;
   save: () => Promise<void>;
@@ -268,6 +270,7 @@ async function runLoop(
     visible: [],
     state,
     tasks,
+    histories: new Map(),
     ids,
     fresh: new Set(),
     save,
@@ -317,6 +320,15 @@ async function runLoop(
   } finally {
     if (!options.nest) tasks.stopAll();
   }
+}
+async function recallChild(loop: Loop, name: string, id: string) {
+  const call = loop.state.messages
+    .flatMap((turn) => (turn.role === "assistant" ? turn.toolCalls : []))
+    .find((item) => item.id === id && item.name === name);
+  if (!call || (loop.tasks.has(id) && !loop.tasks.finished(id)))
+    return undefined;
+  const messages = loop.histories.get(id) ?? (await loop.options.recall?.(id));
+  return messages ? { args: call.args, messages } : undefined;
 }
 async function relaunch(loop: Loop) {
   const { state, tasks } = loop;
@@ -645,6 +657,9 @@ async function executeCall(loop: Loop, call: ToolCall): Promise<ToolOutcome> {
               maxOutput: toolRun.maxOutput,
               limits: loop.limits,
               remainingCostMicros: share,
+              remember: (messages) => {
+                loop.histories.set(call.id, messages);
+              },
               ...(nest ? { runChild: (child) => nest(call, child) } : {}),
             },
             taskSignal,
@@ -657,6 +672,10 @@ async function executeCall(loop: Loop, call: ToolCall): Promise<ToolOutcome> {
       return call.id;
     },
     tasks: backgroundTasks(loop),
+    remember: (messages) => {
+      loop.histories.set(call.id, messages);
+    },
+    recall: (id) => recallChild(loop, call.name, id),
   };
   const withSources = () => (sources.length ? { sources } : {});
   try {

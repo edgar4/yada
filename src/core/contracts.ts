@@ -96,6 +96,10 @@ export type ToolRun = Readonly<{
     start: (run: ToolRun, signal: AbortSignal) => Promise<Content>,
   ) => string | undefined;
   tasks?: BackgroundTasks;
+  remember?: (messages: readonly Turn[]) => void;
+  recall?: (
+    id: string,
+  ) => Promise<{ args: unknown; messages: readonly Turn[] } | undefined>;
 }>;
 export type BackgroundTasks = Readonly<{
   list: () => readonly { id: string; label: string; running: boolean }[];

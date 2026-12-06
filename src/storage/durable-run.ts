@@ -93,6 +93,14 @@ export async function runDurable(
         }
       },
       signal,
+      recall: async (callId) => {
+        const child = (
+          await store.load(options.identity, subRunId(runId, callId))
+        )?.checkpoint;
+        return child?.outcome?.status === "completed"
+          ? child.messages
+          : undefined;
+      },
       ...(state.checkpoint ? { checkpoint: state.checkpoint } : {}),
       persist: async (checkpoint) => {
         if (lost) throw lost;
