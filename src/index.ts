@@ -9,6 +9,7 @@ export type { ToolCallDelivery, ToolCallErrorCode } from "./core/tool.js";
 export { agentTool } from "./core/agent-tool.js";
 export { researchTool, researchSystem } from "./core/research.js";
 export {
+  agentControlTools,
   delegateTool,
   delegationSystem,
   generalRole,

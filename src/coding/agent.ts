@@ -11,6 +11,7 @@ import { homedir, userInfo } from "node:os";
 import { join, relative, resolve, sep } from "node:path";
 import { z } from "zod";
 import {
+  agentControlTools,
   delegateTool,
   delegationSystem,
   loadAgentRoles,
@@ -347,6 +348,9 @@ export async function createCodingAgent(options: {
   const known = new Set([
     ...[...base, ...extra].map((tool) => tool.spec.name),
     "agent",
+    "wait_agents",
+    "list_agents",
+    "stop_agent",
     "computer",
     "browser",
   ]);
@@ -451,6 +455,7 @@ export async function createCodingAgent(options: {
           system: `Working directory: ${root}`,
           hooks: { beforeTool },
         }),
+        ...agentControlTools(),
       ];
       active = true;
       const result = await run({

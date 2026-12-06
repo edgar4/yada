@@ -3,6 +3,7 @@ import { z } from "zod";
 import { contentText } from "../src/core/content.js";
 import {
   computerTool,
+  agentControlTools,
   createFakeComputer,
   delegateTool,
   delegationSystem,
@@ -39,6 +40,38 @@ const orders = readTool({
   authorize,
   execute: ({ id }) => Promise.resolve(`Order ${id}: shipped`),
 });
+
+const inventory = readTool({
+  name: "inventory",
+  description: "Total stock in a warehouse",
+  input: z.strictObject({ warehouse: z.enum(["north", "south"]) }),
+  authorize,
+  execute: ({ warehouse }) =>
+    Promise.resolve(
+      `${warehouse}: ${warehouse === "north" ? "120" : "75"} units`,
+    ),
+});
+const isSubAgent = (request: ProviderRequest) =>
+  request.system.includes("You are a sub-agent");
+const subAgent = (request: ProviderRequest) =>
+  request.messages.length > 1
+    ? reply(lastTool(request))
+    : call("1", "inventory", {
+        warehouse: contentText(request.messages[0]?.content ?? "").includes(
+          "north",
+        )
+          ? "north"
+          : "south",
+      });
+const audits = (background: boolean) =>
+  ["north", "south"].map((warehouse) => ({
+    id: warehouse,
+    name: "agent",
+    args: {
+      task: `Report the total stock in the ${warehouse} warehouse.`,
+      ...(background && { background }),
+    },
+  }));
 
 const redSquare =
   "iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAF0lEQVR4nGP4z8BAEiJN9aiGUQ1DSgMAkPn/Afnh+ngAAAAASUVORK5CYII=";
@@ -275,31 +308,12 @@ export const scenarios: Scenario[] = [
         tools: [
           delegateTool({
             provider,
-            tools: [
-              readTool({
-                name: "inventory",
-                description: "Total stock in a warehouse",
-                input: z.strictObject({
-                  warehouse: z.enum(["north", "south"]),
-                }),
-                authorize,
-                execute: ({ warehouse }) =>
-                  Promise.resolve(
-                    `${warehouse}: ${warehouse === "north" ? "120" : "75"} units`,
-                  ),
-              }),
-            ],
+            tools: [inventory],
           }),
         ],
       }),
     fake: (request) => {
-      const task = contentText(request.messages[0]?.content ?? "");
-      if (request.system.includes("You are a sub-agent"))
-        return request.messages.length > 1
-          ? reply(lastTool(request))
-          : call("1", "inventory", {
-              warehouse: task.includes("north") ? "north" : "south",
-            });
+      if (isSubAgent(request)) return subAgent(request);
       return request.messages.length > 1
         ? reply(
             request.messages
@@ -311,13 +325,7 @@ export const scenarios: Scenario[] = [
         : {
             content: "",
             finishReason: "tool_calls",
-            toolCalls: ["north", "south"].map((warehouse) => ({
-              id: warehouse,
-              name: "agent",
-              args: {
-                task: `Report the total stock in the ${warehouse} warehouse.`,
-              },
-            })),
+            toolCalls: audits(false),
           };
     },
     expect: {
@@ -325,6 +333,38 @@ export const scenarios: Scenario[] = [
       text: "120",
       calls: [
         { name: "agent" },
+        { name: "inventory", args: { warehouse: "north" } },
+        { name: "inventory", args: { warehouse: "south" } },
+      ],
+    },
+  },
+  {
+    name: "background delegation",
+    input:
+      "Start background sub-agents to audit the north and south warehouses, one each, then collect their reports and give both totals.",
+    build: (provider) =>
+      Promise.resolve({
+        system: `You are a concise assistant.\n\n${delegationSystem}`,
+        tools: [
+          delegateTool({ provider, tools: [inventory] }),
+          ...agentControlTools(),
+        ],
+      }),
+    fake: (request) => {
+      if (isSubAgent(request)) return subAgent(request);
+      const tools = request.messages.filter((turn) => turn.role === "tool");
+      return !tools.length
+        ? { content: "", finishReason: "tool_calls", toolCalls: audits(true) }
+        : tools.length === 2
+          ? call("w", "wait_agents", {})
+          : reply(lastTool(request));
+    },
+    expect: {
+      status: "completed",
+      text: "75",
+      calls: [
+        { name: "agent", args: { background: true } },
+        { name: "wait_agents" },
         { name: "inventory", args: { warehouse: "north" } },
         { name: "inventory", args: { warehouse: "south" } },
       ],

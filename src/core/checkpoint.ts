@@ -3,6 +3,7 @@ import { failureCodes } from "./contracts.js";
 import { contentSchema, sourceSchema } from "./content.js";
 export const summaryPrefix = "[summary of earlier conversation]\n";
 export const feedbackPrefix = "[output validation failed]\n";
+export const backgroundPrefix = "[sub-agents still running]\n";
 const call = z.object({
   id: z.string().min(1),
   name: z.string(),
@@ -61,6 +62,8 @@ export const checkpointSchema = z.object({
   outputRetries: z.number().int().nonnegative().optional(),
   steered: z.array(z.string()).optional(),
   started: z.array(z.string()).optional(),
+  background: z.array(z.string()).optional(),
+  nudged: z.boolean().optional(),
   reservedCostMicros: z.number().int().nonnegative().optional(),
   usage: z
     .object({

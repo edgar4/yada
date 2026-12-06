@@ -23,10 +23,12 @@ import {
   type ToolCallErrorCode,
 } from "./tool.js";
 import { retryDelayMs, transient } from "./transient.js";
+import { createTasks, type Tasks } from "./tasks.js";
 import {
   checkpointSchema,
   CheckpointError,
   feedbackPrefix,
+  backgroundPrefix,
   type RunCheckpoint,
   summaryPrefix,
 } from "./checkpoint.js";
@@ -38,6 +40,7 @@ import type {
   ProviderRequest,
   ProviderResult,
   Tool,
+  BackgroundTasks,
   ToolCall,
   ToolRun,
   TerminalResult,
@@ -56,7 +59,9 @@ const startsWith = (turn: Turn, prefix: string) =>
   turn.content.startsWith(prefix);
 const isSummary = (turn: Turn) => startsWith(turn, summaryPrefix);
 const isSynthetic = (turn: Turn) =>
-  isSummary(turn) || startsWith(turn, feedbackPrefix);
+  isSummary(turn) ||
+  startsWith(turn, feedbackPrefix) ||
+  startsWith(turn, backgroundPrefix);
 const userIndexes = (messages: readonly Turn[]) =>
   messages.flatMap((turn, index) =>
     turn.role === "user" && !isSynthetic(turn) ? [index] : [],
@@ -96,6 +101,7 @@ type Loop = {
   tools: Map<string, Tool>;
   visible: Tool[];
   state: RunCheckpoint;
+  tasks: Tasks;
   ids: Set<string>;
   fresh: Set<string>;
   save: () => Promise<void>;
@@ -209,6 +215,7 @@ async function runLoop(
     return result;
   }
   const state = checkpoint.data;
+  const tasks = createTasks(signal);
   const save = async () => {
     try {
       await options.persist?.(structuredClone(state));
@@ -225,6 +232,9 @@ async function runLoop(
     } catch {
       throw new CheckpointError();
     }
+    tasks.stopAll();
+    delete state.background;
+    delete state.nudged;
     state.outcome = result;
     await save();
     emit({
@@ -257,6 +267,7 @@ async function runLoop(
     tools,
     visible: [],
     state,
+    tasks,
     ids,
     fresh: new Set(),
     save,
@@ -271,6 +282,7 @@ async function runLoop(
     for (const tool of tools.values())
       if (await abortable(() => tool.authorize(identity), signal))
         loop.visible.push(tool);
+    await relaunch(loop);
     if (loop.visible.length && !provider.capabilities.toolCalling)
       return await finish({ status: "failed", code: "unsupported" });
     for (;;) {
@@ -295,14 +307,67 @@ async function runLoop(
     if (error instanceof CheckpointError) throw error;
     if (!options.signal.aborted && !deadline?.aborted)
       loop.cause = causeText(error);
-    return finish(
+    return await finish(
       options.signal.aborted
         ? { status: "cancelled" }
         : deadline?.aborted
           ? { status: "failed", code: "timeout" }
           : { status: "failed", code: "dependency_failed" },
     );
+  } finally {
+    if (!options.nest) tasks.stopAll();
   }
+}
+async function relaunch(loop: Loop) {
+  const { state, tasks } = loop;
+  const calls = state.messages.flatMap((turn) =>
+    turn.role === "assistant" ? turn.toolCalls : [],
+  );
+  for (const id of state.background ?? []) {
+    const call = calls.find((item) => item.id === id);
+    if (call && !tasks.has(id)) await executeCall(loop, call);
+  }
+  const kept = state.background?.filter((id) => tasks.has(id));
+  if (kept?.length) state.background = kept;
+  else delete state.background;
+}
+function backgroundTasks({ state, tasks }: Loop): BackgroundTasks {
+  const forget = (id: string) => {
+    const kept = state.background?.filter((item) => item !== id);
+    if (kept?.length) state.background = kept;
+    else delete state.background;
+  };
+  return {
+    list: () =>
+      (state.background ?? []).map((id) => ({
+        id,
+        label: tasks.label(id) ?? "",
+        running: !tasks.finished(id),
+      })),
+    wait: async (ids, timeoutMs) => {
+      const chosen = (ids ?? state.background ?? []).filter((id) =>
+        state.background?.includes(id),
+      );
+      await tasks.wait(chosen, timeoutMs);
+      const reports = chosen.flatMap((id) => {
+        const label = tasks.label(id) ?? "";
+        const content = tasks.take(id);
+        if (content === undefined) return [];
+        forget(id);
+        return [{ id, label, content }];
+      });
+      return {
+        reports,
+        running: chosen.filter((id) => !reports.some((item) => item.id === id)),
+      };
+    },
+    stop: (id) => {
+      const known = state.background?.includes(id) ?? false;
+      tasks.stop(id);
+      forget(id);
+      return known;
+    },
+  };
 }
 async function freshSteering(loop: Loop) {
   const { state, options } = loop;
@@ -566,6 +631,32 @@ async function executeCall(loop: Loop, call: ToolCall): Promise<ToolOutcome> {
     },
     ...(nest ? { runChild: (child) => nest(call, child) } : {}),
     ...(executeWrite?.ask ? { ask: executeWrite.ask(call) } : {}),
+    background: (label, start) => {
+      const { state, tasks, limits } = loop;
+      const slots = limits.maxParallelTools - tasks.running();
+      if (!tasks.has(call.id)) {
+        if (slots < 1) return undefined;
+        const free = remainingCost({ ...loop, costShare: 1 });
+        const share = free === undefined ? undefined : Math.floor(free / slots);
+        tasks.start(call.id, label, share ?? 0, (taskSignal) =>
+          start(
+            {
+              addUsage: toolRun.addUsage,
+              maxOutput: toolRun.maxOutput,
+              limits: loop.limits,
+              remainingCostMicros: share,
+              ...(nest ? { runChild: (child) => nest(call, child) } : {}),
+            },
+            taskSignal,
+          ),
+        );
+      }
+      if (!state.background?.includes(call.id))
+        state.background = [...(state.background ?? []), call.id];
+      delete state.nudged;
+      return call.id;
+    },
+    tasks: backgroundTasks(loop),
   };
   const withSources = () => (sources.length ? { sources } : {});
   try {
@@ -645,7 +736,7 @@ async function checkLimits(loop: Loop): Promise<RunResult | undefined> {
   if (contextSize > limits.maxContextChars) return exceeded();
   return reserveCost(loop);
 }
-function remainingCost({ state, limits, costShare }: Loop) {
+function remainingCost({ state, limits, costShare, tasks }: Loop) {
   if (limits.maxCostMicros === undefined) return undefined;
   const spent =
     limits.pricing && state.usage
@@ -654,7 +745,9 @@ function remainingCost({ state, limits, costShare }: Loop) {
   return Math.max(
     0,
     Math.floor(
-      (limits.maxCostMicros - Math.max(spent, state.reservedCostMicros ?? 0)) /
+      (limits.maxCostMicros -
+        Math.max(spent, state.reservedCostMicros ?? 0) -
+        tasks.reserved()) /
         (costShare ?? 1),
     ),
   );
@@ -934,6 +1027,15 @@ async function classify(
         const steered = state.steered?.length ?? 0;
         const stopped = await drainSteering(loop);
         if (stopped || (state.steered?.length ?? 0) > steered) return stopped;
+        if (state.background?.length && !state.nudged) {
+          state.nudged = true;
+          state.messages.push({
+            role: "user",
+            content: `${backgroundPrefix}Sub-agents ${state.background.join(", ")} are still running or have reports you have not read. Call wait_agents to collect them, or stop_agent to cancel them, then answer.`,
+          });
+          await loop.save();
+          return undefined;
+        }
       } else {
         const count = (await freshSteering(loop)).length;
         if (count) loop.emit({ type: "steering_unconsumed", count });
