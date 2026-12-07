@@ -131,32 +131,40 @@ describe("worktree sub-agents", { timeout: 30_000 }, () => {
       "ONE\nx\ny\nz\nTWO\n",
     );
     expect(await agent.send("again", signal)).toMatchObject({
-      text: expect.stringContaining("merged cleanly: a.txt.") as string,
+      text: expect.stringContaining(
+        "merged cleanly: a.txt (conflict markers).",
+      ) as string,
     });
     expect(await readFile(join(root, "a.txt"), "utf8")).toContain(
-      "<<<<<<< ours\n1\n=======\nuno\n>>>>>>> theirs",
+      "<<<<<<< project\n1\n=======\nuno\n>>>>>>> sub-agent",
     );
     expect(git(root, "status", "--short")).toBe(" M a.txt\n?? notes.txt\n");
   });
 
-  it("names binary and non-ASCII files that conflict", async () => {
+  it("merges added, deleted, binary and non-ASCII files and names each conflict", async () => {
     const { root, home } = await repo();
     await writeFile(join(root, "b.bin"), "\0base");
     await writeFile(join(root, "é.txt"), "base\n");
+    await writeFile(join(root, "keep.txt"), "keep\n");
+    await writeFile(join(root, "gone.txt"), "gone\n");
     git(root, "add", ".");
     git(root, "commit", "-qm", "files");
-    const write = (text: string, id: string) =>
-      call(
-        "bash",
-        { command: `printf '\\0${text}' > b.bin && echo ${text} > é.txt` },
-        id,
-      );
+    const both = (text: string) =>
+      `printf '\\0${text}' > b.bin && echo ${text} > é.txt && echo ${text} > new.txt`;
     const steps = [
       call("agent", { task: "x", isolated: true }, "c1"),
-      write("one", "b1"),
+      call(
+        "bash",
+        { command: `${both("one")} && echo one > keep.txt && rm gone.txt` },
+        "b1",
+      ),
       say("done"),
       call("agent", { task: "y", isolated: true }, "c2"),
-      write("two", "b2"),
+      call(
+        "bash",
+        { command: `${both("two")} && rm keep.txt && echo two > gone.txt` },
+        "b2",
+      ),
       say("done"),
       call("apply_agent_changes", { id: "c1" }, "c3"),
       call("apply_agent_changes", { id: "c2" }, "c4"),
@@ -172,9 +180,19 @@ describe("worktree sub-agents", { timeout: 30_000 }, () => {
     });
     const result = await agent.send("go", signal);
     const text = result.status === "completed" ? result.text : "";
-    expect(text).toContain("b.bin (binary, kept the project's version)");
-    expect(text).toContain("é.txt");
+    for (const note of [
+      "b.bin (binary, kept the project's version)",
+      "é.txt (conflict markers)",
+      "new.txt (conflict markers)",
+      "keep.txt (deleted by the sub-agent, kept the project's version)",
+      "gone.txt (deleted in the project, restored the sub-agent's version)",
+    ])
+      expect(text).toContain(note);
     expect(await readFile(join(root, "b.bin"), "utf8")).toBe("\0one");
+    expect(await readFile(join(root, "new.txt"), "utf8")).toContain(">>>>>>>");
+    expect(await readFile(join(root, "keep.txt"), "utf8")).toBe("one\n");
+    expect(await readFile(join(root, "gone.txt"), "utf8")).toBe("two\n");
+    expect(git(root, "diff", "--cached")).toBe("");
   });
 
   it("starts a continued sub-agent from its earlier changes", async () => {
