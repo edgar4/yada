@@ -85,6 +85,62 @@ describe("worktree sub-agents", { timeout: 30_000 }, () => {
     expect(await readFile(join(root, "a.txt"), "utf8")).toBe("one\ntwo\n");
   });
 
+  it("merges sub-agent changes to the same file and marks conflicts", async () => {
+    const { root, home } = await repo();
+    await writeFile(join(root, "a.txt"), "one\nx\ny\nz\ntwo\n");
+    const edit = (from: string, to: string, id: string) =>
+      call(
+        "edit_file",
+        { path: "a.txt", old_string: from, new_string: to },
+        id,
+      );
+    const steps = [
+      call("agent", { task: "x", isolated: true }, "c1"),
+      edit("one", "ONE", "e1"),
+      say("done"),
+      call("agent", { task: "y", isolated: true }, "c2"),
+      edit("two", "TWO", "e2"),
+      say("done"),
+      call("apply_agent_changes", { id: "c1" }, "c3"),
+      call("apply_agent_changes", { id: "c2" }, "c4"),
+      undefined,
+      call("agent", { task: "z", isolated: true }, "c5"),
+      edit("ONE", "1", "e3"),
+      say("done"),
+      call("agent", { task: "w", isolated: true }, "c6"),
+      edit("ONE", "uno", "e4"),
+      say("done"),
+      call("apply_agent_changes", { id: "c5" }, "c7"),
+      call("apply_agent_changes", { id: "c6" }, "c8"),
+    ];
+    const provider = createFakeProvider(
+      (request, n) => steps[n - 1] ?? say(last(request)),
+    );
+    const agent = await createCodingAgent({
+      root,
+      home,
+      provider,
+      approve: () => Promise.resolve("yes"),
+    });
+    expect(await agent.send("go", signal)).toMatchObject({
+      text: expect.stringContaining(
+        "Applied the changes from sub-agent c2.",
+      ) as string,
+    });
+    expect(await readFile(join(root, "a.txt"), "utf8")).toBe(
+      "ONE\nx\ny\nz\nTWO\n",
+    );
+    expect(await agent.send("again", signal)).toMatchObject({
+      text: expect.stringContaining(
+        "conflict markers to resolve: a.txt",
+      ) as string,
+    });
+    expect(await readFile(join(root, "a.txt"), "utf8")).toContain(
+      "<<<<<<< ours\n1\n=======\nuno\n>>>>>>> theirs",
+    );
+    expect(git(root, "status", "--short")).toBe(" M a.txt\n?? notes.txt\n");
+  });
+
   it("starts a continued sub-agent from its earlier changes", async () => {
     const { root, home } = await repo();
     const steps = [

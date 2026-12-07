@@ -29,15 +29,15 @@ const staleMs = 24 * 60 * 60 * 1000;
 export function worktrees(root: string, home: string) {
   const changes = new Map<
     string,
-    { patch: string; preview: string; files: string[] }
+    { patch: string; preview: string; files: string[]; paths: string[] }
   >();
   const dir = join(home, "worktrees");
-  const apply = async (cwd: string, patch: string, check = false) => {
+  const apply = async (cwd: string, patch: string) => {
     await mkdir(dir, { recursive: true });
     const file = join(dir, `patch-${randomUUID()}`);
     await writeFile(file, patch);
     try {
-      await git(cwd, ["apply", ...(check ? ["--check"] : []), file]);
+      await git(cwd, ["apply", file]);
     } finally {
       await rm(file, { force: true });
     }
@@ -144,7 +144,7 @@ export function worktrees(root: string, home: string) {
           await inTree(["add", "-A"]);
           const patch = await inTree(["diff", "--cached", "--binary", base]);
           if (!patch.trim()) return "The sub-agent made no file changes.";
-          const files = (
+          const paths = (
             await inTree([
               "diff",
               "--cached",
@@ -155,10 +155,12 @@ export function worktrees(root: string, home: string) {
             ])
           )
             .split("\0")
-            .filter(Boolean)
-            .map((file) => join(root, relative(real, join(repo, file))));
+            .filter(Boolean);
+          const files = paths.map((file) =>
+            join(root, relative(real, join(repo, file))),
+          );
           const preview = await inTree(["diff", "--cached", base]);
-          changes.set(id, { patch, preview, files });
+          changes.set(id, { patch, preview, files, paths });
           const stat = await inTree(["diff", "--cached", "--stat", base]);
           return `Its changes are in a separate worktree and not in the project yet:\n${stat.trimEnd()}\nApply them with apply_agent_changes (id ${id}) after checking them.`;
         },
@@ -166,12 +168,42 @@ export function worktrees(root: string, home: string) {
       };
     },
     async apply(id: string) {
-      const patch = changes.get(id)?.patch;
-      if (!patch) throw new Error(`No changes from sub-agent ${id}`);
+      const change = changes.get(id);
+      if (!change) throw new Error(`No changes from sub-agent ${id}`);
       const repo = await top();
-      await apply(repo, patch, true);
-      await apply(repo, patch);
+      await mkdir(dir, { recursive: true });
+      const file = join(dir, `patch-${randomUUID()}`);
+      const env = {
+        ...process.env,
+        GIT_INDEX_FILE: join(dir, `index-${randomUUID()}`),
+      };
+      const inRepo = (args: string[]) =>
+        run("git", args, { cwd: repo, env, maxBuffer: 64 * 1024 * 1024 });
+      await writeFile(file, change.patch);
+      let conflicts: string[] = [];
+      try {
+        // A scratch index matching the working tree lets --3way merge without touching the user's staging.
+        await inRepo([
+          "update-index",
+          "--add",
+          "--remove",
+          "--",
+          ...change.paths,
+        ]);
+        await inRepo(["apply", "--3way", file]);
+      } catch (error) {
+        const stderr = String((error as { stderr?: unknown }).stderr);
+        const real = await realpath(root);
+        conflicts = [...stderr.matchAll(/^U (.+)$/gm)].map((match) =>
+          relative(real, join(repo, match[1] ?? "")),
+        );
+        if (!conflicts.length) throw error;
+      } finally {
+        await rm(file, { force: true });
+        await rm(env.GIT_INDEX_FILE, { force: true });
+      }
       changes.delete(id);
+      return conflicts;
     },
   };
 }
