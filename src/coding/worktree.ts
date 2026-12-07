@@ -175,6 +175,7 @@ export function worktrees(root: string, home: string) {
       const file = join(dir, `patch-${randomUUID()}`);
       const env = {
         ...process.env,
+        LC_ALL: "C",
         GIT_INDEX_FILE: join(dir, `index-${randomUUID()}`),
       };
       const inRepo = (args: string[]) =>
@@ -190,12 +191,21 @@ export function worktrees(root: string, home: string) {
           "--",
           ...change.paths,
         ]);
-        await inRepo(["apply", "--3way", file]);
+        await inRepo(["-c", "core.quotePath=false", "apply", "--3way", file]);
       } catch (error) {
         const stderr = String((error as { stderr?: unknown }).stderr);
         const real = await realpath(root);
-        conflicts = [...stderr.matchAll(/^U (.+)$/gm)].map((match) =>
-          relative(real, join(repo, match[1] ?? "")),
+        const binary = new Set(
+          [
+            ...stderr.matchAll(
+              /^warning: Cannot merge binary files: (.+) \(ours vs\. theirs\)$/gm,
+            ),
+          ].map((match) => match[1]),
+        );
+        conflicts = [...stderr.matchAll(/^U (.+)$/gm)].map(
+          ([, path = ""]) =>
+            relative(real, join(repo, path)) +
+            (binary.has(path) ? " (binary, kept the project's version)" : ""),
         );
         if (!conflicts.length) throw error;
       } finally {

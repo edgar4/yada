@@ -229,7 +229,7 @@ export async function createCodingAgent(options: {
       execute: async ({ id }) => {
         const conflicts = await trees.apply(id);
         return conflicts.length
-          ? `Applied the changes from sub-agent ${id}, but these files were also changed in the project and now have conflict markers to resolve: ${conflicts.join(", ")}`
+          ? `Applied the changes from sub-agent ${id}, but these files were also changed in the project and could not be merged cleanly: ${conflicts.join(", ")}. Resolve the conflict markers in them.`
           : `Applied the changes from sub-agent ${id}.`;
       },
     }),

@@ -131,14 +131,50 @@ describe("worktree sub-agents", { timeout: 30_000 }, () => {
       "ONE\nx\ny\nz\nTWO\n",
     );
     expect(await agent.send("again", signal)).toMatchObject({
-      text: expect.stringContaining(
-        "conflict markers to resolve: a.txt",
-      ) as string,
+      text: expect.stringContaining("merged cleanly: a.txt.") as string,
     });
     expect(await readFile(join(root, "a.txt"), "utf8")).toContain(
       "<<<<<<< ours\n1\n=======\nuno\n>>>>>>> theirs",
     );
     expect(git(root, "status", "--short")).toBe(" M a.txt\n?? notes.txt\n");
+  });
+
+  it("names binary and non-ASCII files that conflict", async () => {
+    const { root, home } = await repo();
+    await writeFile(join(root, "b.bin"), "\0base");
+    await writeFile(join(root, "é.txt"), "base\n");
+    git(root, "add", ".");
+    git(root, "commit", "-qm", "files");
+    const write = (text: string, id: string) =>
+      call(
+        "bash",
+        { command: `printf '\\0${text}' > b.bin && echo ${text} > é.txt` },
+        id,
+      );
+    const steps = [
+      call("agent", { task: "x", isolated: true }, "c1"),
+      write("one", "b1"),
+      say("done"),
+      call("agent", { task: "y", isolated: true }, "c2"),
+      write("two", "b2"),
+      say("done"),
+      call("apply_agent_changes", { id: "c1" }, "c3"),
+      call("apply_agent_changes", { id: "c2" }, "c4"),
+    ];
+    const provider = createFakeProvider(
+      (request, n) => steps[n - 1] ?? say(last(request)),
+    );
+    const agent = await createCodingAgent({
+      root,
+      home,
+      provider,
+      approve: () => Promise.resolve("yes"),
+    });
+    const result = await agent.send("go", signal);
+    const text = result.status === "completed" ? result.text : "";
+    expect(text).toContain("b.bin (binary, kept the project's version)");
+    expect(text).toContain("é.txt");
+    expect(await readFile(join(root, "b.bin"), "utf8")).toBe("\0one");
   });
 
   it("starts a continued sub-agent from its earlier changes", async () => {
