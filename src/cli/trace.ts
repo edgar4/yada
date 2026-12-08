@@ -7,10 +7,12 @@ import { createProvider, providerConfigFromEnv } from "../providers/config.js";
 import { readTrace } from "../trace/format.js";
 import { fileSink, recordingHooks } from "../trace/recorder.js";
 import { replayTrace } from "../trace/replay.js";
+import { traceRows, traceSummary } from "./trace-view.js";
 
-export const traceUsage = `Usage: yada trace replay <trace.jsonl>
+export const traceUsage = `Usage: yada trace show <trace.jsonl> [--pricing <inputMicrosPer1k>,<outputMicrosPer1k>]
+       yada trace replay <trace.jsonl>
        yada trace fork <trace.jsonl> --at <round> [--system <file>] [--provider <name>] [--out <trace.jsonl>]
-Replay checks that the recorded run still produces the same requests. Fork replays the rounds before --at, then continues with the live model.`;
+Show browses the rounds of a run. Replay checks that the recorded run still produces the same requests. Fork replays the rounds before --at, then continues with the live model.`;
 
 export async function traceCommand(args: string[]): Promise<number> {
   let parsed;
@@ -23,6 +25,7 @@ export async function traceCommand(args: string[]): Promise<number> {
         system: { type: "string" },
         provider: { type: "string" },
         out: { type: "string" },
+        pricing: { type: "string" },
       },
     });
   } catch {
@@ -31,18 +34,44 @@ export async function traceCommand(args: string[]): Promise<number> {
   }
   const { values, positionals } = parsed;
   const [command, file, ...extra] = positionals;
+  const { pricing, ...rest } = values;
+  const [inputMicrosPer1k = NaN, outputMicrosPer1k = NaN] = (pricing ?? "")
+    .split(",")
+    .map(Number);
   if (
     !file ||
     extra.length ||
     !(
       (command === "replay" && !Object.keys(values).length) ||
-      command === "fork"
+      (command === "fork" && pricing === undefined) ||
+      (command === "show" &&
+        !Object.keys(rest).length &&
+        (pricing === undefined ||
+          (inputMicrosPer1k >= 0 && outputMicrosPer1k >= 0)))
     )
   ) {
     console.error(traceUsage);
     return 2;
   }
   const trace = await readTrace(file);
+  if (command === "show") {
+    const prices =
+      pricing === undefined
+        ? undefined
+        : { inputMicrosPer1k, outputMicrosPer1k };
+    const viewer =
+      process.stdin.isTTY && process.stdout.isTTY
+        ? await import("./trace-show.js").catch(() => undefined)
+        : undefined;
+    if (viewer) await viewer.showTrace(trace, prices);
+    else
+      for (const line of [
+        ...traceSummary(trace, prices),
+        ...traceRows(trace, "all", prices).flatMap((row) => row.lines),
+      ])
+        console.log(line.text);
+    return 0;
+  }
   if (command === "replay") {
     const { result, divergence } = await replayTrace(trace);
     if (divergence) {
