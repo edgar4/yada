@@ -5,6 +5,7 @@ import { PassThrough, Readable } from "node:stream";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createCodingAgent, createFakeProvider } from "../src/index.js";
 import { chat, colorDiff, printer, printOnce } from "../src/cli/chat.js";
+import { failureText } from "../src/cli/format.js";
 import { commands, startCoding } from "../src/cli/coding.js";
 import { readTrace } from "../src/entries/trace.js";
 import { call, gate, say } from "./helpers/fixtures.js";
@@ -143,12 +144,13 @@ it("asks to run a plan in the line interface", async () => {
 });
 
 it("prints failures and stops at end of input", async () => {
+  const out = printer();
   const agent = await createCodingAgent({
     root,
     provider: createFakeProvider(() => Promise.reject(new Error("boom"))),
     approve: () => Promise.resolve("no"),
+    onEvent: out.onEvent,
   });
-  const out = printer();
   await chat(
     agent,
     out,
@@ -157,8 +159,12 @@ it("prints failures and stops at end of input", async () => {
     Readable.from([]),
   );
   expect(output).toMatch(/boom|failed/);
-  vi.spyOn(console, "error").mockImplementation(() => undefined);
+  expect(output).toContain("The run failed: dependency_failed (Error: boom).");
+  const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
   expect(await printOnce(agent, "go", out)).toBe(1);
+  expect(error).toHaveBeenCalledWith(
+    "The run failed: dependency_failed (Error: boom).",
+  );
   expect(colorDiff("+a\n-b\n c")).toContain("a");
 });
 
@@ -451,4 +457,18 @@ it("shows control characters in previews as text", () => {
   expect(shown).toContain("\\u000d");
   expect(shown).toContain("\\u001b[2K");
   expect(shown).not.toContain("\r");
+});
+
+it("shows the provider message of a failed run", () => {
+  const body = JSON.stringify(
+    { error: { code: 503, message: "High demand.", status: "UNAVAILABLE" } },
+    null,
+    2,
+  );
+  expect(
+    failureText(
+      "dependency_failed",
+      `ApiError: ${JSON.stringify({ error: { message: body, code: 503 } })}`,
+    ),
+  ).toBe("The run failed: dependency_failed (High demand.).");
 });

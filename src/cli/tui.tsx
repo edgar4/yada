@@ -151,6 +151,7 @@ function App(props: {
   const draft = useRef("");
   const lastKey = useRef(0);
   const asked = useRef(0);
+  const cause = useRef<string>(undefined);
 
   const add = (entry: Omit<Entry, "id">) => {
     setEntries((list) => [...list, { ...entry, id: nextId++ }]);
@@ -193,6 +194,8 @@ function App(props: {
           detail: resultSummary(event.content, event.failed),
           failed: event.failed || event.content.startsWith('{"error"'),
         });
+      } else if (event.type === "run_finished") {
+        cause.current = event.cause;
       } else if (event.type === "model_finished" && event.usage) {
         const { inputTokens, outputTokens } = event.usage;
         setTokens((total) => ({
@@ -252,6 +255,7 @@ function App(props: {
   async function turn(start: (signal: AbortSignal) => Promise<RunResult>) {
     controller.current = new AbortController();
     started.current = Date.now();
+    cause.current = undefined;
     setBusy(true);
     try {
       const result = await start(controller.current.signal);
@@ -263,7 +267,10 @@ function App(props: {
         flush();
         add({
           kind: "error",
-          text: failureText("code" in result ? result.code : result.status),
+          text: failureText(
+            "code" in result ? result.code : result.status,
+            cause.current,
+          ),
         });
       }
     } catch (error) {
