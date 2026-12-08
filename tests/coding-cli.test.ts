@@ -134,6 +134,9 @@ it("asks to run a plan in the line interface", async () => {
     role: "user",
     content: "make it shorter",
   });
+  await vi.waitFor(() => {
+    expect(output.split("Run this plan?")).toHaveLength(4);
+  });
   input.write("3\n");
   await vi.waitFor(() => {
     expect(output).toContain("ran");
