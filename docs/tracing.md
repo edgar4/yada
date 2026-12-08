@@ -23,7 +23,9 @@ await run({ ...options, hooks: composeHooks(yourHooks, recorder) });
 
 **Pass the recorder last to `composeHooks`.** `beforeModel` hooks run in order, each one getting the request the previous one returned, so only the last hook sees the request that is actually sent. If the recorder comes first, the trace holds the request before your hooks changed it.
 
-`model` is written to the trace header. Yada can't read the model name from the adapter, so pass it yourself. It is optional.
+`model` is written to the trace header. Yada can't read the model name from the adapter, so pass it yourself. It is optional. `runId` and `conversationId` label the trace, see [store traces in the database](#store-traces-in-the-database).
+
+The terminal agent records every turn with `yada --trace <directory>`, one file per turn, named after its `traceId`.
 
 Each top-level `run()` call becomes its own trace with a new `traceId`. A run that resumes from a checkpoint starts a new trace whose `run_started` step has `resumed: true`. When one recorder records several runs, give each trace its own file: `fileSink((traceId) => \`traces/${traceId}.jsonl\`)`. A string path appends every trace to the same file, and `readTrace`reads a file only if it holds exactly one trace.`fileSink` creates missing folders.
 
@@ -44,20 +46,23 @@ import {
   redactKeys,
 } from "@edgaralochi/yada/trace";
 
-const recorder = recordingHooks(recordSink(storage.traces), {
-  redact: redactKeys(["email", "phone"]),
-});
-const profiles = { default: { provider, tools, system, hooks: recorder } };
+const hooks = ({ runId, conversationId }) =>
+  recordingHooks(recordSink(storage.traces), {
+    runId,
+    conversationId,
+    redact: redactKeys(["email", "phone"]),
+  });
+const profiles = { default: { provider, tools, system, hooks } };
 ```
 
-One recorder serves every run of the profile, and each run gets its own trace under the run's identity. `storage.traces` has:
+Each run gets its own trace under the run's identity. The `runId` and `conversationId` options go into the trace header and the trace list, so you can find the traces of a run and erase them with its conversation. A run that waits for an approval and then resumes records two traces with the same `runId`. A plain `hooks: recordingHooks(...)` works too, without those labels. `storage.traces` has:
 
-- `list(identity)`: the actor's traces as `{ id, startedAt }`.
+- `list(identity)`: the actor's traces as `{ id, startedAt, runId?, conversationId? }`.
 - `read(identity, id)`: the trace's lines, ready for `readTrace`.
 - `delete(identity, id)`: deletes one trace.
 - `append(identity, id, entry)`: used by `recordSink`.
 
-Each step is its own encrypted record, so recording never rewrites earlier steps. Traces are included in backups and key rotation like every other record. `storage.retention.eraseActor(identity)` deletes all of the actor's traces. `eraseConversation` doesn't, because a trace isn't linked to a conversation. Traces never expire on their own, so delete the ones you no longer need.
+Each step is its own encrypted record, so recording never rewrites earlier steps. Traces are included in backups and key rotation like every other record. `storage.retention.eraseActor(identity)` deletes all of the actor's traces, and `eraseConversation(identity, id)` deletes the traces recorded with that `conversationId`. Traces recorded without one, including those from earlier Yada versions, stay until `eraseActor` or `delete`. Traces never expire on their own, so delete the ones you no longer need.
 
 ## Redaction
 
@@ -80,17 +85,19 @@ A trace is a JSONL file: the header on line 1, then one step per line. Version 1
 
 Header:
 
-| Field         | Meaning                                                                                           |
-| ------------- | ------------------------------------------------------------------------------------------------- |
-| `format`      | Always `"yada-trace"`                                                                             |
-| `version`     | Always `1`                                                                                        |
-| `traceId`     | Random UUID                                                                                       |
-| `yadaVersion` | Yada package version that wrote the trace                                                         |
-| `provider`    | Provider adapter name of the top-level run                                                        |
-| `model`       | The `model` recording option, if set                                                              |
-| `systemHash`  | SHA-256 (hex) of the run's `system` option, before any hook changed it                            |
-| `tools`       | Full tool specs of the top-level run: `name`, `description`, `parameters` (JSON Schema), `native` |
-| `startedAt`   | Milliseconds since the epoch                                                                      |
+| Field            | Meaning                                                                                           |
+| ---------------- | ------------------------------------------------------------------------------------------------- |
+| `format`         | Always `"yada-trace"`                                                                             |
+| `version`        | Always `1`                                                                                        |
+| `traceId`        | Random UUID                                                                                       |
+| `yadaVersion`    | Yada package version that wrote the trace                                                         |
+| `provider`       | Provider adapter name of the top-level run                                                        |
+| `model`          | The `model` recording option, if set                                                              |
+| `runId`          | The `runId` recording option, if set                                                              |
+| `conversationId` | The `conversationId` recording option, if set                                                     |
+| `systemHash`     | SHA-256 (hex) of the run's `system` option, before any hook changed it                            |
+| `tools`          | Full tool specs of the top-level run: `name`, `description`, `parameters` (JSON Schema), `native` |
+| `startedAt`      | Milliseconds since the epoch                                                                      |
 
 Every step has `type`, a `seq` that starts at 1 and increases, the `runPath` of its run (`[]` for the top-level run) and `at`, the time in milliseconds since the epoch when the step started. Steps of one run are in the order the runtime produced them. Steps of parallel sub-agents are interleaved.
 
@@ -165,12 +172,11 @@ if (divergence) console.log(divergence.message);
 The two pieces are exported separately too. `replayProvider(trace, { runPath?, fork?, onDivergence? })` is a provider built on `createFakeProvider`, and `replayTools(trace, { runPath?, tools?, strict?, onDivergence? })` returns the replaying tools. A tool's recorded output is matched by call ID, then by name and arguments. Failed calls are failed again, and sources are kept. Replay can't repeat everything:
 
 - It rejects runs resumed from a checkpoint.
-- It doesn't know the `output` schema, so a completed result has no `data`.
+- It doesn't know the `output` schema. Pass the run's schema as `output` to get `data` and to replay validation retries.
 - Hooks you don't pass again don't run. An `afterTool` hook you pass runs on recorded output that already went through the original hooks.
 - Steering messages aren't replayed, so a run that was steered diverges where the message arrived.
-- `output` validation retries aren't replayed, so a run that retried diverges at the retry.
 - Background sub-agents replay only their `agent` and `wait_agents` results. A run that got the `[sub-agents still running]` reminder diverges there.
-- A tool call that was waiting for approval has no recorded result.
+- A run that stopped for an approval replays up to the call that waited and returns the recorded suspension. Whatever happened after the approval is in the trace of the resumed run, which replay rejects.
 
 ## Fork a run
 

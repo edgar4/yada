@@ -44,6 +44,7 @@ yada -p "explain src/index.ts"            # print one answer and exit
 yada -p "fix the lint errors" --mode auto  # unattended, for scripts and CI
 yada --mode plan "add rate limiting"       # plan first, then run the plan
 yada --computer browser                    # let the agent use a browser screen
+yada --trace traces "fix the failing test"  # record each turn as a trace
 yada trace show run.jsonl                  # browse a recorded run, see tracing
 yada trace replay run.jsonl                # replay a recorded run
 yada eval from-trace run.jsonl --name "x"  # turn a recorded run into an eval
