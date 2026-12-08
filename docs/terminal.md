@@ -44,11 +44,12 @@ yada -p "explain src/index.ts"            # print one answer and exit
 yada -p "fix the lint errors" --mode auto  # unattended, for scripts and CI
 yada --mode plan "add rate limiting"       # plan first, then run the plan
 yada --computer browser                    # let the agent use a browser screen
-yada trace replay run.jsonl                # replay a recorded run, see tracing
+yada trace show run.jsonl                  # browse a recorded run, see tracing
+yada trace replay run.jsonl                # replay a recorded run
 yada eval from-trace run.jsonl --name "x"  # turn a recorded run into an eval
 ```
 
-`yada trace` replays and forks [recorded runs](tracing.md#command-line). `yada eval from-trace` writes an [eval scenario](evals.md#scenarios-from-traces) from one.
+`yada trace` shows, replays and forks [recorded runs](tracing.md#command-line). `yada eval from-trace` writes an [eval scenario](evals.md#scenarios-from-traces) from one.
 
 In a session:
 
