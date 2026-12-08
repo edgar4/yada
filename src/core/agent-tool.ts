@@ -65,6 +65,9 @@ export function agentTool(options: {
       ...(limits ? { limits } : {}),
       ...(options.maxRounds ? { maxRounds: options.maxRounds } : {}),
       ...(options.hooks ? { hooks: options.hooks } : {}),
+      ...(toolRun?.run && toolRun.callId
+        ? { parent: { run: toolRun.run, callId: toolRun.callId } }
+        : {}),
     };
     const nested = toolRun?.runChild;
     let messages: readonly Turn[] = [];
