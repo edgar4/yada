@@ -1,0 +1,93 @@
+import { existsSync } from "node:fs";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { parseArgs } from "node:util";
+import { defaultHome } from "../coding/agent.js";
+import { createProvider, providerConfigFromEnv } from "../providers/config.js";
+import { readTrace } from "../trace/format.js";
+import { fileSink, recordingHooks } from "../trace/recorder.js";
+import { replayTrace } from "../trace/replay.js";
+
+export const traceUsage = `Usage: yada trace replay <trace.jsonl>
+       yada trace fork <trace.jsonl> --at <round> [--system <file>] [--provider <name>] [--out <trace.jsonl>]
+Replay checks that the recorded run still produces the same requests. Fork replays the rounds before --at, then continues with the live model.`;
+
+export async function traceCommand(args: string[]): Promise<number> {
+  let parsed;
+  try {
+    parsed = parseArgs({
+      args,
+      allowPositionals: true,
+      options: {
+        at: { type: "string" },
+        system: { type: "string" },
+        provider: { type: "string" },
+        out: { type: "string" },
+      },
+    });
+  } catch {
+    console.error(traceUsage);
+    return 2;
+  }
+  const { values, positionals } = parsed;
+  const [command, file, ...extra] = positionals;
+  if (
+    !file ||
+    extra.length ||
+    !(
+      (command === "replay" && !Object.keys(values).length) ||
+      command === "fork"
+    )
+  ) {
+    console.error(traceUsage);
+    return 2;
+  }
+  const trace = await readTrace(file);
+  if (command === "replay") {
+    const { result, divergence } = await replayTrace(trace);
+    if (divergence) {
+      console.error(divergence.message);
+      return 1;
+    }
+    console.log(`Replay matches the recording (${result.status}).`);
+    return 0;
+  }
+  const rounds = trace.steps.filter(
+    (step) => step.type === "round" && !step.runPath.length,
+  ).length;
+  const at = Number(values.at);
+  if (!Number.isInteger(at) || at < 1 || at > rounds) {
+    console.error(`--at must be a round from 1 to ${String(rounds)}`);
+    return 2;
+  }
+  const envFile = join(defaultHome(), ".env");
+  if (existsSync(envFile)) process.loadEnvFile(envFile);
+  const provider = createProvider(
+    providerConfigFromEnv({
+      ...process.env,
+      ...(values.provider ? { YADA_LLM_PROVIDER: values.provider } : {}),
+    }),
+  );
+  const model = process.env.YADA_LLM_MODEL;
+  const { result, divergence } = await replayTrace(trace, {
+    fork: { at, provider },
+    ...(values.system ? { system: await readFile(values.system, "utf8") } : {}),
+    ...(values.out
+      ? {
+          hooks: recordingHooks(fileSink(values.out), {
+            ...(model ? { model } : {}),
+          }),
+        }
+      : {}),
+  });
+  if (divergence) {
+    console.error(divergence.message);
+    return 1;
+  }
+  console.log(
+    result.status === "completed"
+      ? result.text
+      : `The run ended ${result.status === "failed" ? `with ${result.code}` : result.status}.`,
+  );
+  return result.status === "completed" ? 0 : 1;
+}
