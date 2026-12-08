@@ -186,6 +186,8 @@ yada trace fork traces/run.jsonl --at 4 --system new-prompt.md --provider anthro
 
 `fork` continues from round `--at` with the model from your `YADA_LLM_*` configuration, in the environment or `~/.yada/.env`, and prints the final answer. `--provider` sets `YADA_LLM_PROVIDER`, `--system` reads the new system prompt from a file, and `--out` records the forked run as a new trace. Tools return recorded output as described above. It exits 0 when the run completes and 1 otherwise.
 
+To turn a trace into an eval scenario, see [scenarios from traces](evals.md#scenarios-from-traces).
+
 ## Custom sinks
 
 A sink is `{ write(entry, { id, identity }) }`. `id` is the trace ID and `identity` the identity of the top-level run. Each trace calls `write` one entry at a time, in order: the header first, then steps by `seq`. It may return a promise.
