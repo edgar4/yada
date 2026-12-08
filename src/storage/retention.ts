@@ -111,9 +111,9 @@ export function createRetention(records: ReturnType<typeof recordStore>) {
           if (rows.length < 100) break;
         }
       } finally {
+        await eraseTraces(records, identity);
         await retention.eraseActorMemory(identity);
         await createOAuthStore(records).eraseActor(identity);
-        await eraseTraces(records, identity);
       }
       return { remaining };
     },

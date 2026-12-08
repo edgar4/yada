@@ -33,6 +33,7 @@ export async function eraseTraces(records: Records, identity: Identity) {
   await records.remove(indexKey(identity));
 }
 export function createTraceStore(records: Records): TraceStore {
+  const indexed = new Set<string>();
   const index = (
     identity: Identity,
     change: (traces: z.infer<typeof indexSchema>["traces"]) => typeof traces,
@@ -45,11 +46,26 @@ export function createTraceStore(records: Records): TraceStore {
     }));
   return {
     async append(identity, traceId, entry) {
-      if (!("seq" in entry))
-        await index(identity, (traces) => [
-          ...traces.filter((trace) => trace.id !== traceId),
-          { id: traceId, startedAt: entry.startedAt },
-        ]);
+      const key = JSON.stringify([
+        identity.tenantId,
+        identity.actorId,
+        traceId,
+      ]);
+      if (!indexed.has(key)) {
+        await index(identity, (traces) =>
+          traces.some((trace) => trace.id === traceId)
+            ? traces
+            : [
+                ...traces,
+                {
+                  id: traceId,
+                  startedAt: "seq" in entry ? entry.at : entry.startedAt,
+                },
+              ],
+        );
+        if (indexed.size >= 10_000) indexed.clear();
+        indexed.add(key);
+      }
       await records.write(
         rowKey(identity, traceId, "seq" in entry ? entry.seq : 0),
         entry,
@@ -77,6 +93,9 @@ export function createTraceStore(records: Records): TraceStore {
       return rows.sort((a, b) => a.index - b.index).map((row) => row.line);
     },
     async delete(identity, traceId) {
+      indexed.delete(
+        JSON.stringify([identity.tenantId, identity.actorId, traceId]),
+      );
       await records.removeScope("trace", rowKey(identity, traceId, 0));
       await index(identity, (traces) =>
         traces.filter((trace) => trace.id !== traceId),

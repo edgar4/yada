@@ -280,16 +280,25 @@ export function redactKeys(
   keys: readonly string[],
 ): (step: TraceStep) => TraceStep {
   const names = new Set(keys.map((key) => key.toLowerCase()));
+  const quoted = new RegExp(
+    `("(?:${keys.map((key) => key.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})"\\s*:\\s*)("(?:[^"\\\\]|\\\\.)*(?:"|$)|[^,}\\]\\s]+)`,
+    "gi",
+  );
+  const json = (text: string) => {
+    try {
+      return { value: JSON.parse(text) as unknown };
+    } catch {
+      return undefined;
+    }
+  };
   const walk = (value: unknown): unknown => {
     if (typeof value === "string") {
-      if (!/^\s*[[{]/.test(value)) return value;
-      try {
-        const parsed: unknown = JSON.parse(value);
-        const masked = JSON.stringify(walk(parsed));
-        return masked === JSON.stringify(parsed) ? value : masked;
-      } catch {
-        return value;
+      const parsed = /^\s*[[{]/.test(value) ? json(value) : undefined;
+      if (parsed) {
+        const masked = JSON.stringify(walk(parsed.value));
+        return masked === JSON.stringify(parsed.value) ? value : masked;
       }
+      return keys.length ? value.replace(quoted, '$1"[redacted]"') : value;
     }
     if (Array.isArray(value)) return value.map(walk);
     if (value && typeof value === "object")
@@ -310,6 +319,9 @@ export function redactKeys(
           ...item,
           content: mask(item.content),
           toolCalls: calls(item.toolCalls),
+          ...(item.providerMetadata
+            ? { providerMetadata: mask(item.providerMetadata) }
+            : {}),
         }
       : { ...item, content: mask(item.content) };
   return (step) => {
@@ -336,6 +348,9 @@ export function redactKeys(
                 ...step.result,
                 content: mask(step.result.content),
                 toolCalls: calls(step.result.toolCalls),
+                ...(step.result.providerMetadata
+                  ? { providerMetadata: mask(step.result.providerMetadata) }
+                  : {}),
               },
             }
           : {}),

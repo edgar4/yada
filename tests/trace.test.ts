@@ -222,6 +222,33 @@ describe("recordingHooks", () => {
     expect(written).toContain("[redacted]");
   });
 
+  it("redacts truncated JSON and provider metadata", async () => {
+    const { entries, sink } = memorySink();
+    const provider = createFakeProvider((_request, n) =>
+      n === 1
+        ? {
+            ...call("lookup", { id: "a", email: "ann@example.com" }, "c1"),
+            providerMetadata: {
+              provider: "x",
+              data: { items: [{ email: "ann@example.com" }] },
+            },
+          }
+        : say("done"),
+    );
+    await run({
+      provider,
+      tools: [lookup],
+      identity,
+      input: "Find a",
+      system: "Help",
+      signal: AbortSignal.timeout(5000),
+      limits: { maxToolOutput: 30 },
+      hooks: recordingHooks(sink, { redact: redactKeys(["email"]) }),
+    });
+    expect(JSON.stringify(provider.requests)).toContain("…[truncated");
+    expect(JSON.stringify(entries)).not.toContain("ann@");
+  });
+
   it("keeps the run outcome when the sink or redaction throws", async () => {
     const onError = vi.fn();
     const throwing = go(
@@ -348,6 +375,16 @@ describe.each(drivers)("%s recordSink", (driver) => {
     await s.storage.traces.delete(other, kept?.id ?? "");
     expect(await s.storage.traces.read(other, kept?.id ?? "")).toEqual([]);
     expect(await s.storage.traces.list(other)).toEqual([]);
+    await s.storage.traces.append(other, "orphan", {
+      seq: 1,
+      runPath: [],
+      at: 5,
+      type: "round",
+      round: 1,
+    });
+    expect(await s.storage.traces.list(other)).toEqual([
+      { id: "orphan", startedAt: 5 },
+    ]);
   });
 
   it("links durable sub-agent runs to the parent call", async () => {

@@ -69,9 +69,10 @@ Each step is its own encrypted record, so recording never rewrites earlier steps
 - tool call arguments and tool output
 - request messages, including tool call arguments in assistant turns
 - the model's response text and tool calls
+- provider metadata on model responses and assistant turns
 - the text and `data` of a completed result
 
-It also parses and masks strings that hold JSON, such as tool output. It does not touch free text (an email address inside a sentence), the system prompt or tool schemas. Write your own function for those and combine them: `redact: (step) => mine(redactKeys(["email"])(step))`. A model step holds only the messages added since the previous model step of the same run (see `keep` below), so each message passes through `redact` once.
+It also parses and masks strings that hold JSON, such as tool output. In strings that aren't JSON as a whole, such as truncated tool output or the transcript of a summary request, it masks every `"key": value` pair. It does not touch free text (an email address inside a sentence), the system prompt or tool schemas. Write your own function for those and combine them: `redact: (step) => mine(redactKeys(["email"])(step))`. A model step holds only the messages added since the previous model step of the same run (see `keep` below), so each message passes through `redact` once.
 
 ## Format, version 1
 
@@ -109,7 +110,7 @@ A model step records the request after every earlier hook changed it. Two rules 
 
 Tool output and images in messages are recorded in full, so traces of computer-use runs with screenshots get large.
 
-Not recorded: streamed text deltas (only the final result), `steering_unconsumed` events and tool calls waiting for approval (the `suspended` step carries the approval ID). Tool `durationMs` is the time between the recorder receiving the `tool_started` and `tool_finished` events, so a slow `onEvent` hook placed before it can make the value less precise. Model `durationMs` is measured directly around the provider call. A run that throws instead of returning a result, for example on a checkpoint error, ends without a `finished` step. If a write fails, its `seq` is missing from the trace. Later steps stay readable, because `keep` and tool names refer only to steps that were written.
+Not recorded: streamed text deltas (only the final result), `steering_unconsumed` events and tool calls waiting for approval (the `suspended` step carries the approval ID). Tool `durationMs` is the time between the recorder receiving the `tool_started` and `tool_finished` events, so a slow `onEvent` hook placed before it can make the value less precise. Model `durationMs` is measured directly around the provider call. A run that throws instead of returning a result, for example on a checkpoint error, ends without a `finished` step. The model call in progress is then not recorded, and writes still pending can be lost if the process exits. If a write fails, its `seq` is missing from the trace. Later steps stay readable, because `keep` and tool names refer only to steps that were written.
 
 ## Read a trace
 
