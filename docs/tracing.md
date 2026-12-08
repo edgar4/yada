@@ -112,6 +112,16 @@ Tool output and images in messages are recorded in full, so traces of computer-u
 
 Not recorded: streamed text deltas (only the final result), `steering_unconsumed` events and tool calls waiting for approval (the `suspended` step carries the approval ID). Tool `durationMs` is the time between the recorder receiving the `tool_started` and `tool_finished` events, so a slow `onEvent` hook placed before it can make the value less precise. Model `durationMs` is measured directly around the provider call. A run that throws instead of returning a result, for example on a checkpoint error, ends without a `finished` step. The model call in progress is then not recorded, and writes still pending can be lost if the process exits. If a write fails, its `seq` is missing from the trace. Later steps stay readable, because `keep` and tool names refer only to steps that were written.
 
+## View a trace
+
+```sh
+yada trace show traces/run.jsonl --pricing 3000,15000
+```
+
+`show` lists the rounds of the run and its sub-agents. Each round shows the input and output tokens of its model calls, the cost when `--pricing <inputMicrosPer1k>,<outputMicrosPer1k>` is given (same units as `limits.pricing` in [operations](operations.md)), its number of tool calls and its duration. Expand a round to see what changed in the context since the previous round of the same run (turns added and removed, a changed system prompt or tool list), summary calls and the model's reply. Its tool calls are rows of their own: expand one to see its arguments, error and output.
+
+Keys: ↑/↓ or `k`/`j` move, Enter or Space toggles, → expands, ← collapses, `q` or Esc quits. The interactive view needs a terminal and the optional `ink` and `react` packages, as for the [terminal agent](terminal.md#install-and-configure). Otherwise, for example when piped, `show` prints every round expanded.
+
 ## Read a trace
 
 ```ts
@@ -178,11 +188,12 @@ const { result } = await replayTrace(trace, {
 ## Command line
 
 ```sh
+yada trace show traces/run.jsonl
 yada trace replay traces/run.jsonl
 yada trace fork traces/run.jsonl --at 4 --system new-prompt.md --provider anthropic --out traces/fork.jsonl
 ```
 
-`replay` prints whether the run still matches the recording, or the divergence. It exits 0 on a match, 1 on a divergence and 2 for invalid arguments. It uses the recorded system prompt and tool specs, so it shows whether the installed Yada version still produces the same requests. To check your own prompt and tool changes, use `replayTrace` in code.
+`show` is described in [view a trace](#view-a-trace). `replay` prints whether the run still matches the recording, or the divergence. It exits 0 on a match, 1 on a divergence and 2 for invalid arguments. It uses the recorded system prompt and tool specs, so it shows whether the installed Yada version still produces the same requests. To check your own prompt and tool changes, use `replayTrace` in code.
 
 `fork` continues from round `--at` with the model from your `YADA_LLM_*` configuration, in the environment or `~/.yada/.env`, and prints the final answer. `--provider` sets `YADA_LLM_PROVIDER`, `--system` reads the new system prompt from a file, and `--out` records the forked run as a new trace. Tools return recorded output as described above. It exits 0 when the run completes and 1 otherwise.
 
