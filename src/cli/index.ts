@@ -3,6 +3,7 @@ import { createStarter, runCommand } from "./init.js";
 import { qualifyMcp, qualifyUsage } from "./qualify-mcp.js";
 import { codingUsage, startCoding } from "./coding.js";
 import { traceCommand, traceUsage } from "./trace.js";
+import { evalCommand, evalUsage } from "./eval.js";
 import { readFile } from "node:fs/promises";
 
 const usage =
@@ -10,7 +11,9 @@ const usage =
   "\n\nUsage: yada init [directory] [--no-install]\nCreates a new standalone agent (default directory: yada-agent).\n" +
   qualifyUsage +
   "\n" +
-  traceUsage;
+  traceUsage +
+  "\n" +
+  evalUsage;
 try {
   const args = process.argv.slice(2);
   if (args.length === 1 && ["--help", "-h"].includes(args[0] ?? "")) {
@@ -31,6 +34,8 @@ try {
     throw new Error("Create a new agent app with: npx @edgaralochi/yada init");
   } else if (args[0] === "trace") {
     process.exitCode = await traceCommand(args.slice(1));
+  } else if (args[0] === "eval") {
+    process.exitCode = await evalCommand(args.slice(1));
   } else if (args[0] !== "init" && args[0] !== "qualify-mcp") {
     process.exitCode = await startCoding(args);
   } else if (args[0] === "qualify-mcp") {

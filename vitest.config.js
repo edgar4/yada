@@ -18,6 +18,12 @@ export default defineConfig({
         ),
       },
       {
+        find: /^@edgaralochi\/yada\/(evals|trace)$/,
+        replacement: fileURLToPath(
+          new URL("./src/entries/$1.ts", import.meta.url),
+        ),
+      },
+      {
         find: /^@edgaralochi\/yada\/widget$/,
         replacement: fileURLToPath(
           new URL("./src/widget/index.ts", import.meta.url),

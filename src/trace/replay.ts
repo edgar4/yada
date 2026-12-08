@@ -192,6 +192,43 @@ export function replayTools(
   }));
 }
 
+type RunStarted = Extract<ResolvedStep, { type: "run_started" }>;
+export const recordedHistory = (
+  started: RunStarted,
+  first: ResolvedModelStep | undefined,
+): Turn[] => {
+  const messages = first?.request.messages ?? [];
+  const input: Turn = { role: "user", content: started.input };
+  return isDeepStrictEqual(plain(messages.at(-1)), plain(input))
+    ? messages.slice(0, -1)
+    : [];
+};
+export function recordedSettings(
+  started: RunStarted,
+  steps: readonly ResolvedStep[],
+  base: RunLimits = started.limits ?? {},
+) {
+  const longest = Math.max(
+    0,
+    ...steps.map((step) => (step.type === "tool" ? step.content.length : 0)),
+  );
+  return {
+    limits: {
+      ...base,
+      maxToolOutput: Math.max(base.maxToolOutput ?? 32_000, longest),
+    },
+    ...(started.maxRounds ? { maxRounds: started.maxRounds } : {}),
+    ...(started.maxToolCalls ? { maxToolCalls: started.maxToolCalls } : {}),
+    ...(started.summarize
+      ? {
+          summarize: started.summarize.keepTurns
+            ? { keepTurns: started.summarize.keepTurns }
+            : {},
+        }
+      : {}),
+  };
+}
+
 export type ReplayResult = {
   result: RunResult;
   recorded?: RunResult;
@@ -253,17 +290,6 @@ export async function replayTrace(
     else divergence ??= found;
     controller.abort(found);
   };
-  const messages = first?.request.messages ?? [];
-  const input: Turn = { role: "user", content: started.input };
-  const base = options.limits ?? started.limits ?? {};
-  const longest = Math.max(
-    0,
-    ...steps.map((step) => (step.type === "tool" ? step.content.length : 0)),
-  );
-  const limits = {
-    ...base,
-    maxToolOutput: Math.max(base.maxToolOutput ?? 32_000, longest),
-  };
   const provider = replayProvider(
     { ...trace, steps: trace.steps.filter((step) => !skipped.has(step.seq)) },
     { ...options, onDivergence },
@@ -277,23 +303,12 @@ export async function replayTrace(
     }),
     identity: options.identity ?? { actorId: "replay", tenantId: "replay" },
     input: started.input,
-    history: isDeepStrictEqual(plain(messages.at(-1)), plain(input))
-      ? messages.slice(0, -1)
-      : [],
+    history: recordedHistory(started, first),
     system: options.system ?? first?.request.system ?? "",
     signal: options.signal
       ? AbortSignal.any([options.signal, controller.signal])
       : controller.signal,
-    limits,
-    ...(started.maxRounds ? { maxRounds: started.maxRounds } : {}),
-    ...(started.maxToolCalls ? { maxToolCalls: started.maxToolCalls } : {}),
-    ...(started.summarize
-      ? {
-          summarize: started.summarize.keepTurns
-            ? { keepTurns: started.summarize.keepTurns }
-            : {},
-        }
-      : {}),
+    ...recordedSettings(started, steps, options.limits),
     ...(options.hooks ? { hooks: options.hooks } : {}),
   });
   if (!divergence && !ended && !options.fork && recorded) {
