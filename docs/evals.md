@@ -75,7 +75,7 @@ npm run evals -- --provider anthropic
 npm run evals -- --provider openai --scenario "skill read"
 ```
 
-`--provider` is required: `fake`, `anthropic`, `openai`, `gemini`, `deepseek` or `local`. Credentials and model come from the `YADA_LLM_*` variables described in [provider configuration](configuration.md) (a `.env` file is loaded if present); `YADA_LLM_PROVIDER` is set from the flag. The script prints a pass/fail table with input and output tokens per scenario and exits non-zero on any failure or when `--scenario` matches nothing. Live mode refuses to run when `CI` is set and is never invoked by the test suite.
+`--provider` is required: `fake`, `anthropic`, `openai`, `gemini`, `deepseek` or `local`. Credentials and model come from the `YADA_LLM_*` variables described in [provider configuration](configuration.md) (a `.env` file is loaded if present); `YADA_LLM_PROVIDER` is set from the flag. The script prints a pass/fail table with input and output tokens per scenario and exits non-zero on any failure or when `--scenario` matches nothing. Live mode refuses to run when `CI` is set, unless you pass `--allow-ci`, and is never invoked by the test suite.
 
 Options:
 
@@ -83,7 +83,54 @@ Options:
 - `--pricing <inputMicrosPer1k>,<outputMicrosPer1k>` adds a cost column in micros, the same units as `limits.pricing` in [operations](operations.md), and enables `maxCostMicros`. Cached tokens are priced as input in the cost column.
 - `--out <file>` writes the report as JSON: provider, `YADA_LLM_MODEL`, date, runs and per-scenario `passes`, `runs`, `passRate`, token totals, `costMicros` and distinct failures.
 
-Live runs grade `rubric` checks with the same provider and model. The exit code is 0 only when every run passed, 1 otherwise and 2 for invalid arguments.
+Live runs grade `rubric` checks with the same provider and model. Without `--baseline`, the exit code is 0 only when every run passed, 1 otherwise and 2 for invalid arguments.
+
+## Regression checks
+
+Live models don't pass every scenario every time, so gate on changes instead of on failures. Save a report as the baseline, then compare later runs against it:
+
+```sh
+npm run evals -- --provider anthropic --runs 5 --pricing 3000,15000 --out evals/baseline.json
+npm run evals -- --provider anthropic --runs 5 --pricing 3000,15000 --baseline evals/baseline.json --markdown summary.md
+```
+
+With `--baseline <file>`, the exit code is 1 only for a regression, not for failed runs. A scenario regresses when its pass rate drops by more than `--max-pass-drop` (a fraction from 0 to 1, default 0, so any drop) or its cost per run rises by more than `--max-cost-increase` (a ratio, default 0.1 for 10%). A scenario that isn't in the baseline regresses when any of its runs failed. Cost is compared only when both reports have it and the baseline cost isn't 0, so pass `--pricing` to both runs. Scenarios missing from the current run are not compared. Use `--runs` so one flaky run doesn't count as a drop. A missing or unreadable baseline exits 2.
+
+`--markdown <file>` writes a summary for a pull request comment: the regressions, or the number of scenarios that passed every run without a baseline, and a table of passes, tokens, cost per run and failures per scenario, with the baseline values where they changed.
+
+### GitHub Action
+
+```yaml
+name: Evals
+on:
+  pull_request:
+    paths: ["src/**", "evals/**"]
+permissions:
+  contents: read
+  pull-requests: write
+jobs:
+  evals:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run evals -- --provider anthropic --allow-ci --runs 3 --pricing 3000,15000 --baseline evals/baseline.json --markdown summary.md
+        env:
+          YADA_LLM_API_KEY: ${{ secrets.YADA_LLM_API_KEY }}
+          YADA_LLM_MODEL: ${{ vars.YADA_LLM_MODEL }}
+      - if: always() && hashFiles('summary.md') != ''
+        run: gh pr comment ${{ github.event.pull_request.number }} --body-file summary.md
+        env:
+          GH_TOKEN: ${{ github.token }}
+```
+
+Pull requests from forks get no secrets, so the eval step fails there. Refresh the baseline with `--out evals/baseline.json` when a change is meant to move the numbers, and commit it with that change.
+
+## Add a scenario
 
 To add a scenario, append to the `scenarios` array. Keep prompts explicit about which tool to use so live models behave predictably.
 
@@ -106,7 +153,7 @@ const result = await runScenario(scenario, createFakeProvider(scenario.fake));
 console.table(summarize([result]));
 ```
 
-Pass any provider from `createProvider` instead of the fake one to run against a live model. The optional third argument is the timeout in milliseconds (default 120000), the fourth `{ pricing, grader }` for `maxCostMicros` and `rubric`.
+Pass any provider from `createProvider` instead of the fake one to run against a live model. The optional third argument is the timeout in milliseconds (default 120000), the fourth `{ pricing, grader }` for `maxCostMicros` and `rubric`. `compareReports(baseline, current, { maxPassRateDrop, maxCostIncrease })` returns the regressions between two reports (`{ scenarios: summarize(...) }`) as strings, and `markdownReport(current, baseline?, thresholds?)` the markdown summary.
 
 ## MCP server qualification
 
