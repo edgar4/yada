@@ -9,6 +9,7 @@ import {
   readTool,
   run,
   ToolCallError,
+  writeTool,
   type ProviderResult,
 } from "../src/index.js";
 import {
@@ -249,6 +250,88 @@ describe("faithful replays", () => {
     expect(replay.recorded).toEqual({ status: "cancelled" });
     expect(replay.divergence).toBeUndefined();
     expect(replay.result).toEqual({ status: "cancelled" });
+  });
+});
+
+describe("replays that end early or need options", () => {
+  it("replays a run up to its approval suspension", async () => {
+    const rename = writeTool({
+      name: "rename",
+      description: "Rename",
+      version: "1",
+      input: z.strictObject({ name: z.string() }),
+      authorize: () => Promise.resolve(true),
+      prepare: ({ name }) => Promise.resolve({ preview: name, version: "1" }),
+      execute: () => Promise.resolve("renamed"),
+    });
+    const trace = await traceOf({
+      tools: [lookup, rename],
+      provider: createFakeProvider((_request, n) =>
+        n === 1
+          ? call("lookup", { id: "a" }, "c1")
+          : call("rename", { name: "Atlas" }, "c2"),
+      ),
+      executeWrite: () =>
+        Promise.resolve({ status: "awaiting_approval", approvalId: "ap1" }),
+    });
+    const replay = await replayTrace(trace);
+    expect(replay.divergence).toBeUndefined();
+    expect(replay.result).toMatchObject({
+      status: "awaiting_approval",
+      approvalId: "ap1",
+    });
+    expect(replay.result).toEqual(replay.recorded);
+    const denied = await replayTrace(trace, {
+      hooks: {
+        beforeTool: (call) =>
+          call.name === "rename" ? { deny: "no" } : undefined,
+      },
+    });
+    expect(denied.divergence?.path).toBe("model calls");
+    expect(denied.result.status).toBe("cancelled");
+  });
+
+  it("replays output validation retries and returns data", async () => {
+    const output = z.object({ n: z.number() });
+    const trace = await traceOf({
+      output,
+      provider: createFakeProvider((_request, n) =>
+        n === 1 ? say("not json") : say('{"n": 1}'),
+      ),
+    });
+    const replay = await replayTrace(trace, { output });
+    expect(replay.divergence).toBeUndefined();
+    expect(replay.result).toMatchObject({
+      status: "completed",
+      data: { n: 1 },
+    });
+  });
+
+  it("replays tool output with images", async () => {
+    const screen = readTool({
+      name: "screen",
+      description: "Screenshot",
+      input: z.object({}),
+      authorize: () => Promise.resolve(true),
+      execute: () =>
+        Promise.resolve([
+          { type: "text" as const, text: "screen" },
+          {
+            type: "image" as const,
+            mimeType: "image/png" as const,
+            data: "iVBORw0KGgo=",
+          },
+        ]),
+    });
+    const trace = await traceOf({
+      tools: [screen],
+      provider: createFakeProvider((_request, n) =>
+        n === 1 ? call("screen", {}, "c1") : say("seen"),
+      ),
+    });
+    const replay = await replayTrace(trace);
+    expect(replay.divergence).toBeUndefined();
+    expect(replay.result).toEqual({ status: "completed", text: "seen" });
   });
 });
 

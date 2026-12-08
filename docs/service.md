@@ -35,7 +35,7 @@ Optional `quota` limits run submissions and spend per tenant or actor; see [Oper
 
 ## Changing settings at runtime
 
-A profile's `provider`, `tools`, `limits` and `quota` can each be a value or a function, sync or async. That lets you change model, effort, pricing, quota and limits without a restart:
+A profile's `provider`, `tools`, `limits`, `quota` and `hooks` can each be a value or a function, sync or async. That lets you change model, effort, pricing, quota and limits without a restart:
 
 ```ts
 const profiles = {
@@ -56,7 +56,7 @@ const worker = createWorker({ storage, profiles });
 const handler = createHandler({ storage, profiles /* , ... */ });
 ```
 
-Functions receive `{ identity, conversationId, runId, profileId, startedProvider? }` and are resolved once per run. **A run keeps the values it started with.** New settings apply to the next run, never to one in flight, including one waiting days for an approval. `tools` is the exception: it is resolved each time the worker picks the run up, including after an approval, so a function can reattach to a per-run resource such as a [computer sandbox](computer.md#desktop-sandbox).
+Functions receive `{ identity, conversationId, runId, profileId, startedProvider? }` and are resolved once per run. **A run keeps the values it started with.** New settings apply to the next run, never to one in flight, including one waiting days for an approval. `tools` and `hooks` are the exception: they are resolved each time the worker picks the run up, including after an approval, so a function can reattach to a per-run resource such as a [computer sandbox](computer.md#desktop-sandbox), or [label a trace](tracing.md#store-traces-in-the-database) with the run and conversation.
 
 | Setting    | Resolved                    | Kept in                           | Across a restart or another worker |
 | ---------- | --------------------------- | --------------------------------- | ---------------------------------- |
@@ -64,6 +64,7 @@ Functions receive `{ identity, conversationId, runId, profileId, startedProvider
 | `quota`    | When the handler admits it  | The stored job                    | Kept                               |
 | `provider` | When a worker first runs it | Memory on that worker             | Resolved again                     |
 | `tools`    | Each time a worker runs it  | Memory on that worker             | Resolved again                     |
+| `hooks`    | Each time a worker runs it  | Memory on that worker             | Resolved again                     |
 
 An adapter can't be stored, so if a run moves to another process the `provider` function runs again with `startedProvider`, the name of the adapter the run started with. Return the same kind of adapter: a run resumed under a different adapter name fails with `retry_exhausted`. A changed model within the same adapter applies from that point on.
 

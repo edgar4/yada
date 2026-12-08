@@ -29,5 +29,5 @@ export {
   rotateStorageKey,
 } from "../storage/maintenance.js";
 export type { StorageBackup } from "../storage/maintenance.js";
-export type { TraceStore } from "../storage/traces.js";
+export type { TraceInfo, TraceStore } from "../storage/traces.js";
 export type { MemoryStore, MemoryItem, MemoryInput } from "../core/memory.js";

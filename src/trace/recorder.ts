@@ -20,6 +20,8 @@ export type TraceSink = {
 };
 export type RecordingOptions = {
   model?: string;
+  runId?: string;
+  conversationId?: string;
   redact?: (step: TraceStep) => TraceStep;
   onError?: (error: unknown) => void;
 };
@@ -123,6 +125,10 @@ export function recordingHooks(
         yadaVersion: await yadaVersion(),
         provider: run.provider.name,
         ...(options.model ? { model: options.model } : {}),
+        ...(options.runId ? { runId: options.runId } : {}),
+        ...(options.conversationId
+          ? { conversationId: options.conversationId }
+          : {}),
         systemHash: createHash("sha256").update(run.system).digest("hex"),
         tools,
         startedAt,

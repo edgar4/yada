@@ -61,7 +61,15 @@ export async function traceCommand(args: string[]): Promise<number> {
         : { inputMicrosPer1k, outputMicrosPer1k };
     const viewer =
       process.stdin.isTTY && process.stdout.isTTY
-        ? await import("./trace-show.js").catch(() => undefined)
+        ? await import("./trace-show.js").catch((error: unknown) => {
+            if (
+              error instanceof Error &&
+              "code" in error &&
+              error.code === "ERR_MODULE_NOT_FOUND"
+            )
+              return undefined;
+            throw error;
+          })
         : undefined;
     if (viewer) await viewer.showTrace(trace, prices);
     else

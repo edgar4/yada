@@ -22,6 +22,7 @@ import {
   type StartedComputer,
 } from "./computer.js";
 import { isMode, modes } from "./format.js";
+import { fileSink, recordingHooks } from "../trace/recorder.js";
 
 export type Commands = {
   approve: (request: ApprovalRequest) => Promise<Approval>;
@@ -38,6 +39,7 @@ Starts the coding agent in the current directory.
   --mode <mode>         ${modes.join(", ")} (default: ask)
   --computer <kind>     ${computerKinds.join(" or ")}: let the agent use a screen
   --plain               use the line interface instead of the full-screen one
+  --trace <directory>   record every turn as a trace file in this directory
 Configure the model with YADA_LLM_PROVIDER, YADA_LLM_MODEL and YADA_LLM_API_KEY, in the environment or ~/.yada/.env.`;
 
 export function commands(
@@ -142,6 +144,7 @@ export async function startCoding(argv: readonly string[]) {
           mode: { type: "string" },
           computer: { type: "string" },
           plain: { type: "boolean" },
+          trace: { type: "string" },
         },
       });
     } catch {
@@ -195,6 +198,19 @@ export async function startCoding(argv: readonly string[]) {
     approve: (request) =>
       ref.handlers?.approve(request) ?? Promise.resolve("no"),
     onEvent: (event) => listener?.(event),
+    ...(values.trace !== undefined && {
+      hooks: recordingHooks(
+        fileSink((traceId) => join(values.trace ?? "", `${traceId}.jsonl`)),
+        {
+          ...(config.model ? { model: config.model } : {}),
+          onError: (error) => {
+            console.error(
+              `Trace not written: ${error instanceof Error ? error.message : String(error)}`,
+            );
+          },
+        },
+      ),
+    }),
     onWarning: (message) => {
       console.error(message);
     },
