@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough, Readable } from "node:stream";
@@ -6,6 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createCodingAgent, createFakeProvider } from "../src/index.js";
 import { chat, colorDiff, printer, printOnce } from "../src/cli/chat.js";
 import { commands, startCoding } from "../src/cli/coding.js";
+import { readTrace } from "../src/entries/trace.js";
 import { call, gate, say } from "./helpers/fixtures.js";
 
 vi.mock("node:readline/promises", () => ({
@@ -200,6 +201,15 @@ it("runs one prompt from the command line", async () => {
     "No session nope",
   );
   expect(await startCoding(["-c", "-p", "again"])).toBe(0);
+  const traces = join(root, "traces");
+  expect(await startCoding(["-p", "hi", "--trace", traces])).toBe(0);
+  const [file] = await readdir(traces);
+  const trace = await readTrace(join(traces, file ?? ""));
+  expect(trace.header).toMatchObject({ provider: "ollama", model: "m" });
+  expect(trace.steps.at(-1)).toMatchObject({
+    type: "finished",
+    result: { status: "completed", text: "Hello" },
+  });
 });
 
 it("opens the full-screen interface in a terminal", async () => {

@@ -26,7 +26,7 @@ import type {
   Tool,
   Turn,
 } from "../core/contracts.js";
-import type { AgentEvent } from "../core/hooks.js";
+import { composeHooks, type AgentEvent, type RunHooks } from "../core/hooks.js";
 import { computerSystem } from "../core/computer.js";
 import { contentText } from "../core/content.js";
 import { run } from "../core/runtime.js";
@@ -157,6 +157,7 @@ export async function createCodingAgent(options: {
   providerFor?: (model: string) => ProviderAdapter;
   approve: (request: ApprovalRequest) => Promise<Approval>;
   onEvent?: (event: AgentEvent) => void;
+  hooks?: RunHooks;
   onWarning?: (message: string) => void;
   mode?: PermissionMode;
   session?: Session;
@@ -164,6 +165,8 @@ export async function createCodingAgent(options: {
   tools?: readonly Tool[];
 }) {
   const root = resolve(options.root);
+  const withHooks = (hooks: RunHooks) =>
+    options.hooks ? composeHooks(hooks, options.hooks) : hooks;
   const home = options.home ?? defaultHome();
   const identity = { actorId: username(), tenantId: "local" };
   const settings = await loadSettings(root, home);
@@ -609,7 +612,7 @@ export async function createCodingAgent(options: {
           tools: [...shared, ...extra].filter((tool) => !tool.spec.native),
           roles,
           system: `Working directory: ${root}`,
-          hooks: { beforeTool },
+          hooks: withHooks({ beforeTool }),
           ...(!readOnly() && {
             isolate: async ({ id, from, role }) => {
               const tree = await trees.create(id, from);
@@ -623,7 +626,7 @@ export async function createCodingAgent(options: {
                 ],
                 system: `Working directory: ${tree.path}\nThis is your own git worktree, a copy of the project made for this task: edit files and run commands here, and nowhere else. Earlier messages may mention another copy at a different path; it is gone, so use this one. Ignored files such as dependencies and .env are not copied.${tree.skipped ? ` Only the first 1000 untracked files were copied; ${String(tree.skipped)} more were left out.` : ""} Your changes stay here until the agent that started you applies them, so finish with a short summary of what you changed and how you checked it.`,
                 executeWrite: isolatedWrite(role, tree.path),
-                hooks: { beforeTool: guard(tree.path) },
+                hooks: withHooks({ beforeTool: guard(tree.path) }),
                 finish: tree.finish,
                 dispose: tree.dispose,
               };
@@ -653,13 +656,13 @@ export async function createCodingAgent(options: {
         executeWrite,
         limits: { maxRounds: 200, maxToolCalls: 500, maxFailures: 10 },
         summarize: {},
-        hooks: {
+        hooks: withHooks({
           onEvent: (event) => {
             options.onEvent?.(event);
             return undefined;
           },
           beforeTool,
-        },
+        }),
         drainSteering: () => Promise.resolve(queue),
         persist: (checkpoint) => {
           last = checkpoint;
