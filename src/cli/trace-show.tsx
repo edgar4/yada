@@ -78,7 +78,7 @@ function Viewer({ trace, pricing }: { trace: Trace; pricing?: Pricing }) {
 }
 
 export async function showTrace(trace: Trace, pricing?: Pricing) {
-  await render(
-    <Viewer trace={trace} {...(pricing ? { pricing } : {})} />,
-  ).waitUntilExit();
+  await render(<Viewer trace={trace} {...(pricing ? { pricing } : {})} />, {
+    interactive: true,
+  }).waitUntilExit();
 }
