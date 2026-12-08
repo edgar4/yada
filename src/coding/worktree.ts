@@ -3,13 +3,15 @@ import { randomUUID } from "node:crypto";
 import {
   cp,
   mkdir,
+  readFile,
   readdir,
   realpath,
   rm,
+  rmdir,
   stat,
   writeFile,
 } from "node:fs/promises";
-import { join, relative } from "node:path";
+import { dirname, join, relative } from "node:path";
 import { promisify } from "node:util";
 
 const run = promisify(execFile);
@@ -29,7 +31,14 @@ const staleMs = 24 * 60 * 60 * 1000;
 export function worktrees(root: string, home: string) {
   const changes = new Map<
     string,
-    { patch: string; preview: string; files: string[]; paths: string[] }
+    {
+      patch: string;
+      preview: string;
+      files: string[];
+      paths: string[];
+      base: string;
+      tree: string;
+    }
   >();
   const dir = join(home, "worktrees");
   const apply = async (cwd: string, patch: string) => {
@@ -160,7 +169,8 @@ export function worktrees(root: string, home: string) {
             join(root, relative(real, join(repo, file))),
           );
           const preview = await inTree(["diff", "--cached", base]);
-          changes.set(id, { patch, preview, files, paths });
+          const tree = (await inTree(["write-tree"])).trim();
+          changes.set(id, { patch, preview, files, paths, base, tree });
           const stat = await inTree(["diff", "--cached", "--stat", base]);
           return `Its changes are in a separate worktree and not in the project yet:\n${stat.trimEnd()}\nApply them with apply_agent_changes (id ${id}) after checking them.`;
         },
@@ -172,17 +182,22 @@ export function worktrees(root: string, home: string) {
       if (!change) throw new Error(`No changes from sub-agent ${id}`);
       const repo = await top();
       await mkdir(dir, { recursive: true });
-      const file = join(dir, `patch-${randomUUID()}`);
-      const env = {
-        ...process.env,
-        GIT_INDEX_FILE: join(dir, `index-${randomUUID()}`),
-      };
-      const inRepo = (args: string[]) =>
-        run("git", args, { cwd: repo, env, maxBuffer: 64 * 1024 * 1024 });
-      await writeFile(file, change.patch);
-      let conflicts: string[] = [];
+      const index = join(dir, `index-${randomUUID()}`);
+      const inRepo = async (args: string[]) =>
+        (
+          await run("git", ["-c", "core.quotePath=false", ...args], {
+            cwd: repo,
+            env: {
+              ...process.env,
+              LC_ALL: "C",
+              GIT_LITERAL_PATHSPECS: "1",
+              GIT_INDEX_FILE: index,
+            },
+            maxBuffer: 64 * 1024 * 1024,
+          })
+        ).stdout;
       try {
-        // A scratch index matching the working tree lets --3way merge without touching the user's staging.
+        await inRepo(["read-tree", change.base]);
         await inRepo([
           "update-index",
           "--add",
@@ -190,20 +205,105 @@ export function worktrees(root: string, home: string) {
           "--",
           ...change.paths,
         ]);
-        await inRepo(["apply", "--3way", file]);
-      } catch (error) {
-        const stderr = String((error as { stderr?: unknown }).stderr);
-        const real = await realpath(root);
-        conflicts = [...stderr.matchAll(/^U (.+)$/gm)].map((match) =>
-          relative(real, join(repo, match[1] ?? "")),
+        const ours = (await inRepo(["write-tree"])).trim();
+        const output = await inRepo([
+          "merge-tree",
+          "--write-tree",
+          "-z",
+          "--name-only",
+          `--merge-base=${change.base}`,
+          ours,
+          change.tree,
+        ]).catch((error: unknown) => {
+          const { code, stdout } = error as { code?: number; stdout?: string };
+          if (code !== 1 || !stdout) throw error;
+          return stdout;
+        });
+        const [merged = "", ...rest] = output.split("\0");
+        const end = rest.indexOf("");
+        const conflicted = rest.slice(0, Math.max(0, end));
+        const kinds = new Map<string, string>();
+        for (let i = end + 1; i < rest.length;) {
+          const count = Number(rest[i]);
+          if (!count) break;
+          const type = rest[i + count + 1] ?? "";
+          for (const path of rest.slice(i + 1, i + count + 1))
+            if (
+              type.startsWith("CONFLICT") &&
+              kinds.get(path) !== "CONFLICT (binary)"
+            )
+              kinds.set(path, type);
+          i += count + 3;
+        }
+        const written = (
+          await inRepo([
+            "diff-tree",
+            "-r",
+            "--no-renames",
+            "--name-only",
+            "-z",
+            ours,
+            merged,
+          ])
+        )
+          .split("\0")
+          .filter(Boolean);
+        await inRepo(["read-tree", merged]);
+        const present = new Set(
+          (await inRepo(["ls-files", "-z", "--", ...written]))
+            .split("\0")
+            .filter(Boolean),
         );
-        if (!conflicts.length) throw error;
+        if (present.size)
+          await inRepo(["checkout-index", "-f", "--", ...present]);
+        for (const path of written) {
+          if (present.has(path)) continue;
+          await rm(join(repo, path), { force: true });
+          let folder = dirname(join(repo, path));
+          while (
+            folder !== repo &&
+            (await rmdir(folder).then(
+              () => true,
+              () => false,
+            ))
+          )
+            folder = dirname(folder);
+        }
+        const labels = new RegExp(
+          `^([<|>]{7}) (${ours}|${change.tree}|${change.base})`,
+          "gm",
+        );
+        for (const path of conflicted.filter(
+          (path) => present.has(path) && written.includes(path),
+        )) {
+          const file = join(repo, path);
+          const text = await readFile(file, "latin1");
+          const named = text.replace(
+            labels,
+            (_, marker: string, side: string) =>
+              `${marker} ${side === ours ? "project" : side === change.tree ? "sub-agent" : "base"}`,
+          );
+          if (named !== text) await writeFile(file, named, "latin1");
+        }
+        const real = await realpath(root);
+        changes.delete(id);
+        return conflicted.map((path) => {
+          const kind = kinds.get(path);
+          const note =
+            kind === "CONFLICT (binary)"
+              ? "binary, kept the project's version"
+              : kind === "CONFLICT (modify/delete)"
+                ? written.includes(path)
+                  ? "deleted in the project, restored the sub-agent's version"
+                  : "deleted by the sub-agent, kept the project's version"
+                : kind === "CONFLICT (contents)"
+                  ? "conflict markers"
+                  : (kind ?? "conflict");
+          return `${relative(real, join(repo, path))} (${note})`;
+        });
       } finally {
-        await rm(file, { force: true });
-        await rm(env.GIT_INDEX_FILE, { force: true });
+        await rm(index, { force: true });
       }
-      changes.delete(id);
-      return conflicts;
     },
   };
 }
