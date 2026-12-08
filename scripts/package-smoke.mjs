@@ -106,6 +106,7 @@ assert(!("otelTracer" in root) && !("chatModelAdapter" in root) && !("chatModelA
 assert.equal(typeof langchain.chatModelAdapter, "function");
 assert.equal(typeof evals.runScenario, "function");
 assert.equal(typeof evals.summarize, "function");
+assert.equal(typeof evals.traceScenario, "function");
 assert.equal(typeof trace.recordingHooks, "function");
 assert.equal(typeof trace.readTrace, "function");
 const provider = createFakeProvider(() => ({content: "installed", toolCalls: [], finishReason: "stop"}));
