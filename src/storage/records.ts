@@ -51,6 +51,7 @@ export function scopeFor(key: string) {
     event: 4,
     outbox: 3,
     quarantine: 1,
+    trace: 3,
   }[kind ?? ""];
   const owner =
     kind === "oauth"

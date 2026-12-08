@@ -97,6 +97,7 @@ import * as service from "@edgaralochi/yada/service";
 import * as otel from "@edgaralochi/yada/otel";
 import * as langchain from "@edgaralochi/yada/langchain";
 import * as evals from "@edgaralochi/yada/evals";
+import * as trace from "@edgaralochi/yada/trace";
 for (const entry of [providers, storageEntry, mcp, skillsEntry, service])
   for (const key of Object.keys(entry)) assert.equal(entry[key], root[key], key);
 assert(Object.keys(client).length > 0);
@@ -105,6 +106,8 @@ assert(!("otelTracer" in root) && !("chatModelAdapter" in root) && !("chatModelA
 assert.equal(typeof langchain.chatModelAdapter, "function");
 assert.equal(typeof evals.runScenario, "function");
 assert.equal(typeof evals.summarize, "function");
+assert.equal(typeof trace.recordingHooks, "function");
+assert.equal(typeof trace.readTrace, "function");
 const provider = createFakeProvider(() => ({content: "installed", toolCalls: [], finishReason: "stop"}));
 const result = await run({provider, tools: [], identity: {actorId: "test", tenantId: "test"}, input: "test", system: "test", signal: AbortSignal.timeout(5000)});
 assert.deepEqual(result, {status: "completed", text: "installed"});
@@ -147,7 +150,8 @@ import * as mcp from "@edgaralochi/yada/mcp";
 import * as skills from "@edgaralochi/yada/skills";
 import * as service from "@edgaralochi/yada/service";
 import * as evals from "@edgaralochi/yada/evals";
-void [runtime, client, widget, providers, storage, mcp, skills, service, evals];
+import * as trace from "@edgaralochi/yada/trace";
+void [runtime, client, widget, providers, storage, mcp, skills, service, evals, trace];
 `,
   );
   execute(

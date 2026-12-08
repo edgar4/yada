@@ -96,6 +96,10 @@ const oauth = createMcpOAuth({
 });
 ```
 
+## Run traces
+
+`storage.traces` holds the run traces that `recordSink` writes: each step is an encrypted record under the run's tenant and actor. `list`, `read` and `delete` work per actor, and `retention.eraseActor` removes them. See [tracing](tracing.md#store-traces-in-the-database).
+
 ## Operations
 
 Opening storage applies versioned migrations under Knex's migration lock. Migration or connection failures stop initialization; there is no fallback to another database. Deploy against a database where the migration account can create the required tables. Back up before upgrades and run one migration opener before scaling application instances: call `migrateDatabase(config)` once (a deploy step or init container), then start instances with `createStorage(config, { migrate: false })` so they skip migrations. Migration also backfills the conversation `kind`, `active` and `scope` columns from existing records in batches; stop older application versions first, since they do not maintain `active`.

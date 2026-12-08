@@ -1,6 +1,7 @@
 import type { WriteTool, Suspension, Ask } from "./action.js";
 import type { RunLimits } from "./limits.js";
 import type { RunOptions } from "./runtime.js";
+import type { RunRef } from "./hooks.js";
 export type Source = Readonly<{ url: string; title: string }>;
 export type ProviderMetadata = Readonly<{
   provider: string;
@@ -85,6 +86,7 @@ export interface ReadTool {
 }
 export type ToolRun = Readonly<{
   callId?: string;
+  run?: RunRef;
   ask?: Ask;
   addUsage: (usage: ProviderResult["usage"]) => void;
   addSources?: (sources: readonly Source[]) => void;

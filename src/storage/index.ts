@@ -17,6 +17,7 @@ import { createMemoryStore } from "./memory.js";
 import type { MemoryStore } from "../core/memory.js";
 import { createOutbox, type OutboxStore } from "./outbox.js";
 import { createQuotaStore, type QuotaStore } from "./quota.js";
+import { createTraceStore, type TraceStore } from "./traces.js";
 import { openDatabase } from "./database.js";
 import { recordStore } from "./records.js";
 import { storageConfig, type StorageConfig } from "./config.js";
@@ -33,6 +34,7 @@ export interface YadaStorage {
   memory: MemoryStore;
   quota: QuotaStore;
   outbox: OutboxStore;
+  traces: TraceStore;
   close: () => Promise<void>;
 }
 export async function createStorage(
@@ -56,6 +58,7 @@ export async function createStorage(
     memory: createMemoryStore(records),
     quota: createQuotaStore(records),
     outbox: createOutbox(records),
+    traces: createTraceStore(records),
     close: () => db.destroy(),
   };
 }

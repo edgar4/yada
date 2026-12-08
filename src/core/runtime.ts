@@ -6,7 +6,7 @@ import {
   type RunLimits,
 } from "./limits.js";
 import { Suspended, type ActionExecutor } from "./action.js";
-import type { AgentEvent, ModelCall, RunHooks } from "./hooks.js";
+import type { AgentEvent, ModelCall, RunHooks, RunRef } from "./hooks.js";
 import { abortable, Cancelled } from "./abort.js";
 import {
   contentText,
@@ -89,6 +89,7 @@ export type RunOptions = {
   output?: z.ZodType;
   nest?: (call: ToolCall, child: RunOptions) => Promise<ChildRun>;
   recall?: (callId: string) => Promise<readonly Turn[] | undefined>;
+  parent?: Readonly<{ run: RunRef; callId: string }>;
 };
 type Loop = {
   options: RunOptions;
@@ -674,6 +675,7 @@ async function executeCall(loop: Loop, call: ToolCall): Promise<ToolOutcome> {
   const share = loop.state.budgets?.[call.id] ?? remainingCost(loop);
   const toolRun: ToolRun = {
     callId: call.id,
+    run: options,
     addUsage: (usage) => {
       addUsage(loop.state, usage);
     },
@@ -727,6 +729,7 @@ async function executeCall(loop: Loop, call: ToolCall): Promise<ToolOutcome> {
           state.budgets = { ...state.budgets, [call.id]: share };
         const child: ToolRun = {
           callId: call.id,
+          run: options,
           addUsage: (usage) => {
             if (nest && state.billed?.includes(call.id)) return;
             if (nest && state.background?.includes(call.id))

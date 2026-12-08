@@ -68,7 +68,7 @@ Set your provider credentials in `.env`, then run `npm start`. See the [starter 
 npm install @edgaralochi/yada
 ```
 
-Import the runtime from `@edgaralochi/yada`, the browser client from `@edgaralochi/yada/client` and the widget from `@edgaralochi/yada/widget` (or the prebuilt `@edgaralochi/yada/widget.js` script). Narrower entry points are `/providers`, `/storage`, `/mcp`, `/skills`, `/coding`, `/service`, `/langchain`, `/otel` and `/evals`; the root exports all of them.
+Import the runtime from `@edgaralochi/yada`, the browser client from `@edgaralochi/yada/client` and the widget from `@edgaralochi/yada/widget` (or the prebuilt `@edgaralochi/yada/widget.js` script). Narrower entry points are `/providers`, `/storage`, `/mcp`, `/skills`, `/coding`, `/service`, `/langchain`, `/otel`, `/evals` and `/trace`; the root exports all of them.
 
 The core and the Anthropic and OpenAI-compatible providers need nothing else. Install only what you use:
 
@@ -135,6 +135,7 @@ Set `YADA_LLM_PROVIDER`, `YADA_LLM_API_KEY` and optionally `YADA_LLM_MODEL`; see
 | Context, cost, backups and retention          | [Operations](docs/operations.md)                                      |
 | Packaging and Docker                          | [Deployment](docs/deployment.md)                                      |
 | Agent scenarios in CI and against live models | [Evals](docs/evals.md)                                                |
+| Recording full runs as traces                 | [Tracing](docs/tracing.md)                                            |
 | Breaking changes between versions             | [Upgrading](docs/upgrading.md)                                        |
 
 ## Develop from source
