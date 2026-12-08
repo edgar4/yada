@@ -96,7 +96,7 @@ Every step has `type`, a `seq` that starts at 1 and increases, the `runPath` of 
 
 | `type`        | Fields                                                                                                                                                                                                                                                                      |
 | ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `run_started` | `provider` (adapter name), `input` (the run's input), `resumed` (started from a checkpoint)                                                                                                                                                                                 |
+| `run_started` | `provider` (adapter name), `input` (the run's input), `resumed` (started from a checkpoint), and the run options `limits`, `maxRounds`, `maxToolCalls` and `summarize` (`keepTurns` only) when set                                                                          |
 | `round`       | `round`, as in the `round_started` event                                                                                                                                                                                                                                    |
 | `model`       | `purpose` (`"summary"` for summary calls), `request` (`system`, `keep`, `messages`, `tools`), `result` (the `ProviderResult`: `content`, `toolCalls`, `finishReason`, `usage`, `providerMetadata`), `durationMs`. `result` is missing when the call failed or was cancelled |
 | `tool`        | `call` (`id`, `name`, `args`), `content` (the text the model received, after `afterTool` and truncation, images as `[image: mime]`), `failed`, `cause`, `error` (`code`, `delivery`), `durationMs`                                                                          |
@@ -122,6 +122,67 @@ const stored = await readTrace(await storage.traces.read(identity, id));
 ```
 
 `readTrace` takes a file path or an array of lines. It checks every line against the version 1 schemas. It rejects other formats or versions, a `seq` that doesn't increase, and steps whose `keep` or tool names point to steps that aren't in the trace. Model steps come back with their full `messages` and full tool specs, without `keep`.
+
+## Replay a run
+
+`replayTrace(trace, options?)` runs a recorded run again with no model and no real tools. It uses the run's input, the history and system prompt from its first request, and its recorded limits, maxRounds, maxToolCalls and summarize settings. Model calls return the recorded responses in order, and tool calls return the recorded output. The result is `{ result, recorded, divergence }`.
+
+Before each model call, the request is compared with the recorded one: `system`, `messages` and `tools`. At the first difference, the run stops (`result` is `cancelled`) and `divergence` is a `TraceDivergence`:
+
+- `seq` is the recorded step that differs.
+- `path` names the field, such as `request.messages[3].content`.
+- `expected` holds the recorded value and `actual` the new one.
+- `message` says the same in one line.
+
+A tool call with no recorded result also diverges. So does a final result whose status, text or failure code differs from the recording.
+
+Pass what you changed to see whether it changes the agent's behaviour on a real run:
+
+```ts
+import { readTrace, replayTrace } from "@edgaralochi/yada/trace";
+
+const trace = await readTrace("traces/failed-run.jsonl");
+const { divergence } = await replayTrace(trace, {
+  system: buildSystemPrompt(),
+  tools: currentTools,
+  hooks: currentHooks,
+});
+if (divergence) console.log(divergence.message);
+```
+
+`tools` supplies the tool specs to offer. Their output still comes from the trace, so `execute` never runs. `limits` replaces the recorded limits, and `identity` defaults to `{ actorId: "replay", tenantId: "replay" }`. `runPath` replays one sub-agent run on its own, for example `["c3"]`. A whole run replays its sub-agents as recorded tool results instead of running them.
+
+The two pieces are exported separately too. `replayProvider(trace, { runPath?, fork?, onDivergence? })` is a provider built on `createFakeProvider`, and `replayTools(trace, { runPath?, tools?, strict?, onDivergence? })` returns the replaying tools. A tool's recorded output is matched by call ID, then by name and arguments. Failed calls are failed again, and sources are kept. Replay can't repeat everything:
+
+- It rejects runs resumed from a checkpoint.
+- It doesn't know the `output` schema, so a completed result has no `data`.
+- Hooks you don't pass again don't run.
+- Background sub-agents replay only their `agent` and `wait_agents` results. A run that got the `[sub-agents still running]` reminder diverges there.
+- A tool call that was waiting for approval has no recorded result.
+
+## Fork a run
+
+A fork replays the rounds before `at` from the recording and runs the rest with a live provider. A fix is tried on the exact situation that failed, without paying for the rounds before it:
+
+```ts
+const { result } = await replayTrace(trace, {
+  fork: { at: 4, provider: createProvider(providerConfigFromEnv(process.env)) },
+  system: fixedPrompt,
+});
+```
+
+`at` is a round number of the run, as in the `round` steps. Summary calls in round `at` or later go to the live provider too. The replayed rounds still check `messages` and `tools`. They don't check `system`, because the new prompt applies to the replayed requests as well. After the fork, a tool call that matches a recorded one by name and arguments gets the recorded output. Any other call gets a `not_recorded` tool error, unless you pass real tools.
+
+## Command line
+
+```sh
+yada trace replay traces/run.jsonl
+yada trace fork traces/run.jsonl --at 4 --system new-prompt.md --provider anthropic --out traces/fork.jsonl
+```
+
+`replay` prints whether the run still matches the recording, or the divergence. It exits 0 on a match, 1 on a divergence and 2 for invalid arguments. It uses the recorded system prompt and tool specs, so it shows whether the installed Yada version still produces the same requests. To check your own prompt and tool changes, use `replayTrace` in code.
+
+`fork` continues from round `--at` with the model from your `YADA_LLM_*` configuration, in the environment or `~/.yada/.env`, and prints the final answer. `--provider` sets `YADA_LLM_PROVIDER`, `--system` reads the new system prompt from a file, and `--out` records the forked run as a new trace. Tools return recorded output as described above. It exits 0 when the run completes and 1 otherwise.
 
 ## Custom sinks
 
