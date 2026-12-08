@@ -57,13 +57,20 @@ if (!selected.length) {
 const results = [];
 for (let n = 0; n < runs; n++)
   for (const scenario of selected) {
-    const provider =
+    const live =
       name === "fake"
-        ? createFakeProvider(scenario.fake)
+        ? undefined
         : createProvider(
             providerConfigFromEnv({ ...process.env, YADA_LLM_PROVIDER: name }),
           );
-    results.push(await runScenario(scenario, provider));
+    results.push(
+      await runScenario(
+        scenario,
+        live ?? createFakeProvider(scenario.fake),
+        undefined,
+        { ...(pricing && { pricing }), ...(live && { grader: live }) },
+      ),
+    );
   }
 const summary = summarize(results, pricing);
 console.table(
