@@ -15,6 +15,7 @@ import { outboxKey } from "./outbox.js";
 import { memoryKey } from "./memory.js";
 import { createRunStore } from "./runs.js";
 import { createOAuthStore } from "./oauth.js";
+import { eraseTraces } from "./traces.js";
 export function createRetention(records: ReturnType<typeof recordStore>) {
   const stateSchema = conversationStateSchema.pick({
     jobs: true,
@@ -112,6 +113,7 @@ export function createRetention(records: ReturnType<typeof recordStore>) {
       } finally {
         await retention.eraseActorMemory(identity);
         await createOAuthStore(records).eraseActor(identity);
+        await eraseTraces(records, identity);
       }
       return { remaining };
     },

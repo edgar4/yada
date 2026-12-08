@@ -1,0 +1,227 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`recordingHooks > records a run with two tool rounds and a failed tool 1`] = `
+[
+  {
+    "format": "yada-trace",
+    "model": "fake-1",
+    "provider": "fake",
+    "startedAt": "number",
+    "systemHash": "b79cac926e0b2e347e72cc91d5174037c9e17ae7733fd7bdb570f71b10cd7bfc",
+    "tools": [
+      {
+        "description": "Look up a record",
+        "name": "lookup",
+        "parameters": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "additionalProperties": false,
+          "properties": {
+            "email": {
+              "type": "string",
+            },
+            "id": {
+              "type": "string",
+            },
+          },
+          "required": [
+            "id",
+          ],
+          "type": "object",
+        },
+      },
+    ],
+    "traceId": "string",
+    "version": 1,
+    "yadaVersion": "string",
+  },
+  {
+    "input": "Find a",
+    "provider": "fake",
+    "resumed": false,
+    "runPath": [],
+    "seq": 1,
+    "type": "run_started",
+  },
+  {
+    "round": 1,
+    "runPath": [],
+    "seq": 2,
+    "type": "round",
+  },
+  {
+    "request": {
+      "messages": [
+        {
+          "content": "Find a",
+          "role": "user",
+        },
+      ],
+      "system": "Help",
+      "tools": [
+        "lookup",
+      ],
+    },
+    "result": {
+      "content": "",
+      "finishReason": "tool_calls",
+      "toolCalls": [
+        {
+          "args": {
+            "email": "ann@example.com",
+            "id": "a",
+          },
+          "id": "c1",
+          "name": "lookup",
+        },
+      ],
+      "usage": {
+        "inputTokens": 5,
+        "outputTokens": 2,
+      },
+    },
+    "runPath": [],
+    "seq": 3,
+    "type": "model",
+  },
+  {
+    "call": {
+      "args": {
+        "email": "ann@example.com",
+        "id": "a",
+      },
+      "id": "c1",
+      "name": "lookup",
+    },
+    "content": "{"id":"a","email":"ann@example.com","found":true}",
+    "failed": false,
+    "runPath": [],
+    "seq": 4,
+    "type": "tool",
+  },
+  {
+    "round": 2,
+    "runPath": [],
+    "seq": 5,
+    "type": "round",
+  },
+  {
+    "request": {
+      "keep": 1,
+      "messages": [
+        {
+          "content": "",
+          "role": "assistant",
+          "toolCalls": [
+            {
+              "args": {
+                "email": "ann@example.com",
+                "id": "a",
+              },
+              "id": "c1",
+              "name": "lookup",
+            },
+          ],
+        },
+        {
+          "content": "{"id":"a","email":"ann@example.com","found":true}",
+          "name": "lookup",
+          "role": "tool",
+          "toolCallId": "c1",
+        },
+      ],
+      "system": "Help",
+      "tools": [
+        "lookup",
+      ],
+    },
+    "result": {
+      "content": "",
+      "finishReason": "tool_calls",
+      "toolCalls": [
+        {
+          "args": {
+            "id": "bad",
+          },
+          "id": "c2",
+          "name": "lookup",
+        },
+      ],
+    },
+    "runPath": [],
+    "seq": 6,
+    "type": "model",
+  },
+  {
+    "call": {
+      "args": {
+        "id": "bad",
+      },
+      "id": "c2",
+      "name": "lookup",
+    },
+    "cause": "Error: no record",
+    "content": "{"error":"tool_failed","message":"The tool failed"}",
+    "error": {
+      "code": "request_failed",
+      "delivery": "received",
+    },
+    "failed": true,
+    "runPath": [],
+    "seq": 7,
+    "type": "tool",
+  },
+  {
+    "round": 3,
+    "runPath": [],
+    "seq": 8,
+    "type": "round",
+  },
+  {
+    "request": {
+      "keep": 3,
+      "messages": [
+        {
+          "content": "",
+          "role": "assistant",
+          "toolCalls": [
+            {
+              "args": {
+                "id": "bad",
+              },
+              "id": "c2",
+              "name": "lookup",
+            },
+          ],
+        },
+        {
+          "content": "{"error":"tool_failed","message":"The tool failed"}",
+          "name": "lookup",
+          "role": "tool",
+          "toolCallId": "c2",
+        },
+      ],
+      "system": "Help",
+      "tools": [
+        "lookup",
+      ],
+    },
+    "result": {
+      "content": "Record a found",
+      "finishReason": "stop",
+      "toolCalls": [],
+    },
+    "runPath": [],
+    "seq": 9,
+    "type": "model",
+  },
+  {
+    "result": {
+      "status": "completed",
+      "text": "Record a found",
+    },
+    "runPath": [],
+    "seq": 10,
+    "type": "finished",
+  },
+]
+`;

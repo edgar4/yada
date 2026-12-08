@@ -103,6 +103,10 @@
       "types": "./dist/entries/evals.d.ts",
       "import": "./dist/entries/evals.js"
     },
+    "./trace": {
+      "types": "./dist/entries/trace.d.ts",
+      "import": "./dist/entries/trace.js"
+    },
     "./otel": {
       "types": "./dist/entries/otel.d.ts",
       "import": "./dist/entries/otel.js"
