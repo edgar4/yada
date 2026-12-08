@@ -44,7 +44,10 @@ yada -p "explain src/index.ts"            # print one answer and exit
 yada -p "fix the lint errors" --mode auto  # unattended, for scripts and CI
 yada --mode plan "add rate limiting"       # plan first, then run the plan
 yada --computer browser                    # let the agent use a browser screen
+yada trace replay run.jsonl                # replay a recorded run, see tracing
 ```
+
+`yada trace` replays and forks [recorded runs](tracing.md#command-line).
 
 In a session:
 

@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import { z } from "zod";
 import { runResultSchema, turnSchema } from "../core/checkpoint.js";
 import { contentSchema } from "../core/content.js";
+import { limitsSchema } from "../core/limits.js";
 import type { ToolSpec, Turn } from "../core/contracts.js";
 
 const call = z.object({ id: z.string(), name: z.string(), args: z.unknown() });
@@ -16,23 +17,29 @@ const toolSpecSchema = z
     ...spec,
     ...(native ? { native } : {}),
   }));
-const resultSchema = z.object({
-  content: z.string(),
-  toolCalls: z.array(call),
-  finishReason: z.enum(["stop", "tool_calls", "length", "refusal", "other"]),
-  usage: z
-    .object({
-      inputTokens: z.number(),
-      outputTokens: z.number(),
-      cacheReadTokens: z.number().optional(),
-      cacheWriteTokens: z.number().optional(),
-      serverToolCalls: z.number().optional(),
-    })
-    .optional(),
-  providerMetadata: z
-    .object({ provider: z.string(), data: z.record(z.string(), z.unknown()) })
-    .optional(),
-});
+const resultSchema = z
+  .object({
+    content: z.string(),
+    toolCalls: z.array(call),
+    finishReason: z.enum(["stop", "tool_calls", "length", "refusal", "other"]),
+    usage: z
+      .object({
+        inputTokens: z.number(),
+        outputTokens: z.number(),
+        cacheReadTokens: z.number().optional(),
+        cacheWriteTokens: z.number().optional(),
+        serverToolCalls: z.number().optional(),
+      })
+      .optional(),
+    providerMetadata: z
+      .object({ provider: z.string(), data: z.record(z.string(), z.unknown()) })
+      .optional(),
+  })
+  .transform(({ usage, providerMetadata, ...result }) => ({
+    ...result,
+    ...(usage ? { usage } : {}),
+    ...(providerMetadata ? { providerMetadata } : {}),
+  }));
 export const traceHeaderSchema = z.object({
   format: z.literal("yada-trace"),
   version: z.literal(1),
@@ -56,6 +63,12 @@ export const traceStepSchema = z.discriminatedUnion("type", [
     provider: z.string(),
     input: contentSchema,
     resumed: z.boolean(),
+    limits: limitsSchema.optional(),
+    maxRounds: z.number().int().positive().optional(),
+    maxToolCalls: z.number().int().positive().optional(),
+    summarize: z
+      .object({ keepTurns: z.number().int().positive().optional() })
+      .optional(),
   }),
   z.object({
     ...step,

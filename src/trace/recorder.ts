@@ -135,6 +135,16 @@ export function recordingHooks(
       provider: run.provider.name,
       input: run.input,
       resumed: run.checkpoint !== undefined,
+      ...(run.limits ? { limits: run.limits } : {}),
+      ...(run.maxRounds ? { maxRounds: run.maxRounds } : {}),
+      ...(run.maxToolCalls ? { maxToolCalls: run.maxToolCalls } : {}),
+      ...(run.summarize
+        ? {
+            summarize: run.summarize.keepTurns
+              ? { keepTurns: run.summarize.keepTurns }
+              : {},
+          }
+        : {}),
     });
     return state;
   };
