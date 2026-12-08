@@ -47,6 +47,8 @@ export const traceHeaderSchema = z.object({
   yadaVersion: z.string(),
   provider: z.string(),
   model: z.string().optional(),
+  runId: z.string().optional(),
+  conversationId: z.string().optional(),
   systemHash: z.string(),
   tools: z.array(toolSpecSchema),
   startedAt: z.number(),

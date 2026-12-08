@@ -48,7 +48,7 @@ export type AgentProfile = Readonly<{
   system: string;
   limits?: ProfileSetting<RunLimits>;
   quota?: ProfileSetting<QuotaOptions>;
-  hooks?: RunHooks;
+  hooks?: ProfileSetting<RunHooks>;
   historyChars?: number;
   historyToolChars?: number;
   approvalTtlMs?: number;
@@ -493,12 +493,13 @@ export function createWorker(options: {
             profile.historyChars ?? 128_000,
             profile.historyToolChars,
           );
+      const hooks = await resolveSetting(profile.hooks, context);
       const result = await runDurable({
         ...profile,
         tools,
         provider: bus ? adapter : completeOnly(adapter),
         limits: limits ?? {},
-        hooks: composeHooks(...(profile.hooks ? [profile.hooks] : []), {
+        hooks: composeHooks(...(hooks ? [hooks] : []), {
           onEvent: (event) => {
             recording = recording.then(() => record(event)).catch(() => {});
             return undefined;
