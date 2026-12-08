@@ -1,4 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
+import { z } from "zod";
 import type {
   Identity,
   ProviderAdapter,
@@ -193,6 +194,18 @@ export function replayTools(
 }
 
 type RunStarted = Extract<ResolvedStep, { type: "run_started" }>;
+const recordedSystem = (
+  first: ResolvedModelStep | undefined,
+  output: z.ZodType | undefined,
+) => {
+  const system = first?.request.system ?? "";
+  const suffix =
+    output &&
+    `\n\nAnswer with only JSON matching this JSON Schema:\n${JSON.stringify(z.toJSONSchema(output))}`;
+  return suffix && system.endsWith(suffix)
+    ? system.slice(0, -suffix.length)
+    : system;
+};
 export const recordedHistory = (
   started: RunStarted,
   first: ResolvedModelStep | undefined,
@@ -254,6 +267,7 @@ export async function replayTrace(
     limits?: RunLimits;
     identity?: Identity;
     signal?: AbortSignal;
+    output?: z.ZodType;
   }> = {},
 ): Promise<ReplayResult> {
   const steps = stepsOf(trace, options.runPath);
@@ -269,7 +283,11 @@ export async function replayTrace(
     end?.type === "finished" || end?.type === "suspended"
       ? end.result
       : undefined;
+  const suspended =
+    recorded?.status === "awaiting_approval" ||
+    recorded?.status === "reconciling";
   const interrupted =
+    suspended ||
     recorded?.status === "cancelled" ||
     (recorded?.status === "failed" && recorded.code === "timeout");
   const models = modelSteps(steps);
@@ -285,8 +303,21 @@ export async function replayTrace(
   const controller = new AbortController();
   let divergence: TraceDivergence | undefined;
   let ended = false as boolean;
+  const answered = new Set(
+    steps.flatMap((step) => (step.type === "tool" ? [step.call.id] : [])),
+  );
+  const waiting = new Set(
+    ([...models].reverse().find((step) => step.result)?.result?.toolCalls ?? [])
+      .filter((call) => !answered.has(call.id))
+      .map((call) => `tool call ${call.id}`),
+  );
   const onDivergence = (found: TraceDivergence) => {
-    if (interrupted && found.seq === undefined) ended = true;
+    if (
+      suspended
+        ? waiting.has(found.path)
+        : interrupted && found.seq === undefined
+    )
+      ended = true;
     else divergence ??= found;
     controller.abort(found);
   };
@@ -304,12 +335,13 @@ export async function replayTrace(
     identity: options.identity ?? { actorId: "replay", tenantId: "replay" },
     input: started.input,
     history: recordedHistory(started, first),
-    system: options.system ?? first?.request.system ?? "",
+    system: options.system ?? recordedSystem(first, options.output),
     signal: options.signal
       ? AbortSignal.any([options.signal, controller.signal])
       : controller.signal,
     ...recordedSettings(started, steps, options.limits),
     ...(options.hooks ? { hooks: options.hooks } : {}),
+    ...(options.output ? { output: options.output } : {}),
   });
   if (!divergence && !ended && !options.fork && recorded) {
     const found = firstDiff(outcome(recorded), outcome(result), "result");
@@ -322,7 +354,7 @@ export async function replayTrace(
       );
   }
   return {
-    result,
+    result: ended && suspended ? recorded : result,
     ...(recorded ? { recorded } : {}),
     ...(divergence ? { divergence } : {}),
   };
