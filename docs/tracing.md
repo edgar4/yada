@@ -129,12 +129,12 @@ const stored = await readTrace(await storage.traces.read(identity, id));
 
 Before each model call, the request is compared with the recorded one: `system`, `messages` and `tools`. At the first difference, the run stops (`result` is `cancelled`) and `divergence` is a `TraceDivergence`:
 
-- `seq` is the recorded step that differs.
+- `seq` is the recorded step that differs. It is missing when the new run made a model or tool call that the trace has no record of.
 - `path` names the field, such as `request.messages[3].content`.
 - `expected` holds the recorded value and `actual` the new one.
 - `message` says the same in one line.
 
-A tool call with no recorded result also diverges. So does a final result whose status, text or failure code differs from the recording.
+A tool call with no recorded result also diverges. So does a final result whose status, text or failure code differs from the recording. A recording that was cancelled or timed out replays up to the point where it stopped, then returns `cancelled` without a divergence. A recorded model call that failed for any other reason fails again. Replay raises `maxToolOutput` to the length of the longest recorded tool output, so output that was truncated once isn't truncated again. Summary calls made before the first round are skipped, because the recorded history is already summarized.
 
 Pass what you changed to see whether it changes the agent's behaviour on a real run:
 
@@ -156,7 +156,9 @@ The two pieces are exported separately too. `replayProvider(trace, { runPath?, f
 
 - It rejects runs resumed from a checkpoint.
 - It doesn't know the `output` schema, so a completed result has no `data`.
-- Hooks you don't pass again don't run.
+- Hooks you don't pass again don't run. An `afterTool` hook you pass runs on recorded output that already went through the original hooks.
+- Steering messages aren't replayed, so a run that was steered diverges where the message arrived.
+- `output` validation retries aren't replayed, so a run that retried diverges at the retry.
 - Background sub-agents replay only their `agent` and `wait_agents` results. A run that got the `[sub-agents still running]` reminder diverges there.
 - A tool call that was waiting for approval has no recorded result.
 
@@ -171,7 +173,7 @@ const { result } = await replayTrace(trace, {
 });
 ```
 
-`at` is a round number of the run, as in the `round` steps. Summary calls in round `at` or later go to the live provider too. The replayed rounds still check `messages` and `tools`. They don't check `system`, because the new prompt applies to the replayed requests as well. After the fork, a tool call that matches a recorded one by name and arguments gets the recorded output. Any other call gets a `not_recorded` tool error, unless you pass real tools.
+`at` is a round number of the run, as in the `round` steps. Summary calls in round `at` or later go to the live provider too. Until the fork goes live, the provider reports the replay's capabilities, and after that the live provider's. The replayed rounds still check `messages` and `tools`. They don't check `system`, because the new prompt applies to the replayed requests as well. After the fork, a tool call that matches a recorded one by name and arguments gets the recorded output. Any other call gets a `not_recorded` tool error, unless you pass real tools.
 
 ## Command line
 

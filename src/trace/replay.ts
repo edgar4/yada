@@ -22,11 +22,11 @@ export class TraceDivergence extends Error {
     readonly actual: unknown,
   ) {
     const show = (value: unknown) => {
-      const text = JSON.stringify(value) ?? "undefined";
+      const text = value === undefined ? "undefined" : JSON.stringify(value);
       return text.length > 200 ? `${text.slice(0, 200)}…` : text;
     };
     super(
-      `Diverged at ${seq === undefined ? "the end of the trace" : `step ${String(seq)}`}: ${path} was ${show(expected)}, now ${show(actual)}`,
+      `Diverged${seq === undefined ? "" : ` at step ${String(seq)}`}: ${path} was ${show(expected)}, now ${show(actual)}`,
     );
   }
 }
@@ -127,7 +127,9 @@ export function replayProvider(
     ? {
         ...provider,
         name: fork.provider.name,
-        capabilities: fork.provider.capabilities,
+        get capabilities() {
+          return live ? fork.provider.capabilities : provider.capabilities;
+        },
       }
     : provider;
 }
@@ -223,20 +225,49 @@ export async function replayTrace(
     throw new Error("The trace has no run at that path");
   if (started.resumed)
     throw new Error("A run resumed from a checkpoint can't be replayed");
+  const end = [...steps]
+    .reverse()
+    .find((step) => step.type === "finished" || step.type === "suspended");
+  const recorded =
+    end?.type === "finished" || end?.type === "suspended"
+      ? end.result
+      : undefined;
+  const interrupted =
+    recorded?.status === "cancelled" ||
+    (recorded?.status === "failed" && recorded.code === "timeout");
+  const models = modelSteps(steps);
+  const firstIndex = models.findIndex((step) => !step.purpose);
+  const first = models[firstIndex];
+  const skipped = new Set(
+    models
+      .filter(
+        (step, index) => index < firstIndex || (interrupted && !step.result),
+      )
+      .map((step) => step.seq),
+  );
   const controller = new AbortController();
   let divergence: TraceDivergence | undefined;
+  let ended = false as boolean;
   const onDivergence = (found: TraceDivergence) => {
-    divergence ??= found;
+    if (interrupted && found.seq === undefined) ended = true;
+    else divergence ??= found;
     controller.abort(found);
   };
-  const first = modelSteps(steps).find((step) => !step.purpose);
   const messages = first?.request.messages ?? [];
   const input: Turn = { role: "user", content: started.input };
-  const limits = options.limits ?? started.limits;
-  const provider = replayProvider(trace, {
-    ...options,
-    onDivergence,
-  });
+  const base = options.limits ?? started.limits ?? {};
+  const longest = Math.max(
+    0,
+    ...steps.map((step) => (step.type === "tool" ? step.content.length : 0)),
+  );
+  const limits = {
+    ...base,
+    maxToolOutput: Math.max(base.maxToolOutput ?? 32_000, longest),
+  };
+  const provider = replayProvider(
+    { ...trace, steps: trace.steps.filter((step) => !skipped.has(step.seq)) },
+    { ...options, onDivergence },
+  );
   const result = await run({
     provider,
     tools: replayTools(trace, {
@@ -253,7 +284,7 @@ export async function replayTrace(
     signal: options.signal
       ? AbortSignal.any([options.signal, controller.signal])
       : controller.signal,
-    ...(limits ? { limits } : {}),
+    limits,
     ...(started.maxRounds ? { maxRounds: started.maxRounds } : {}),
     ...(started.maxToolCalls ? { maxToolCalls: started.maxToolCalls } : {}),
     ...(started.summarize
@@ -265,14 +296,7 @@ export async function replayTrace(
       : {}),
     ...(options.hooks ? { hooks: options.hooks } : {}),
   });
-  const end = [...steps]
-    .reverse()
-    .find((step) => step.type === "finished" || step.type === "suspended");
-  const recorded =
-    end?.type === "finished" || end?.type === "suspended"
-      ? end.result
-      : undefined;
-  if (!divergence && !options.fork && recorded) {
+  if (!divergence && !ended && !options.fork && recorded) {
     const found = firstDiff(outcome(recorded), outcome(result), "result");
     if (found)
       divergence = new TraceDivergence(

@@ -131,7 +131,7 @@ describe("replayTrace", () => {
           ...lookup.spec,
           input: z.object({ id: z.string() }),
           description: "Find a record",
-          authorize: lookup.authorize,
+          authorize: () => Promise.resolve(true),
           execute: () => Promise.resolve(""),
         }),
         helper(recordingHooks({ write: () => undefined })),
@@ -181,6 +181,74 @@ describe("replayTrace", () => {
       ),
     };
     await expect(replayTrace(resumed)).rejects.toThrow("resumed");
+  });
+});
+
+async function traceOf(options: Partial<Parameters<typeof run>[0]>) {
+  const entries: TraceEntry[] = [];
+  await run({
+    provider: createFakeProvider(() => say("done")),
+    tools: [lookup],
+    identity,
+    input: "Go",
+    system: "Help",
+    signal: AbortSignal.timeout(5000),
+    ...options,
+    hooks: recordingHooks({ write: (entry) => void entries.push(entry) }),
+  });
+  return readTrace(entries.map((entry) => JSON.stringify(entry)));
+}
+
+describe("faithful replays", () => {
+  it("replays truncated tool output", async () => {
+    const trace = await traceOf({
+      provider: createFakeProvider((_request, n) =>
+        n === 1 ? call("lookup", { id: "a".repeat(300) }, "c1") : say("ok"),
+      ),
+      limits: { maxToolOutput: 100 },
+    });
+    expect(JSON.stringify(trace.steps)).toContain("[truncated");
+    expect((await replayTrace(trace)).divergence).toBeUndefined();
+  });
+
+  it("replays a run that summarized before its first round", async () => {
+    const trace = await traceOf({
+      provider: createFakeProvider((request) =>
+        request.tools.length ? say("ok") : say("summary"),
+      ),
+      history: Array.from({ length: 6 }, (_, n) => ({
+        role: "user" as const,
+        content: `${String(n)} ${"x".repeat(400)}`,
+      })),
+      summarize: {},
+      limits: { maxContextChars: 1500 },
+    });
+    expect(
+      trace.steps.some((step) => step.type === "model" && step.purpose),
+    ).toBe(true);
+    const replay = await replayTrace(trace);
+    expect(replay.divergence).toBeUndefined();
+    expect(replay.result).toEqual({ status: "completed", text: "ok" });
+  });
+
+  it("replays a cancelled run up to where it stopped", async () => {
+    const controller = new AbortController();
+    const trace = await traceOf({
+      provider: createFakeProvider((request, n) => {
+        if (n === 1) return call("lookup", { id: "a" }, "c1");
+        controller.abort();
+        return new Promise<ProviderResult>((_resolve, reject) => {
+          request.signal.addEventListener("abort", () => {
+            reject(new Error("aborted"));
+          });
+        });
+      }),
+      signal: controller.signal,
+    });
+    const replay = await replayTrace(trace);
+    expect(replay.recorded).toEqual({ status: "cancelled" });
+    expect(replay.divergence).toBeUndefined();
+    expect(replay.result).toEqual({ status: "cancelled" });
   });
 });
 
