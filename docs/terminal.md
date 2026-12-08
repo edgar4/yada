@@ -50,6 +50,8 @@ yada trace replay run.jsonl                # replay a recorded run
 yada eval from-trace run.jsonl --name "x"  # turn a recorded run into an eval
 ```
 
+A failed run prints its failure code and, when there is one, the provider's error message, such as `The run failed: dependency_failed (This model is currently experiencing high demand…).`
+
 `yada trace` shows, replays and forks [recorded runs](tracing.md#command-line). `yada eval from-trace` writes an [eval scenario](evals.md#scenarios-from-traces) from one.
 
 In a session:

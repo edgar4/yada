@@ -436,6 +436,13 @@ describe("errors", () => {
     expect(calls).toHaveLength(2);
   }, 15000);
 
+  it("fails fast on an unknown model", async () => {
+    const calls = stubFetch(() => new Response(null, { status: 404 }));
+    const stream = gemini({ maxRetries: 2 }).stream?.(request());
+    await expect(stream?.next()).rejects.toMatchObject({ status: 404 });
+    expect(calls).toHaveLength(1);
+  });
+
   it("does not retry with maxRetries 0", async () => {
     const calls = stubFetch(() =>
       json({ error: { code: 503, status: "UNAVAILABLE", message: "x" } }, 503),

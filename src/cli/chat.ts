@@ -1,6 +1,7 @@
 import { createInterface } from "node:readline";
 import { styleText } from "node:util";
 import type { Approval, CodingAgent } from "../coding/agent.js";
+import type { RunResult } from "../core/contracts.js";
 import type { AgentEvent } from "../core/hooks.js";
 import {
   callSummary,
@@ -31,9 +32,11 @@ export function colorDiff(preview: string) {
 
 export function printer(markdown = false) {
   let streamed = false;
+  let cause: string | undefined;
   const stream = markdownStream();
   const onEvent = (event: AgentEvent) => {
-    if (event.type === "text_delta") {
+    if (event.type === "run_finished") cause = event.cause;
+    else if (event.type === "text_delta") {
       streamed = true;
       write(markdown ? stream.push(event.delta) : event.delta);
     } else if (event.type === "model_finished") write(stream.end());
@@ -53,6 +56,7 @@ export function printer(markdown = false) {
     onEvent,
     reset() {
       streamed = false;
+      cause = undefined;
       stream.end();
     },
     final(text: string) {
@@ -62,6 +66,9 @@ export function printer(markdown = false) {
     },
     get streamed() {
       return streamed;
+    },
+    failure(result: RunResult) {
+      return failureText("code" in result ? result.code : result.status, cause);
     },
   };
 }
@@ -80,7 +87,7 @@ export async function printOnce(
     out.final(result.text);
     return 0;
   }
-  console.error(failureText("code" in result ? result.code : result.status));
+  console.error(out.failure(result));
   return 1;
 }
 
@@ -229,12 +236,7 @@ export async function chat(
         );
       }
       if (result.status !== "completed")
-        write(
-          styleText(
-            "red",
-            `\n${failureText("code" in result ? result.code : result.status)}\n`,
-          ),
-        );
+        write(styleText("red", `\n${out.failure(result)}\n`));
     } catch (error) {
       write(
         styleText(

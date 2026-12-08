@@ -55,6 +55,11 @@ export function resultSummary(content: string, failed: boolean) {
     : (lines[0] ?? "").slice(0, 120);
 }
 
-export function failureText(code: string) {
-  return code === "cancelled" ? "Stopped." : `The run failed: ${code}.`;
+export function failureText(code: string, cause?: string) {
+  if (code === "cancelled") return "Stopped.";
+  const detail =
+    cause &&
+    ([...cause.matchAll(/\\*"message\\*":\s*\\*"([^"\\]+)/g)].at(-1)?.[1] ??
+      cause);
+  return `The run failed: ${code}${detail ? ` (${detail})` : ""}.`;
 }
