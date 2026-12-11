@@ -75,7 +75,7 @@ npm run evals -- --provider anthropic
 npm run evals -- --provider openai --scenario "skill read"
 ```
 
-`--provider` is required: `fake`, `anthropic`, `openai`, `gemini`, `deepseek` or `local`. Credentials and model come from the `YADA_LLM_*` variables described in [provider configuration](configuration.md) (a `.env` file is loaded if present); `YADA_LLM_PROVIDER` is set from the flag. The script prints a pass/fail table with input and output tokens per scenario and exits non-zero on any failure or when `--scenario` matches nothing. Live mode refuses to run when `CI` is set, unless you pass `--allow-ci`, and is never invoked by the test suite.
+`--provider` is required: `fake`, `anthropic`, `openai`, `gemini`, `deepseek`, `ollama`, `llamacpp` or `openai-compatible`. Credentials and model come from the `YADA_LLM_*` variables described in [provider configuration](configuration.md) (a `.env` file is loaded if present); `YADA_LLM_PROVIDER` is set from the flag. The script prints a pass/fail table with input and output tokens per scenario and exits non-zero on any failure or when `--scenario` matches nothing. Live mode refuses to run when `CI` is set, unless you pass `--allow-ci`, and is never invoked by the test suite.
 
 Options:
 

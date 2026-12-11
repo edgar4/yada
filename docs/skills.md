@@ -51,19 +51,19 @@ Copy a standard skill folder unchanged from another product, including its refer
 
 The shared format is used by [Codex](https://learn.chatgpt.com/docs/build-skills), [Claude](https://platform.claude.com/docs/en/agents-and-tools/agent-skills/overview) and [Cursor](https://cursor.com/help/customization/skills). Compatibility covers the standard instructions and text resources, not every feature of those products:
 
-| Content                                                                       | Yada behavior                                                                                              |
-| ----------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
-| YAML `name`, `description`, Markdown instructions                             | Validated and loaded without conversion.                                                                   |
-| `license`, `metadata`, `compatibility`                                        | Accepted; compatibility requirements are shown to the model.                                               |
-| Referenced text files                                                         | Read on demand through `yada_read_skill`, using paths relative to the skill folder.                        |
-| Scripts                                                                       | Source can be read. Execution only through a host-supplied runner (see below). Nothing runs automatically. |
-| Binary assets                                                                 | Remain in the folder; not exposed by the text-reading tool. Supply an asset tool if needed.                |
-| `allowed-tools` (space/comma-separated string or YAML list)                   | Parsed into `skill.allowedTools`; never enforced. Feed it to `applyToolPolicy` yourself if wanted.         |
-| Hooks, model overrides, invocation flags, other vendor fields                 | Not enforced; returned as startup warnings. Yada's host permissions and approvals remain authoritative.    |
-| `agents/openai.yaml` (Codex/ChatGPT: `interface`, `policy`, `dependencies`)   | Loads without error and is readable as a text resource; its settings are not installed or applied.         |
-| Missing `name` (Claude allows it)                                             | Defaults to the folder name. `description` is still required.                                              |
-| Tool names such as `Bash` or `Read`                                           | Not automatically mapped to Yada tools. Supply appropriate tools or adapt the instructions.                |
-| Cursor rules, `CLAUDE.md`, `AGENTS.md`, Markdown without required frontmatter | Not skill formats supported by this loader.                                                                |
+| Content                                                                       | Yada behavior                                                                                                                                        |
+| ----------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| YAML `name`, `description`, Markdown instructions                             | Validated and loaded without conversion.                                                                                                             |
+| `license`, `metadata`, `compatibility`                                        | Accepted; compatibility requirements are shown to the model.                                                                                         |
+| Referenced text files                                                         | Read on demand through `yada_read_skill`, using paths relative to the skill folder.                                                                  |
+| Scripts                                                                       | Source can be read. Execution only through a host-supplied runner (see below). Nothing runs automatically.                                           |
+| Binary assets                                                                 | Remain in the folder; not exposed by the text-reading tool. Supply an asset tool if needed.                                                          |
+| `allowed-tools` (space/comma-separated string or YAML list)                   | Parsed into `skill.allowedTools` (a pattern such as `Bash(git:*)` stays one token); never enforced. Feed it to `applyToolPolicy` yourself if wanted. |
+| Hooks, model overrides, invocation flags, other vendor fields                 | Not enforced; returned as startup warnings. Yada's host permissions and approvals remain authoritative.                                              |
+| `agents/openai.yaml` (Codex/ChatGPT: `interface`, `policy`, `dependencies`)   | Loads without error and is readable as a text resource; its settings are not installed or applied.                                                   |
+| Missing `name` (Claude allows it)                                             | Defaults to the folder name. `description` is still required.                                                                                        |
+| Tool names such as `Bash` or `Read`                                           | Not automatically mapped to Yada tools. Supply appropriate tools or adapt the instructions.                                                          |
+| Cursor rules, `CLAUDE.md`, `AGENTS.md`, Markdown without required frontmatter | Not skill formats supported by this loader.                                                                                                          |
 
 `allowed-tools` is advisory input for the host. Yada's `applyToolPolicy` and approvals remain the only enforcement.
 
@@ -93,9 +93,11 @@ const worker = createWorker({
 
 Inspect `skills.warnings` when composing your host; the starter prints them at startup. Include both `skills.system` and `skills.tools`. The system text includes a content fingerprint that binds durable runs to the loaded snapshot. Keep the `yada_read_skill` tool name reserved.
 
+Pass `lenient: true` to `loadSkills` to load what is valid instead: a skill or directory that fails is skipped and reported in `skills.warnings` as `Skipped skill at <path>: <reason>`, a text file over 64 KiB is skipped without a warning, symlinks beside skill folders are ignored, and an identical duplicate skill is loaded once. `reload()` keeps the option.
+
 Load only skills reviewed by the host developer. Catalog descriptions are visible to every user of that profile; use separate profiles/catalogs for private tenant-specific skills. The authorization callback gates resource reads, not catalog visibility. Skill reads use existing tool-call, context and cancellation limits; skills cannot add permissions, bypass write approvals, or create new tools.
 
-The loader reads trusted local directories, not uploaded archives or remote repositories. It rejects symlinks within discovered roots, malformed metadata, invalid UTF-8 and oversized text. Limits are 50 skills, eight directory levels, 256 directory entries per skill (including hidden and non-text files), 64 KiB per text file, 2 MiB of text per skill and 8 MiB per catalog. Hidden files are excluded. Supported text extensions are `.md`, `.txt`, `.json`, `.yaml`, `.yml`, `.csv`, `.py`, `.sh`, `.js`, `.mjs`, `.ts`, `.html`, `.css` and `.svg`.
+The loader reads trusted local directories, not uploaded archives or remote repositories. By default it fails on the first problem: symlinks within discovered roots, malformed metadata, invalid UTF-8, duplicate names and oversized text. Limits are 50 skills, eight directory levels, 256 directory entries per skill (including hidden and non-text files), 64 KiB per text file, 2 MiB of text per skill and 8 MiB per catalog. Hidden files are excluded. Supported text extensions are `.md`, `.txt`, `.json`, `.yaml`, `.yml`, `.csv`, `.py`, `.sh`, `.js`, `.mjs`, `.ts`, `.html`, `.css` and `.svg`.
 
 ## Chunked reads
 

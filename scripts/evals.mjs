@@ -13,7 +13,7 @@ const index = process.argv.indexOf("--provider");
 const name = index === -1 ? undefined : process.argv[index + 1];
 if (!name || name.startsWith("--")) {
   console.error(
-    "Usage: npm run evals -- --provider <fake|anthropic|openai|gemini|deepseek|local> [--scenario <name>] [--runs <n>] [--pricing <inputMicrosPer1k,outputMicrosPer1k>] [--out <file>] [--baseline <file>] [--max-pass-drop <0-1>] [--max-cost-increase <ratio>] [--markdown <file>] [--allow-ci]",
+    "Usage: npm run evals -- --provider <fake|anthropic|openai|gemini|deepseek|ollama|llamacpp|openai-compatible> [--scenario <name>] [--runs <n>] [--pricing <inputMicrosPer1k,outputMicrosPer1k>] [--out <file>] [--baseline <file>] [--max-pass-drop <0-1>] [--max-cost-increase <ratio>] [--markdown <file>] [--allow-ci]",
   );
   process.exit(2);
 }

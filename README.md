@@ -68,7 +68,7 @@ Set your provider credentials in `.env`, then run `npm start`. See the [starter 
 npm install @edgaralochi/yada
 ```
 
-Import the runtime from `@edgaralochi/yada`, the browser client from `@edgaralochi/yada/client` and the widget from `@edgaralochi/yada/widget` (or the prebuilt `@edgaralochi/yada/widget.js` script). Narrower entry points are `/providers`, `/storage`, `/mcp`, `/skills`, `/coding`, `/service`, `/langchain`, `/otel`, `/evals` and `/trace`; the root exports all of them.
+Import the runtime from `@edgaralochi/yada`, the browser client from `@edgaralochi/yada/client` and the widget from `@edgaralochi/yada/widget` (or the prebuilt `@edgaralochi/yada/widget.js` script). Narrower entry points are `/providers`, `/storage`, `/mcp`, `/skills`, `/coding`, `/service`, `/langchain`, `/otel`, `/evals` and `/trace`. The root does not re-export `/langchain`, `/otel`, `/evals` or `/trace`.
 
 The core and the Anthropic and OpenAI-compatible providers need nothing else. Install only what you use:
 

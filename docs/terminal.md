@@ -37,6 +37,8 @@ Every provider Yada supports works, including Ollama and llama.cpp.
 ```sh
 yada                          # full-screen interface in the current directory
 yada "fix the failing test"   # start with a prompt
+yada --help                   # usage (-h)
+yada --version                # version (-v)
 yada -c                       # continue the latest session here
 yada --resume <id>            # resume a session by id
 yada --plain                  # line interface
@@ -65,7 +67,8 @@ In a session:
 | `/model <name>`    | Switch model                                                        |
 | `/agents`          | List the sub-agent roles                                            |
 | `/computer [kind]` | Start `browser` or `docker`, `off` to stop, or show the current one |
-| `/exit`            | Quit                                                                |
+| `/help`            | List the commands                                                   |
+| `/exit`, `/quit`   | Quit                                                                |
 
 Replies and plans are shown as formatted markdown: headings, emphasis, inline code, links, lists, quotes, tables and code blocks, with plans in a box. `-p` and piped output print the raw markdown.
 

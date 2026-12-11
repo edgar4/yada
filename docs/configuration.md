@@ -52,7 +52,7 @@ When switching providers, replace all three values: provider, its model ID, and 
 
 Gemini uses the official `@google/genai` SDK, an optional peer dependency: run `npm install @google/genai` before selecting `gemini`. `chatModelAdapter` (from `@edgaralochi/yada/langchain`) needs `@langchain/core`. The other providers use their native SDKs, which ship with Yada. Without the package, the first model call fails with an error naming it.
 
-Local and OpenAI-compatible providers do not accept images unless the config sets `vision: true`.
+Local and OpenAI-compatible providers do not accept images unless the config sets `vision: true` (`YADA_LLM_VISION=true`).
 
 For OpenAI:
 
@@ -98,19 +98,19 @@ All providers accept these optional settings. `baseUrl` must be an `http(s)` URL
 | `temperature` / `YADA_LLM_TEMPERATURE`      | provider default                    | Sampling temperature, 0 to 2.                                                                                                                                                                |
 | `maxRetries` / `YADA_LLM_MAX_RETRIES`       | 2                                   | Retries for transient errors (408, 429, 5xx, dropped connections), 0 to 10. Other errors, such as a 404 for an unknown model, fail at once.                                                  |
 | `baseUrl` / `YADA_LLM_BASE_URL`             | provider default                    | Override the API endpoint (proxy, gateway, region).                                                                                                                                          |
-| `headers` (code only)                       | none                                | Extra HTTP headers as a record of strings.                                                                                                                                                   |
+| `headers` / `YADA_LLM_HEADERS`              | none                                | Extra HTTP headers as a record of strings (JSON object in the env var).                                                                                                                      |
 
 ## Model settings
 
 Yada maps each setting to the provider's own parameter and ignores it where the provider has no equivalent. DeepSeek is the exception: it rejects `effort`, `thinkingDisplay`, `promptCache`, `serverTools` and `webSearch` with an error naming the env var.
 
-| Setting (code / env)                    | Values                               | Default                                            | Anthropic              | OpenAI             | Gemini                       | DeepSeek, local, compatible |
-| --------------------------------------- | ------------------------------------ | -------------------------------------------------- | ---------------------- | ------------------ | ---------------------------- | --------------------------- |
-| `temperature` / `YADA_LLM_TEMPERATURE`  | 0 to 2                               | provider default                                   | ignored                | `temperature`      | `temperature`                | `temperature`               |
-| `effort` / `YADA_LLM_EFFORT`            | `low` `medium` `high` `xhigh` `max`  | provider default (`none` for default OpenAI model) | `output_config.effort` | `reasoning.effort` | `thinkingLevel` (max `HIGH`) | ignored                     |
-| `thinkingDisplay` (code only)           | `summarized` `omitted`               | provider default                                   | `thinking.display`     | ignored            | ignored                      | ignored                     |
-| `promptCache` / `YADA_LLM_PROMPT_CACHE` | `5m` `1h` `off`                      | `5m`                                               | `cache_control` TTL    | automatic          | ignored                      | ignored                     |
-| `serverTools` / `YADA_LLM_SERVER_TOOLS` | `web_search` `code_execution` `none` | `web_search`                                       | hosted tools           | hosted tools       | hosted tools                 | ignored                     |
+| Setting (code / env)                            | Values                               | Default                                            | Anthropic              | OpenAI             | Gemini                       | DeepSeek, local, compatible |
+| ----------------------------------------------- | ------------------------------------ | -------------------------------------------------- | ---------------------- | ------------------ | ---------------------------- | --------------------------- |
+| `temperature` / `YADA_LLM_TEMPERATURE`          | 0 to 2                               | provider default                                   | ignored                | `temperature`      | `temperature`                | `temperature`               |
+| `effort` / `YADA_LLM_EFFORT`                    | `low` `medium` `high` `xhigh` `max`  | provider default (`none` for default OpenAI model) | `output_config.effort` | `reasoning.effort` | `thinkingLevel` (max `HIGH`) | ignored                     |
+| `thinkingDisplay` / `YADA_LLM_THINKING_DISPLAY` | `summarized` `omitted`               | provider default                                   | `thinking.display`     | ignored            | ignored                      | ignored                     |
+| `promptCache` / `YADA_LLM_PROMPT_CACHE`         | `5m` `1h` `off`                      | `5m`                                               | `cache_control` TTL    | automatic          | ignored                      | ignored                     |
+| `serverTools` / `YADA_LLM_SERVER_TOOLS`         | `web_search` `code_execution` `none` | `web_search`                                       | hosted tools           | hosted tools       | hosted tools                 | ignored                     |
 
 Hosted `openai` uses the Responses API with `store: false`; reasoning items are kept in provider metadata and replayed before their tool calls. Without `model` and `effort` it defaults to `gpt-6-luna` with `effort: "none"`. DeepSeek, local and compatible servers use Chat Completions; DeepSeek runs in [non-thinking tool-call mode](https://api-docs.deepseek.com/guides/tool_calls/).
 
@@ -135,9 +135,11 @@ createProvider({
 | `openai`    | `web_search`          | `code_interpreter`        |
 | `gemini`    | `googleSearch`        | `codeExecution`           |
 
-`webSearch.maxUses` bounds cost: Anthropic `max_uses`, OpenAI `max_tool_calls` (counts every built-in tool call). `webSearch.allowedDomains` limits results (Anthropic, OpenAI). Gemini ignores `webSearch`; when Gemini gets both function tools and server tools, the adapter sets `toolConfig.includeServerSideToolInvocations`, which the Gemini API requires.
+`webSearch.maxUses` (`YADA_LLM_WEB_SEARCH_MAX_USES`) bounds cost: Anthropic `max_uses`, OpenAI `max_tool_calls` (counts every built-in tool call). `webSearch.allowedDomains` (`YADA_LLM_WEB_SEARCH_DOMAINS`, comma-separated) limits results (Anthropic, OpenAI). Gemini ignores `webSearch`; when Gemini gets both function tools and server tools, the adapter sets `toolConfig.includeServerSideToolInvocations`, which the Gemini API requires.
 
 These tools run on the provider, are never exposed as Yada tools, and bypass policy, approvals and `maxToolCalls`. They appear in tracing as part of the model span. Final `content` stays plain text; cited sources are returned as `providerMetadata.data.sources` (`{ url, title }[]`, deduplicated by URL); `sourcesOf(turns)` collects them across a run, and the service adds them to `completed` events and conversation messages and the number of calls as `usage.serverToolCalls`. The raw server-tool blocks stay in provider metadata and are replayed on later rounds to the same provider. Anthropic `pause_turn` is continued automatically up to three times, then the result finishes with `other`.
+
+`pricingFromEnv(process.env)` (from `/providers`) returns a `limits.pricing` object, or `undefined` when none are set, from `YADA_LLM_PRICE_INPUT_PER_1K` and `YADA_LLM_PRICE_OUTPUT_PER_1K` (both required together) plus optional `YADA_LLM_PRICE_CACHE_READ_PER_1K` and `YADA_LLM_PRICE_CACHE_WRITE_PER_1K`. Values are non-negative micros per 1,000 tokens, the units of [`limits.pricing`](operations.md); anything else throws.
 
 Provider pricing for server tools is not included in Yada's cost limits. Search results are untrusted web content that reaches the model without Yada's tool policy; turn web search off for agents that must only use your own data.
 

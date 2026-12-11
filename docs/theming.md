@@ -75,25 +75,25 @@ yada-chat[data-state="awaiting-approval"]::part(composer) {
 
 All are optional and passed to `configure`, next to `client`, `conversationId` and `profileId`.
 
-| Option                  | Type                                             | Default     | What it does                                                                                                                    |
-| ----------------------- | ------------------------------------------------ | ----------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| `name`                  | `string`                                         | `"Yada"`    | The agent's name. Also the `name` attribute, which can change at any time. See [Naming](#naming).                               |
-| `subtitle`              | `string`                                         | none        | A line under the title.                                                                                                         |
-| `avatar`                | `{ image: url } \| { text: string } \| false`    | Yada's face | An image or text avatar, or `false` for none. It also appears in the empty state. It is decorative; the title carries the name. |
-| `header`                | `boolean`                                        | `true`      | `false` hides the header and moves the title to the root's accessible name.                                                     |
-| `fill`                  | `boolean`                                        | off         | Fill the container's height. Also the `fill` attribute. See [Layout](#layout).                                                  |
-| `colorScheme`           | `"light" \| "dark" \| "auto"`                    | `"light"`   | Built-in dark colors, or `auto` to follow `prefers-color-scheme`. Also the `color-scheme` attribute.                            |
-| `styles`                | `string \| CSSStyleSheet`                        | none        | CSS applied inside the shadow root after the defaults.                                                                          |
-| `unstyled`              | `boolean`                                        | `false`     | Drop the default styles. Only what accessibility needs stays: `hidden` and visually hidden text.                                |
-| `composer.autoGrow`     | `boolean`                                        | `true`      | Start at one line and grow the input with its text, up to `--yada-input-max-height`.                                            |
-| `composer.send`         | `"text" \| "icon"`                               | `"icon"`    | `icon` shows an icon, or the `send-icon` slot, and keeps the `send` label as the accessible name.                               |
-| `composer.enter`        | `"send" \| "newline"`                            | `"send"`    | `send`: Enter sends, Shift+Enter adds a line. `newline`: Enter adds a line, Ctrl/Cmd+Enter sends.                               |
-| `suggestions`           | `(string \| { label, text })[]`                  | none        | Starter prompts in the empty state. Clicking one sends it.                                                                      |
-| `labels`                | `Partial<WidgetLabels>`                          | English     | Reword or translate any string. `{name}` works in all of them.                                                                  |
-| `renderMessage`         | `(message, helpers) => Node \| string`           | none        | Render a message's content. See [Render hooks](#render-hooks).                                                                  |
-| `renderApproval`        | `(approval, actions, helpers) => Node`           | none        | Render the approval card's content.                                                                                             |
-| `renderActivity`        | `(activity, helpers) => Node \| string`          | none        | Show tool activity, which is otherwise only announced to screen readers.                                                        |
-| `formatApprovalPreview` | `(preview, approval, helpers) => Node \| string` | none        | Turn raw previews such as `firstName: Testy` into friendly text.                                                                |
+| Option                  | Type                                             | Default     | What it does                                                                                                                                                                                                                          |
+| ----------------------- | ------------------------------------------------ | ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `name`                  | `string`                                         | `"Yada"`    | The agent's name. Also the `name` attribute, which can change at any time. See [Naming](#naming).                                                                                                                                     |
+| `subtitle`              | `string`                                         | none        | A line under the title.                                                                                                                                                                                                               |
+| `avatar`                | `{ image: url } \| { text: string } \| false`    | Yada's face | An image or text avatar, or `false` for none. It also appears in the empty state. It is decorative; the title carries the name.                                                                                                       |
+| `header`                | `boolean`                                        | `true`      | `false` hides the header and moves the title to the root's accessible name.                                                                                                                                                           |
+| `fill`                  | `boolean`                                        | off         | Fill the container's height. Also the `fill` attribute. See [Layout](#layout).                                                                                                                                                        |
+| `colorScheme`           | `"light" \| "dark" \| "auto"`                    | `"light"`   | Built-in dark colors, or `auto` to follow `prefers-color-scheme`. Also the `color-scheme` attribute.                                                                                                                                  |
+| `styles`                | `string \| CSSStyleSheet`                        | none        | CSS applied inside the shadow root after the defaults.                                                                                                                                                                                |
+| `unstyled`              | `boolean`                                        | `false`     | Drop the default styles. Only what accessibility needs stays: `hidden` and visually hidden text.                                                                                                                                      |
+| `composer.autoGrow`     | `boolean`                                        | `true`      | Start at one line and grow the input with its text, up to `--yada-input-max-height`.                                                                                                                                                  |
+| `composer.send`         | `"text" \| "icon"`                               | `"icon"`    | `icon` shows an icon, or the `send-icon` slot, and keeps the `send` label as the accessible name.                                                                                                                                     |
+| `composer.enter`        | `"send" \| "newline"`                            | `"send"`    | `send`: Enter sends, Shift+Enter adds a line. `newline`: Enter adds a line, Ctrl/Cmd+Enter sends.                                                                                                                                     |
+| `suggestions`           | `(string \| { label, text })[]`                  | none        | Starter prompts in the empty state. Clicking one sends it.                                                                                                                                                                            |
+| `labels`                | `Partial<WidgetLabels>`                          | English     | Reword or translate any string. `{name}` works in all of them.                                                                                                                                                                        |
+| `renderMessage`         | `(message, helpers) => Node \| string`           | none        | Render a message's content. See [Render hooks](#render-hooks).                                                                                                                                                                        |
+| `renderApproval`        | `(approval, actions, helpers) => Node \| string` | none        | Render the approval card's content. `actions` has `approve({ remember? })`, `decline()`, `disabled` and `canRemember`, which is false when the approval doesn't offer a run grant. Return `null` or `undefined` for the default card. |
+| `renderActivity`        | `(activity, helpers) => Node \| string`          | none        | Show tool activity, which is otherwise only announced to screen readers.                                                                                                                                                              |
+| `formatApprovalPreview` | `(preview, approval, helpers) => Node \| string` | none        | Turn raw previews such as `firstName: Testy` into friendly text.                                                                                                                                                                      |
 
 ### Naming
 
@@ -102,7 +102,7 @@ All are optional and passed to `configure`, next to `client`, `conversationId` a
 | Label                   | Without a name                                 | With a name                                        |
 | ----------------------- | ---------------------------------------------- | -------------------------------------------------- |
 | `title`                 | `{name}`                                       | `{name}`                                           |
-| `placeholder`           | empty                                          | Message `{name}`                                   |
+| `placeholder`           | Message `{name}`                               | Message `{name}`                                   |
 | `message`               | Message                                        | Message `{name}`                                   |
 | `conversation`          | Conversation                                   | Conversation with `{name}`                         |
 | `empty`                 | Send a message to start the conversation.      | Send `{name}` a message to start the conversation. |
@@ -173,15 +173,15 @@ When you set `--yada-accent`, set `--yada-button-color` too. Dark mode's default
 
 | Variable                                                                           | Default                      | Dark                            |
 | ---------------------------------------------------------------------------------- | ---------------------------- | ------------------------------- |
-| `--yada-color`                                                                     | `#172033`                    | `#e2e8f0`                       |
-| `--yada-background`                                                                | `#fff`                       | `#0f172a`                       |
-| `--yada-border`                                                                    | `#cbd5e1`                    | `#334155`                       |
-| `--yada-control-border`                                                            | `--yada-border`, `#64748b`   | same                            |
-| `--yada-accent`                                                                    | `#1d4ed8`                    | `#2563eb`                       |
-| `--yada-button-color`                                                              | `#fff`                       | same                            |
-| `--yada-bubble-background`                                                         | `#f1f5f9`                    | `#1e293b`                       |
-| `--yada-input-background`                                                          | `#fff`                       | `#1e293b`                       |
-| `--yada-focus`                                                                     | `#2563eb`                    | `#60a5fa`                       |
+| `--yada-color`                                                                     | `#111114`                    | `#f4f4f6`                       |
+| `--yada-background`                                                                | `#fff`                       | `#17171c`                       |
+| `--yada-border`                                                                    | `#e4e4e8`                    | `#2c2c34`                       |
+| `--yada-control-border`                                                            | `--yada-border`, `#8e8e99`   | same                            |
+| `--yada-accent`                                                                    | `#111114`                    | `#f4f4f6`                       |
+| `--yada-button-color`                                                              | `#fff`                       | `#111114`                       |
+| `--yada-bubble-background`                                                         | `#fff`                       | `#24242b`                       |
+| `--yada-input-background`                                                          | `#fff`                       | `#24242b`                       |
+| `--yada-focus`                                                                     | `#4f46e5`                    | `#a5b4fc`                       |
 | `--yada-error`                                                                     | `#b91c1c`                    | `#fca5a5`                       |
 | `--yada-approve`, `--yada-approve-color`, `--yada-approve-border`                  | `#15803d`, `#fff`, approve   | same                            |
 | `--yada-decline`, `--yada-decline-color`, `--yada-decline-border`                  | `#b91c1c`, `#fff`, decline   | `#dc2626`, `#fff`               |
@@ -200,37 +200,39 @@ When you set `--yada-accent`, set `--yada-button-color` too. Dark mode's default
 | Variable                                            | Default                       |
 | --------------------------------------------------- | ----------------------------- |
 | `--yada-radius`                                     | Sets panel, card and controls |
-| `--yada-panel-radius`, `--yada-card-radius`         | `12px`                        |
+| `--yada-panel-radius`, `--yada-card-radius`         | `28px`, `20px`                |
 | `--yada-control-radius`                             | `999px`                       |
 | `--yada-field-radius`                               | `26px`                        |
-| `--yada-bubble-radius`, `--yada-bubble-tail-radius` | `18px`, `4px`                 |
-| `--yada-code-radius`, `--yada-code-block-radius`    | `5px`, `10px`                 |
+| `--yada-bubble-radius`, `--yada-bubble-tail-radius` | `20px`, `6px`                 |
+| `--yada-code-radius`, `--yada-code-block-radius`    | `6px`, `12px`                 |
 | `--yada-avatar-radius`                              | `50%`                         |
 
 ### Spacing and size
 
-| Variable                                                                    | Default                         |
-| --------------------------------------------------------------------------- | ------------------------------- |
-| `--yada-spacing`                                                            | `16px`                          |
-| `--yada-gap`, `--yada-header-gap`                                           | `8px`, `12px`                   |
-| `--yada-header-padding`, `--yada-composer-padding`                          | `12px` and the spacing          |
-| `--yada-bubble-padding`, `--yada-input-padding`                             | `10px 14px`, `12px 14px`        |
-| `--yada-card-padding`, `--yada-button-padding`                              | `12px 16px`, `10px 18px`        |
-| `--yada-avatar-size`, `--yada-empty-avatar-size`, `--yada-bubble-max-width` | `40px`, `72px`, `80%`           |
-| `--yada-input-min-height`, `--yada-input-max-height`                        | `48px`, `160px`                 |
-| `--yada-log-height`                                                         | `320px`. Not needed with `fill` |
+| Variable                                                                    | Default                           |
+| --------------------------------------------------------------------------- | --------------------------------- |
+| `--yada-spacing`                                                            | `16px`                            |
+| `--yada-gap`, `--yada-header-gap`                                           | `10px`, `12px`                    |
+| `--yada-header-padding`, `--yada-composer-padding`                          | `12px` and the spacing            |
+| `--yada-bubble-padding`, `--yada-input-padding`                             | `10px 14px`, `13px 8px 13px 18px` |
+| `--yada-card-padding`, `--yada-button-padding`                              | `14px 16px`, `9px 18px`           |
+| `--yada-avatar-size`, `--yada-empty-avatar-size`, `--yada-bubble-max-width` | `40px`, `72px`, `80%`             |
+| `--yada-input-min-height`, `--yada-input-max-height`                        | `50px`, `160px`                   |
+| `--yada-log-height`                                                         | `360px`. Not needed with `fill`   |
 
 ### Fonts, shadows and opacity
 
-| Variable                                                                                                     | Default                          |
-| ------------------------------------------------------------------------------------------------------------ | -------------------------------- |
-| `--yada-font`                                                                                                | `16px/1.5 system-ui, sans-serif` |
-| `--yada-code-font`                                                                                           | A monospace stack                |
-| `--yada-title-font`, `--yada-title-size`, `--yada-title-weight`                                              | Inherited, `1em`, bold           |
-| `--yada-shadow`, `--yada-bubble-shadow`, `--yada-card-shadow`, `--yada-input-shadow`, `--yada-button-shadow` | `none`                           |
-| `--yada-subtitle-opacity`, `--yada-empty-opacity`, `--yada-disabled-opacity`                                 | `.75`, `.65`, `.6`               |
+| Variable                                                                     | Default                                                                |
+| ---------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
+| `--yada-font`                                                                | `15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif`            |
+| `--yada-code-font`                                                           | A monospace stack                                                      |
+| `--yada-title-font`, `--yada-title-size`, `--yada-title-weight`              | Inherited, `1.0667em`, `600`                                           |
+| `--yada-shadow`                                                              | `0 24px 60px -24px rgb(17 17 20 / .22), 0 2px 6px rgb(17 17 20 / .04)` |
+| `--yada-card-shadow`                                                         | `0 8px 24px -12px rgb(17 17 20 / .18)`                                 |
+| `--yada-bubble-shadow`, `--yada-input-shadow`, `--yada-button-shadow`        | `none`                                                                 |
+| `--yada-subtitle-opacity`, `--yada-empty-opacity`, `--yada-disabled-opacity` | `.7`, `.72`, `.45`                                                     |
 
-`cssVariables` exports the list. If you change colors, check their contrast yourself.
+`cssVariables` exports the list, except `--yada-target-color`, the approval screenshot's target ring. If you change colors, check their contrast yourself.
 
 ## Layout
 
