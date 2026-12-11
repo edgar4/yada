@@ -84,6 +84,8 @@ const actor = await pool.completeConnect(new URL(request.url).searchParams);
 
 `client` takes the same `clientId`, `clientSecret`, `clientAuthMethod` and `clientMetadataUrl` as `createMcpOAuth`.
 
+`provider` is the model provider used to answer server `sampling/createMessage` requests, as in [Sampling and elicitation](mcp.md#sampling-and-elicitation); it applies to the shared and actor connections. `signal` aborts the shared catalog connection.
+
 - **Catalog.** The pool discovers tools once, on a shared connection made with `config` as given, so the server must list tools anonymously or `config` must carry a service credential in `token` or `headers`. Otherwise creating the pool rejects with `UnauthorizedError`. Actor connections use neither `token` nor `headers`, only OAuth and any `actorHeaders` you pass.
 - **Public tools.** Remote names in `publicTools` run on the shared connection, for any actor `authorize` allows, connected or not. The server sees no actor credentials on those calls and `_meta` names the actor `anonymous`.
 - **Other tools.** They run on the actor's connection, opened on first use and reconnected as with `reconnectingMcp`. A connection idle for `idleMs` closes, and past `maxConnections` the least recently used idle one closes. A connection in use is never evicted, so connections can exceed `maxConnections` under load.

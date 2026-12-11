@@ -90,4 +90,4 @@ The packaged initializer copies these same files into your new project. Its impo
 
 The server listens on `127.0.0.1`. Put an HTTPS reverse proxy in front of it and set `YADA_STARTER_ORIGIN` to the public origin. Forward the event stream without buffering. Use persistent storage, preserve the encryption key, and follow [backup and recovery guidance](operations.md). SIGINT and SIGTERM stop admission and the worker, close MCP connections, and close storage.
 
-The default profile bounds each run to eight model rounds, sixteen tool calls and sixty seconds. Configure spending limits and monitoring for your host before expanding access. For multiple worker processes or multiple accounts, supply the host's shared authentication rather than this process-local starter session store.
+The default profile bounds each run to 32 model rounds, 64 tool calls and 300 seconds. Configure spending limits and monitoring for your host before expanding access. For multiple worker processes or multiple accounts, supply the host's shared authentication rather than this process-local starter session store.
