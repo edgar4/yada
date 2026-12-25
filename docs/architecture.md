@@ -12,13 +12,11 @@ Yada is a server-side TypeScript runtime. Applications compose a model adapter a
 
 - `core` owns normalized messages, tool contracts, authorization, and bounded execution. It cannot import concrete providers or application integrations.
 - `providers` translate model SDK messages into the core contract. Model credentials stay on the server.
-- Applications supply authenticated actor and tenant identity, tool authorization, and typed handlers. Browser-supplied identity must be verified before invoking Yada.
+- Applications supply authenticated actor and tenant identity, tool authorization, and typed handlers. Browser-supplied identity must be verified before invoking Yada. `authorize`, `execute` and `prepare` may return a value or a promise, and a run's `signal` is optional: without one it ends only by finishing or reaching a limit.
 
 ## Execution
 
 Each run discovers authorized tools, invokes the provider, validates tool arguments, rechecks authorization, and returns tool results to the provider. Round and call limits bound execution.
-
-`authorize`, `execute` and `prepare` may return a value or a promise. `signal` is optional; without one a run ends only by finishing or reaching a limit.
 
 Read-tool failures are returned to the model as a JSON tool result, `{"error": "<category>", "message": "..."}`, so it can self-correct. Categories: `unknown_tool` (unknown or unauthorized name), `invalid_arguments` (Zod issue paths and messages, never raw values) and `tool_failed` (generic text; dependency errors are not exposed). A read tool that exceeds its timeout (`limits.toolTimeoutMs`, default 120,000 ms; a tool may set its own `timeoutMs`) is aborted through its signal and returns the `timeout` category. `maxFailures` (3) consecutive failed rounds fail the run with `dependency_failed`; a round fails only when all of its calls failed, and the count is checked after the round, so the model sees the errors at least once. The count is stored in the checkpoint. Failed `tool_finished` events, and `run_finished` for `dependency_failed`, carry a `cause` (error class and message, long token-like strings redacted, at most 500 characters), also set as `tool.cause` and `run.cause` on tracing spans; the model never sees it. Write-tool errors, authorization revoked after a tool was offered or before a recovered call runs (`tool_denied`), and checkpoint errors remain terminal. Cancellation always yields `cancelled`.
 
