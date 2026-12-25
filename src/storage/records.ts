@@ -144,6 +144,12 @@ export function recordStore(
     }
     return revision + 1;
   }
+  async function touch(key: string, revision: number) {
+    const updated = await db("yada_records")
+      .where({ id: idFor(key), revision })
+      .update({ revision: revision + 1, updated_at: Date.now() });
+    if (updated !== 1) throw new StorageConflict();
+  }
   async function mutate<T>(
     key: string,
     change: (value: unknown) => {
@@ -303,6 +309,7 @@ export function recordStore(
     read,
     stamp,
     write,
+    touch,
     mutate,
     rowId: idFor,
     scan,

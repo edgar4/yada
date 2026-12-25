@@ -49,7 +49,7 @@ A worker claims a lease before execution and renews it while running. The defaul
 
 The service worker also passes the lease to terminal job updates and retries, so a worker that lost its lease cannot finalize or reschedule the job; a job whose run already has a saved outcome is finalized without a lease.
 
-Competing claims raise `RunLeaseError` while a lease remains active. After a crash, retry after expiry. Each new claim receives a unique token; stale workers cannot overwrite the replacement worker's checkpoint. Database compare-and-swap checks prevent lost updates.
+Competing claims raise `RunLeaseError` while a lease remains active. After a crash, retry after expiry. Each new claim receives a unique token; stale workers cannot overwrite the replacement worker's checkpoint. Database compare-and-swap checks prevent lost updates. A job update made under a lease bumps the run record's revision without rewriting its contents, so those updates stay cheap however large the checkpoint is.
 
 Failure to persist a checkpoint raises `CheckpointError`; no successful answer is returned before its outcome is committed. Lease-renewal failures abort execution and leave the run recoverable after expiry. Cancellation requested by the caller is persisted. If a write has an uncertain result, the run remains reconciling until its receipt resolves, for at most one hour; cancellation or the end of that window marks the action `unknown` and ends the run. Ordinary model or tool errors otherwise produce terminal `dependency_failed` outcomes.
 
