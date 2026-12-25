@@ -90,10 +90,8 @@ it("shows the running cost when prices are configured", async () => {
       usage: { inputTokens: 1500, outputTokens: 0 },
     })),
   );
-  await vi.waitFor(() => {
-    expect(tui.screen).toContain("cost 1.5000");
-  });
   await tui.exit();
+  expect(tui.screen).toContain("cost 1.5000");
 });
 
 it("steers a running turn before it changes anything", async () => {
