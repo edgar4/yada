@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { Suspended } from "./action.js";
 import type {
+  Authorize,
   Content,
   Identity,
   ReadTool,
@@ -67,13 +68,13 @@ export function readTool<S extends z.ZodType>(options: {
   timeoutMs?: number;
   stateful?: boolean;
   exclusive?: boolean;
-  authorize: (identity: Identity) => Promise<boolean>;
+  authorize: Authorize;
   execute: (
     args: z.output<S>,
     identity: Identity,
     signal: AbortSignal,
     run?: ToolRun,
-  ) => Promise<Content>;
+  ) => Content | Promise<Content>;
 }): ReadTool {
   return {
     effect: "read",
@@ -85,7 +86,7 @@ export function readTool<S extends z.ZodType>(options: {
       description: options.description,
       parameters: z.toJSONSchema(options.input),
     },
-    authorize: options.authorize,
+    authorize: async (identity) => options.authorize(identity),
     execute: async (args, identity, signal, run) =>
       options.execute(parseArgs(options.input, args), identity, signal, run),
   };

@@ -2,9 +2,9 @@ import { z } from "zod";
 import { abortable } from "./abort.js";
 import { Suspended } from "./action.js";
 import type {
+  Authorize,
   Content,
   ContentPart,
-  Identity,
   ReadTool,
   ToolRun,
 } from "./contracts.js";
@@ -126,7 +126,7 @@ const batchSchema = z.object({
 
 export function computerTool(options: {
   computer: Computer;
-  authorize: (identity: Identity) => Promise<boolean>;
+  authorize: Authorize;
   mode?: ComputerMode;
   name?: string;
   description?: string;
@@ -174,7 +174,7 @@ export function computerTool(options: {
         "Look at the screen and use the mouse and keyboard. Start with a screenshot; coordinates are pixels in the latest screenshot. Mutating actions return OK, so take a screenshot to see their result.",
       parameters: z.toJSONSchema(parameters),
     },
-    authorize: options.authorize,
+    authorize: async (identity) => options.authorize(identity),
     async execute(args, _identity, signal, run): Promise<Content> {
       const batch = batchSchema.safeParse(args);
       if (!batch.success)

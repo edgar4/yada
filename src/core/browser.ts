@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { ComputerMode } from "./computer.js";
-import type { Content, Identity, ReadTool, ToolRun } from "./contracts.js";
+import type { Authorize, Content, ReadTool, ToolRun } from "./contracts.js";
 import {
   ActionRefused,
   approve,
@@ -114,7 +114,7 @@ const escapeState = (content: Content): Content =>
 
 export function browserTool(options: {
   browser: BrowserDriver;
-  authorize: (identity: Identity) => Promise<boolean>;
+  authorize: Authorize;
   mode?: ComputerMode;
   name?: string;
   description?: string;
@@ -163,7 +163,7 @@ export function browserTool(options: {
         "Use a web browser. Read the page with read_page or find and act on its refs; use screenshots and coordinates for canvas, video or cross-origin frames.",
       parameters: z.toJSONSchema(parameters),
     },
-    authorize: options.authorize,
+    authorize: async (identity) => options.authorize(identity),
     async execute(args, _identity, signal, run?: ToolRun): Promise<Content> {
       const action = parseArgs(actionSchema, args);
       if (!available.includes(action.action))

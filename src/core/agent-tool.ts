@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type {
+  Authorize,
   Content,
   Identity,
   ProviderAdapter,
@@ -33,7 +34,7 @@ export function agentTool(options: {
   maxRounds?: number;
   timeoutMs?: number;
   hooks?: RunHooks;
-  authorize?: (identity: Identity) => Promise<boolean>;
+  authorize?: Authorize;
   executeWrite?: ActionExecutor;
 }): ReadTool {
   const depth =

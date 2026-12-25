@@ -4,7 +4,7 @@ export class Cancelled extends Error {
   }
 }
 export function abortable<T>(
-  operation: () => Promise<T>,
+  operation: () => T | Promise<T>,
   signal: AbortSignal,
 ): Promise<T> {
   return new Promise((resolve, reject) => {

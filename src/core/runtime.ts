@@ -75,7 +75,7 @@ export type RunOptions = {
   identity: Identity;
   input: Content;
   system: string;
-  signal: AbortSignal;
+  signal?: AbortSignal;
   history?: readonly Turn[];
   executeWrite?: ActionExecutor;
   limits?: RunLimits;
@@ -179,9 +179,8 @@ async function runLoop(
   const deadline = limits.maxDurationMs
     ? AbortSignal.timeout(limits.maxDurationMs)
     : undefined;
-  const signal = deadline
-    ? AbortSignal.any([options.signal, deadline])
-    : options.signal;
+  const outer = options.signal ?? new AbortController().signal;
+  const signal = deadline ? AbortSignal.any([outer, deadline]) : outer;
   const maxRounds = options.maxRounds ?? limits.maxRounds;
   const maxToolCalls = options.maxToolCalls ?? limits.maxToolCalls;
   if (
@@ -287,9 +286,11 @@ async function runLoop(
     signal.throwIfAborted();
     if (options.output)
       loop.system = `${options.system}\n\nAnswer with only JSON matching this JSON Schema:\n${JSON.stringify(z.toJSONSchema(options.output))}`;
-    for (const tool of tools.values())
-      if (await abortable(() => tool.authorize(identity), signal))
-        loop.visible.push(tool);
+    const allowed = await abortable(
+      () => Promise.all(options.tools.map((tool) => tool.authorize(identity))),
+      signal,
+    );
+    loop.visible = options.tools.filter((_, index) => allowed[index]);
     await relaunch(loop);
     if (loop.visible.length && !provider.capabilities.toolCalling)
       return await finish({ status: "failed", code: "unsupported" });
@@ -313,10 +314,9 @@ async function runLoop(
     }
   } catch (error) {
     if (error instanceof CheckpointError) throw error;
-    if (!options.signal.aborted && !deadline?.aborted)
-      loop.cause = causeText(error);
+    if (!outer.aborted && !deadline?.aborted) loop.cause = causeText(error);
     return await finish(
-      options.signal.aborted
+      outer.aborted
         ? { status: "cancelled" }
         : deadline?.aborted
           ? { status: "failed", code: "timeout" }

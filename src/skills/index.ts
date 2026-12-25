@@ -4,7 +4,7 @@ import { basename, join, resolve, sep } from "node:path";
 import { z } from "zod";
 import { confirmTool } from "../core/policy.js";
 import { readTool } from "../core/tool.js";
-import type { Identity, ReadTool, Tool } from "../core/contracts.js";
+import type { Authorize, ReadTool, Tool } from "../core/contracts.js";
 import { skillDirectories, skillFiles } from "./files.js";
 import { parseSkill } from "./metadata.js";
 
@@ -131,7 +131,7 @@ const message = (error: unknown) =>
 type SkillOptions = {
   directories: readonly string[];
   lenient?: boolean;
-  authorize: (identity: Identity) => Promise<boolean>;
+  authorize: Authorize;
 };
 
 export function loadSkills(

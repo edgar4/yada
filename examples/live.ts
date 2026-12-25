@@ -10,9 +10,8 @@ const tool = readTool({
   name: "catalog_lookup",
   description: "Look up product availability by ID.",
   input: z.strictObject({ id: z.string() }),
-  authorize: () => Promise.resolve(true),
-  execute: ({ id }) =>
-    Promise.resolve(JSON.stringify({ id, available: id === "demo" })),
+  authorize: () => true,
+  execute: ({ id }) => JSON.stringify({ id, available: id === "demo" }),
 });
 const result = await run({
   provider,

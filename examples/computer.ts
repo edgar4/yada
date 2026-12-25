@@ -17,7 +17,7 @@ const result = await run({
   tools: [
     computerTool({
       computer: await playwrightComputer({ page, allowedDomains: [] }),
-      authorize: () => Promise.resolve(true),
+      authorize: () => true,
       mode: "auto",
     }),
   ],

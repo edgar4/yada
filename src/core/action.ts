@@ -1,5 +1,11 @@
 import { z } from "zod";
-import type { Identity, ToolSpec, ToolCall, ToolRun } from "./contracts.js";
+import type {
+  Authorize,
+  Identity,
+  ToolSpec,
+  ToolCall,
+  ToolRun,
+} from "./contracts.js";
 import { compileSchema } from "./json-schema.js";
 export type Preparation = Readonly<{ preview: string; version: string }>;
 export type ActionContext = Readonly<{
@@ -101,13 +107,16 @@ export function writeTool<S extends z.ZodType>(options: {
   description: string;
   version: string;
   input: S;
-  authorize: WriteTool["authorize"];
+  authorize: Authorize;
   prepare: (
     args: z.output<S>,
     identity: Identity,
     signal: AbortSignal,
-  ) => Promise<Preparation>;
-  execute: (args: z.output<S>, context: ActionContext) => Promise<string>;
+  ) => Preparation | Promise<Preparation>;
+  execute: (
+    args: z.output<S>,
+    context: ActionContext,
+  ) => string | Promise<string>;
   reconcile?: WriteTool["reconcile"];
 }): WriteTool {
   return {
@@ -118,7 +127,7 @@ export function writeTool<S extends z.ZodType>(options: {
       description: options.description,
       parameters: z.toJSONSchema(options.input),
     },
-    authorize: options.authorize,
+    authorize: async (identity) => options.authorize(identity),
     prepare: async (args, identity, signal) =>
       options.prepare(options.input.parse(args), identity, signal),
     execute: async (args, context) =>

@@ -12,7 +12,7 @@ Yada is a server-side TypeScript runtime. Applications compose a model adapter a
 
 - `core` owns normalized messages, tool contracts, authorization, and bounded execution. It cannot import concrete providers or application integrations.
 - `providers` translate model SDK messages into the core contract. Model credentials stay on the server.
-- Applications supply authenticated actor and tenant identity, tool authorization, and typed handlers. Browser-supplied identity must be verified before invoking Yada.
+- Applications supply authenticated actor and tenant identity, tool authorization, and typed handlers. Browser-supplied identity must be verified before invoking Yada. `authorize`, `execute` and `prepare` may return a value or a promise, and a run's `signal` is optional: without one it ends only by finishing or reaching a limit.
 
 ## Execution
 

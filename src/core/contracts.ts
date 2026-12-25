@@ -70,6 +70,7 @@ export interface ProviderAdapter {
   ): AsyncGenerator<ProviderDelta, ProviderResult>;
 }
 export type Identity = Readonly<{ actorId: string; tenantId: string }>;
+export type Authorize = (identity: Identity) => boolean | Promise<boolean>;
 export interface ReadTool {
   readonly spec: ToolSpec;
   readonly effect: "read";

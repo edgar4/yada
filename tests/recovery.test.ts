@@ -200,7 +200,6 @@ for (const driver of drivers)
         tools: [],
         input: "Hi",
         system: "Help",
-        signal: AbortSignal.timeout(3000),
       });
       const stored = await s.store.runs.load(identity, s.id);
       expect(stored?.request).toMatchObject({
