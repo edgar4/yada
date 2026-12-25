@@ -1,12 +1,20 @@
-import { mkdir, mkdtemp, readdir, readFile, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  stat,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { PassThrough, Readable } from "node:stream";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createCodingAgent, createFakeProvider } from "../src/index.js";
 import { chat, colorDiff, printer, printOnce } from "../src/cli/chat.js";
 import { failureText } from "../src/cli/format.js";
-import { commands, startCoding } from "../src/cli/coding.js";
+import { commands, firstRun, startCoding } from "../src/cli/coding.js";
 import { readTrace } from "../src/entries/trace.js";
 import { call, gate, say } from "./helpers/fixtures.js";
 
@@ -33,6 +41,29 @@ vi.mock("../src/cli/tui.js", () => ({
     },
   ),
 }));
+const hello = () =>
+  new Response(
+    [
+      { choices: [{ index: 0, delta: { role: "assistant", content: "Hel" } }] },
+      {
+        choices: [
+          { index: 0, delta: { content: "lo" }, finish_reason: "stop" },
+        ],
+      },
+    ]
+      .map(
+        (chunk) =>
+          `data: ${JSON.stringify({ id: "r", object: "chat.completion.chunk", created: 1, model: "m", ...chunk })}\n\n`,
+      )
+      .join("") + "data: [DONE]\n\n",
+    { headers: { "content-type": "text/event-stream" } },
+  );
+const modelSettings = [
+  "YADA_LLM_PROVIDER",
+  "YADA_LLM_BASE_URL",
+  "YADA_LLM_MODEL",
+  "YADA_LLM_API_KEY",
+];
 let root: string;
 let output: string;
 beforeEach(async () => {
@@ -176,30 +207,7 @@ it("runs one prompt from the command line", async () => {
   vi.stubEnv("YADA_LLM_MODEL", "m");
   vi.stubGlobal(
     "fetch",
-    vi.fn(() =>
-      Promise.resolve(
-        new Response(
-          [
-            {
-              choices: [
-                { index: 0, delta: { role: "assistant", content: "Hel" } },
-              ],
-            },
-            {
-              choices: [
-                { index: 0, delta: { content: "lo" }, finish_reason: "stop" },
-              ],
-            },
-          ]
-            .map(
-              (chunk) =>
-                `data: ${JSON.stringify({ id: "r", object: "chat.completion.chunk", created: 1, model: "m", ...chunk })}\n\n`,
-            )
-            .join("") + "data: [DONE]\n\n",
-          { headers: { "content-type": "text/event-stream" } },
-        ),
-      ),
-    ),
+    vi.fn(() => Promise.resolve(hello())),
   );
   vi.spyOn(process, "cwd").mockReturnValue(root);
   expect(await startCoding(["-p", "hi"])).toBe(0);
@@ -220,6 +228,91 @@ it("runs one prompt from the command line", async () => {
     result: { status: "completed", text: "Hello" },
   });
 });
+
+it("asks for the model settings on first run", async () => {
+  for (const name of modelSettings) vi.stubEnv(name, "");
+  const file = join(root, "home", ".env");
+  const asked: [string, boolean | undefined][] = [];
+  const answering =
+    (answers: string[]) => (question: string, secret?: boolean) => {
+      asked.push([question, secret]);
+      return Promise.resolve(answers.shift() ?? "");
+    };
+  await firstRun(file, answering(["", "key-1"]));
+  expect(await readFile(file, "utf8")).toBe(
+    "YADA_LLM_PROVIDER=anthropic\nYADA_LLM_API_KEY=key-1\n",
+  );
+  expect((await stat(file)).mode & 0o777).toBe(0o600);
+  expect(asked.at(-1)).toEqual(["API key: ", true]);
+  expect(process.env["YADA_LLM_API_KEY"]).toBe("key-1");
+  await firstRun(
+    file,
+    answering(["openai-compatible", "http://localhost:1/v1", "m", ""]),
+  );
+  await firstRun(file, answering(["ollama", "llama3"]));
+  expect(await readFile(file, "utf8")).toContain(
+    "YADA_LLM_PROVIDER=openai-compatible\nYADA_LLM_BASE_URL=http://localhost:1/v1\nYADA_LLM_MODEL=m\nYADA_LLM_API_KEY=\nYADA_LLM_PROVIDER=ollama\nYADA_LLM_MODEL=llama3\n",
+  );
+});
+
+it("starts first-run setup in a terminal without a provider", async () => {
+  for (const name of modelSettings) vi.stubEnv(name, "");
+  vi.spyOn(process, "cwd").mockReturnValue(root);
+  const tty = Object.getOwnPropertyDescriptor(process.stdin, "isTTY");
+  Object.defineProperty(process.stdin, "isTTY", {
+    value: true,
+    configurable: true,
+  });
+  try {
+    await expect(startCoding([])).rejects.toThrow(
+      "YADA_LLM_PROVIDER must be one of",
+    );
+  } finally {
+    if (tty) Object.defineProperty(process.stdin, "isTTY", tty);
+    else Reflect.deleteProperty(process.stdin, "isTTY");
+  }
+  expect(output).toContain("Model provider (anthropic");
+  expect(
+    await readFile(join(process.env["YADA_HOME"] ?? "", ".env"), "utf8"),
+  ).toBe("YADA_LLM_PROVIDER=y\nYADA_LLM_API_KEY=y\n");
+});
+
+it("offers MCP tools from YADA_MCP_SERVERS and skips servers that fail", async () => {
+  vi.stubEnv("YADA_LLM_PROVIDER", "ollama");
+  vi.stubEnv("YADA_LLM_MODEL", "m");
+  vi.stubEnv(
+    "YADA_MCP_SERVERS",
+    JSON.stringify([
+      {
+        name: "local",
+        command: process.execPath,
+        args: [
+          "--import",
+          "tsx",
+          fileURLToPath(new URL("./fixtures/mcp-server.ts", import.meta.url)),
+        ],
+        readTools: ["lookup"],
+      },
+      { name: "broken", command: join(root, "missing") },
+    ]),
+  );
+  const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  const fetchMock = vi.fn<
+    (url: unknown, init?: { body?: unknown }) => Promise<Response>
+  >(() => Promise.resolve(hello()));
+  vi.stubGlobal("fetch", fetchMock);
+  vi.spyOn(process, "cwd").mockReturnValue(root);
+  expect(await startCoding(["-p", "hi"])).toBe(0);
+  const request = JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body)) as {
+    tools: { function: { name: string } }[];
+  };
+  expect(request.tools.map((tool) => tool.function.name)).toContain(
+    "local__lookup",
+  );
+  expect(errors).toHaveBeenCalledWith(
+    expect.stringContaining("MCP server broken is unavailable"),
+  );
+}, 20_000);
 
 it("opens the full-screen interface in a terminal", async () => {
   vi.stubEnv("YADA_LLM_PROVIDER", "ollama");

@@ -16,6 +16,7 @@ const pause = 600;
 afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
 });
 
 async function start(
@@ -79,6 +80,21 @@ async function start(
     },
   };
 }
+
+it("shows the running cost when prices are configured", async () => {
+  vi.stubEnv("YADA_LLM_PRICE_INPUT_PER_1K", "1000000");
+  vi.stubEnv("YADA_LLM_PRICE_OUTPUT_PER_1K", "0");
+  const tui = await start(
+    createFakeProvider(() => ({
+      ...say("done"),
+      usage: { inputTokens: 1500, outputTokens: 0 },
+    })),
+  );
+  await vi.waitFor(() => {
+    expect(tui.screen).toContain("cost 1.5000");
+  });
+  await tui.exit();
+});
 
 it("steers a running turn before it changes anything", async () => {
   const first = gate();
