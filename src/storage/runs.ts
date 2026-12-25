@@ -33,10 +33,12 @@ export class RunLeaseError extends Error {
     super("Run is leased or lease has expired");
   }
 }
+const leaseSchema = runSchema.pick({ lease: true });
+const owns = ({ lease }: z.infer<typeof leaseSchema>, token: string) =>
+  lease?.token === token && lease.expiresAt > Date.now();
 export function requireRunLease(value: unknown, token: string): DurableRun {
   const state = runSchema.parse(value);
-  if (state.lease?.token !== token || state.lease.expiresAt <= Date.now())
-    throw new RunLeaseError();
+  if (!owns(state, token)) throw new RunLeaseError();
   return state;
 }
 export const subRunId = (runId: string, callId: string) =>
@@ -60,11 +62,12 @@ export function withRunLease<T>(
     ]);
     const run = await tx.read(key);
     if (!run) throw new RunLeaseError();
+    const held = leaseSchema.parse(run.value);
     const assertOwned = () => {
-      requireRunLease(run.value, ownership.token);
+      if (!owns(held, ownership.token)) throw new RunLeaseError();
     };
     assertOwned();
-    await tx.write(key, run.value, run.revision);
+    await tx.touch(key, run.revision);
     assertOwned();
     return operation(tx, assertOwned);
   });

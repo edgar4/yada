@@ -7,7 +7,7 @@ import { writeTool } from "../src/core/action.js";
 import { operationId } from "../src/storage/actions.js";
 import { RunLeaseError } from "../src/storage/runs.js";
 import { openDatabase } from "../src/storage/database.js";
-import { recordStore } from "../src/storage/records.js";
+import { recordStore, StorageConflict } from "../src/storage/records.js";
 import { gate } from "./helpers/fixtures.js";
 
 for (const driver of drivers)
@@ -98,6 +98,64 @@ for (const driver of drivers)
         restoreClock();
         await first.stop();
         await replacement.stop();
+      }
+    });
+
+    it("fences a job update without rewriting the run record", async () => {
+      const s = await storageFixture(driver);
+      await s.storage.jobs.submit(s.identity, "chat", {
+        id: "one",
+        profileId: "v1",
+        input: "Hello",
+      });
+      const runId = JSON.stringify(["chat", "one"]);
+      const state = await s.storage.runs.claim(
+        s.identity,
+        runId,
+        {
+          input: "Hello",
+          system: "Help",
+          profileId: "v1",
+          provider: "fake",
+          tools: [],
+          maxRounds: 8,
+          maxToolCalls: 16,
+        },
+        30000,
+      );
+      if (!state.lease) throw new Error("Missing lease");
+      const db = await openDatabase(s.config);
+      try {
+        const records = recordStore(db, s.config.encryptionKey);
+        const key = JSON.stringify([
+          "run",
+          s.identity.tenantId,
+          s.identity.actorId,
+          runId,
+        ]);
+        const row = () =>
+          db<{ id: string; value: string; revision: number }>("yada_records")
+            .where({ id: records.rowId(key) })
+            .first("value", "revision");
+        const before = await row();
+        if (!before) throw new Error("Missing run record");
+        await s.storage.jobs.update(
+          s.identity,
+          "chat",
+          "one",
+          { type: "progress" },
+          undefined,
+          { runId, token: state.lease.token },
+        );
+        expect(await row()).toEqual({
+          value: before.value,
+          revision: before.revision + 1,
+        });
+        await expect(
+          records.touch(key, before.revision),
+        ).rejects.toBeInstanceOf(StorageConflict);
+      } finally {
+        await db.destroy();
       }
     });
 
