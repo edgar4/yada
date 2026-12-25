@@ -18,8 +18,7 @@
     "test:package": "node scripts/package-smoke.mjs",
     "test:deployment": "node scripts/deployment-smoke.mjs",
     "starter:init": "node examples/starter/init.mjs",
-    "starter:build": "npm run build && node examples/starter/build.mjs",
-    "starter": "npm run starter:build && node --env-file=.env --import tsx examples/starter/server.ts"
+    "starter": "npm run build && node --env-file=.env --import tsx examples/starter/server.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "1.16.0",

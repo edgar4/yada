@@ -84,7 +84,7 @@ Configured MCP tools inherit the starter workspace identity. Add only servers yo
 
 Finish or cancel active runs before changing their provider, tools or execution limits. Recovery requires the configuration that created an unfinished run; restore that configuration if a change leaves a run waiting.
 
-The packaged initializer copies these same files into your new project. Its imports use Yada's public exports; generated assets and SQLite data stay under the working directory's `work/starter/` folder. Add your own skill folders under the generated `skills/` directory; the repository's Anthropic example is not included automatically.
+The packaged initializer copies these same files into your new project. Its imports use Yada's public exports, and SQLite data stays under the working directory's `work/starter/` folder. There is no build step: the page loads `public/client.js` and Yada's prebuilt widget script as they are, so edit `public/client.js` and reload. Add your own skill folders under the generated `skills/` directory; the repository's Anthropic example is not included automatically.
 
 ## Deploy it
 

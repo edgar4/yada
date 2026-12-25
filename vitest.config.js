@@ -42,7 +42,6 @@ export default defineConfig({
         "src/index.ts",
         "src/cli/index.ts",
         "src/widget/**",
-        "examples/starter/client.ts",
         "examples/starter/server.ts",
       ],
       thresholds: { lines: 95, functions: 95, statements: 95, branches: 85 },

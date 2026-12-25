@@ -201,7 +201,7 @@ void [runtime, client, widget, providers, storage, mcp, skills, service, evals, 
     join(starter, "skills/installed"),
     { recursive: true },
   );
-  await verifyStarter(starter, execute, npm);
+  await verifyStarter(starter);
   console.log(
     `Installed and verified ${packed.name}@${packed.version} and its standalone starter`,
   );

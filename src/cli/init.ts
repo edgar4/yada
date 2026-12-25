@@ -19,7 +19,7 @@ const manifestSchema = z.object({
   engines: z.object({ node: z.string() }),
   dependencies: z.object({ zod: z.string() }),
   peerDependencies: z.object({ "better-sqlite3": z.string() }),
-  devDependencies: z.object({ tsx: z.string(), esbuild: z.string() }),
+  devDependencies: z.object({ tsx: z.string() }),
 });
 
 export async function runCommand(
@@ -88,20 +88,13 @@ export async function createStarter(directory: string) {
           private: true,
           type: "module",
           engines: manifest.engines,
-          scripts: {
-            build: "node build.mjs",
-            start:
-              "npm run build && node --env-file=.env --import tsx server.ts",
-          },
+          scripts: { start: "node --env-file=.env --import tsx server.ts" },
           dependencies: {
             [manifest.name]: manifest.version,
             "better-sqlite3": manifest.peerDependencies["better-sqlite3"],
             zod: manifest.dependencies.zod,
           },
-          devDependencies: {
-            tsx: manifest.devDependencies.tsx,
-            esbuild: manifest.devDependencies.esbuild,
-          },
+          devDependencies: { tsx: manifest.devDependencies.tsx },
         },
         null,
         2,

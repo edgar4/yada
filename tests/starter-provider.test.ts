@@ -62,7 +62,12 @@ it("uses the configured real provider adapter and executes its tool call", async
     const app = await createStarterApp({
       config: { ...config, storage: fixture.config },
       storage: fixture.storage,
-      assets: { "/": "Yada", "/assets/client.js": "", "/assets/style.css": "" },
+      assets: {
+        "/": "Yada",
+        "/assets/client.js": "",
+        "/assets/style.css": "",
+        "/assets/widget.js": "",
+      },
     });
     try {
       await fixture.storage.jobs.submit(starterIdentity, "chat", {
