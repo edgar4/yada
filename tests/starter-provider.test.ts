@@ -7,7 +7,7 @@ import { starterConfigFromEnv } from "../examples/starter/config.js";
 import { starterIdentity } from "../examples/starter/auth.js";
 import { storageFixture } from "./helpers/storage.js";
 
-it("uses the configured real provider adapter and executes its tool call", async () => {
+it("streams from the configured real provider adapter and executes its tool call", async () => {
   const requests: unknown[] = [];
   const authorization: (string | null)[] = [];
   const providerServer = createNodeServer(async (request) => {
@@ -15,34 +15,44 @@ it("uses the configured real provider adapter and executes its tool call", async
     requests.push(await request.json());
     authorization.push(request.headers.get("authorization"));
     const first = requests.length === 1;
-    return Response.json({
-      id: `completion-${String(requests.length)}`,
-      object: "chat.completion",
-      created: 1,
-      model: "fixture-model",
-      choices: [
-        {
-          index: 0,
-          message: {
-            role: "assistant",
-            content: first ? "" : "The time tool ran.",
-            ...(first
+    expect(requests.at(-1)).toHaveProperty("stream", true);
+    const chunk = (data: object) =>
+      `data: ${JSON.stringify({
+        id: `completion-${String(requests.length)}`,
+        object: "chat.completion.chunk",
+        created: 1,
+        model: "fixture-model",
+        ...data,
+      })}\n\n`;
+    return new Response(
+      chunk({
+        choices: [
+          {
+            index: 0,
+            delta: first
               ? {
+                  role: "assistant",
                   tool_calls: [
                     {
+                      index: 0,
                       id: "time-call",
                       type: "function",
                       function: { name: "current_time", arguments: "{}" },
                     },
                   ],
                 }
-              : {}),
+              : { role: "assistant", content: "The time tool ran." },
+            finish_reason: first ? "tool_calls" : "stop",
           },
-          finish_reason: first ? "tool_calls" : "stop",
-        },
-      ],
-      usage: { prompt_tokens: 20, completion_tokens: 10, total_tokens: 30 },
-    });
+        ],
+      }) +
+        chunk({
+          choices: [],
+          usage: { prompt_tokens: 20, completion_tokens: 10, total_tokens: 30 },
+        }) +
+        "data: [DONE]\n\n",
+      { headers: { "content-type": "text/event-stream" } },
+    );
   });
   providerServer.listen(0, "127.0.0.1");
   await once(providerServer, "listening");
