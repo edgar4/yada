@@ -10,7 +10,7 @@ Yada is an open-source agent harness for TypeScript. Plug in any model, MCP serv
 - **Safe actions:** writes need explicit approval, run at most once and keep durable receipts.
 - **Durable by default:** conversations, runs and approvals survive restarts on SQLite, PostgreSQL or MySQL.
 - **Ready for users:** streaming service API, browser client and an accessible chat widget.
-- **Coding agent:** `yada` in your terminal, with approvals, plan mode, mid-run direction, sub-agents and computer use.
+- **Coding agent:** `yada` in your terminal, with approvals, plan mode, mid-run direction, sub-agents, MCP servers and computer use.
 
 ## Used by
 
@@ -31,7 +31,7 @@ The terminal installers ship a native binary; everything else needs Node 24 or n
 curl -fsSL https://yada.edgar.co.ke/install.sh | sh
 ```
 
-On Windows, `irm https://yada.edgar.co.ke/install.ps1 | iex`. Homebrew, WinGet and npm work too.
+On Windows, `irm https://yada.edgar.co.ke/install.ps1 | iex`. Homebrew, WinGet and npm work too. The first run asks for your model provider and API key.
 
 Tell yada what you want changed. It finds the code, writes the diff and checks its own work, then waits for your yes. Changed your mind mid-run? Type and press Enter: it reads your message before its next change. See the [terminal guide](docs/terminal.md).
 

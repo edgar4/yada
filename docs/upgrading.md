@@ -8,6 +8,11 @@ description: "Breaking changes between Yada versions and what to change when you
 
 Each section lists what changed in that release and what you may need to change.
 
+## Unreleased
+
+- `yada` connects the MCP servers in `YADA_MCP_SERVERS`, from the environment or `~/.yada/.env`, and offers their tools. If that variable is set only for a service on the same machine, unset it for the terminal.
+- `yada` started in a terminal without `YADA_LLM_PROVIDER` asks for the provider and API key and saves them to `~/.yada/.env` instead of exiting. `-p` and piped runs still fail with the configuration error.
+
 ## From 0.10 to 0.11
 
 - `createCodingAgent` reads `settings.json` in its `home` (`~/.yada` by default) and the project's `.yada/settings.json`. Their `deny` rules and saved `mode` now apply to your agents too; pass `mode` to override the mode, or `home` to use other settings. An invalid global file makes `createCodingAgent` throw. See [settings](terminal.md#settings).
