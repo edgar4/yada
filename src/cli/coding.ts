@@ -18,7 +18,7 @@ import { loadSettings, trustProject } from "../coding/settings.js";
 import {
   createProvider,
   providerConfigFromEnv,
-  providerNames,
+  providers,
 } from "../providers/config.js";
 import { connectMcp } from "../connectors/mcp/index.js";
 import { mcpServersFromEnv } from "../connectors/mcp/config.js";
@@ -164,7 +164,7 @@ async function prompt(question: string, secret = false) {
 
 export async function firstRun(file: string, ask: typeof prompt = prompt) {
   const provider =
-    (await ask(`Model provider (${providerNames.join(", ")}) [anthropic]: `)) ||
+    (await ask(`Model provider (${providers.join(", ")}) [anthropic]: `)) ||
     "anthropic";
   const local = provider === "ollama" || provider === "llamacpp";
   const compatible = provider === "openai-compatible";

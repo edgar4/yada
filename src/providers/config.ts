@@ -42,7 +42,7 @@ const cloudConfig = z
 export type ProviderConfig =
   z.input<typeof cloudConfig> | z.input<typeof localOptions>;
 const localProviders: readonly unknown[] = localOptions.shape.provider.options;
-export const providerNames = [
+export const providers = [
   ...cloudConfig.shape.provider.options,
   ...localOptions.shape.provider.options,
 ];
@@ -81,7 +81,7 @@ function invalid(config: Record<string, unknown>, error: z.ZodError) {
     ).join(".");
     const name = key ? (envNames[key] ?? key) : "YADA_LLM_BASE_URL";
     if (key === "provider")
-      return [`${name} must be one of ${providerNames.join(", ")}`];
+      return [`${name} must be one of ${providers.join(", ")}`];
     const value = key
       .split(".")
       .reduce<unknown>(
