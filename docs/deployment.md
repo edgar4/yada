@@ -29,7 +29,7 @@ Publish a new version with `npm publish --access public` after the release check
 
 ## Local container example
 
-The Docker image runs `deploy/server.mjs`: a single fixed demo identity, a deterministic provider, no tools, and a shared bearer token. It is a local integration example. Applications must supply their own verified session authentication, profile authorization, providers and tools before using real accounts or data.
+The Docker image runs `deploy/server.mjs`: a single fixed demo identity, a deterministic provider, no tools, and a shared bearer token. Its worker and handler share an event bus, so a provider that streams sends its text as it is written. It is a local integration example. Applications must supply their own verified session authentication, profile authorization, providers and tools before using real accounts or data.
 
 ```sh
 docker build -t yada:0.12.0 .

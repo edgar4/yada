@@ -78,7 +78,7 @@ This starter does not implement multiple user accounts. In a multi-user host, re
 
 ## Adapt it
 
-`examples/starter/tools.ts` contains two scoped read tools: UTC time and a configuration guide. Replace or extend them with your application's typed tools. `app.ts` composes the provider, worker, authentication and optional MCP connections through Yada's public APIs. The UI reuses `@edgaralochi/yada/widget` and `@edgaralochi/yada/client`.
+`examples/starter/tools.ts` contains two scoped read tools: UTC time and a configuration guide. Replace or extend them with your application's typed tools. `app.ts` composes the provider, worker, authentication and optional MCP connections through Yada's public APIs, and shares one event bus between the worker and the handler so answers stream. The UI reuses `@edgaralochi/yada/widget` and `@edgaralochi/yada/client`.
 
 Configured MCP tools inherit the starter workspace identity. Add only servers you trust and explicitly review any write mappings. The widget displays the existing approval flow; MCP writes still require the [server compatibility contract](mcp.md#approved-writes).
 
