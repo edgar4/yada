@@ -7,6 +7,8 @@ import type {
 } from "../coding/agent.js";
 import type { RunResult } from "../core/contracts.js";
 import type { AgentEvent } from "../core/hooks.js";
+import { usageCostMicros } from "../core/limits.js";
+import { pricingFromEnv } from "../providers/config.js";
 import type { Commands } from "./coding.js";
 import { markdownStream, renderMarkdown } from "./markdown.js";
 import {
@@ -120,8 +122,9 @@ function App(props: {
   commands: Commands;
   initial: string | undefined;
   subscribe: (listener: (event: AgentEvent) => void) => void;
+  pricing: ReturnType<typeof pricingFromEnv>;
 }) {
-  const { agent, commands } = props;
+  const { agent, commands, pricing } = props;
   const { exit } = useApp();
   const [entries, setEntries] = useState<Entry[]>([
     {
@@ -140,7 +143,7 @@ function App(props: {
   const [planReady, setPlanReady] = useState(false);
   const [queued, setQueued] = useState<readonly Entry[]>([]);
   const [telling, setTelling] = useState(false);
-  const [tokens, setTokens] = useState({ input: 0, output: 0 });
+  const [tokens, setTokens] = useState({ input: 0, output: 0, micros: 0 });
   const [mode, setMode] = useState(agent.mode);
   const [tick, setTick] = useState(0);
   const controller = useRef<AbortController>(undefined);
@@ -197,10 +200,12 @@ function App(props: {
       } else if (event.type === "run_finished") {
         cause.current = event.cause;
       } else if (event.type === "model_finished" && event.usage) {
-        const { inputTokens, outputTokens } = event.usage;
+        const { usage } = event;
         setTokens((total) => ({
-          input: total.input + inputTokens,
-          output: total.output + outputTokens,
+          input: total.input + usage.inputTokens,
+          output: total.output + usage.outputTokens,
+          micros:
+            total.micros + (pricing ? usageCostMicros(pricing, usage) : 0),
         }));
       }
     });
@@ -479,7 +484,7 @@ function App(props: {
         {" "}
         {agent.provider.name} · mode {mode} (shift+tab) ·{" "}
         {tokens.input.toLocaleString()} in / {tokens.output.toLocaleString()}{" "}
-        out
+        out{pricing ? ` · cost ${(tokens.micros / 1e6).toFixed(4)}` : ""}
         {agent.session.title ? ` · ${agent.session.title.slice(0, 40)}` : ""}
       </Text>
     </Box>
@@ -498,6 +503,7 @@ export async function runTui(
       commands={commands}
       initial={initial}
       subscribe={subscribe}
+      pricing={pricingFromEnv(process.env)}
     />,
     { exitOnCtrlC: false },
   );

@@ -97,6 +97,10 @@ const username = () => {
     return process.env["USER"] ?? "local";
   }
 };
+export const localIdentity = () => ({
+  actorId: username(),
+  tenantId: "local",
+});
 const protectedPath = (path: string) =>
   path
     .split(sep)
@@ -168,7 +172,7 @@ export async function createCodingAgent(options: {
   const withHooks = (hooks: RunHooks) =>
     options.hooks ? composeHooks(hooks, options.hooks) : hooks;
   const home = options.home ?? defaultHome();
-  const identity = { actorId: username(), tenantId: "local" };
+  const identity = localIdentity();
   const settings = await loadSettings(root, home);
   const skills = await loadSkills({
     directories: [

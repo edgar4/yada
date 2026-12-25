@@ -42,7 +42,7 @@ const cloudConfig = z
 export type ProviderConfig =
   z.input<typeof cloudConfig> | z.input<typeof localOptions>;
 const localProviders: readonly unknown[] = localOptions.shape.provider.options;
-const providers = [
+export const providers = [
   ...cloudConfig.shape.provider.options,
   ...localOptions.shape.provider.options,
 ];

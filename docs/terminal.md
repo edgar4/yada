@@ -30,7 +30,9 @@ YADA_LLM_MODEL=claude-opus-5-5
 YADA_LLM_API_KEY=...
 ```
 
-Every provider Yada supports works, including Ollama and llama.cpp.
+Every provider Yada supports works, including Ollama and llama.cpp. If none is set, the first `yada` in a terminal asks for the provider and its API key and saves them to `~/.yada/.env`.
+
+With [`YADA_LLM_PRICE_*`](configuration.md#server-side-tools) set, the status line shows the session's cost next to its tokens.
 
 ## Use
 
@@ -145,6 +147,8 @@ Permissions and the default mode can be saved in JSON, globally in `~/.yada/sett
 | `bash`                                     | Run a command in the project, with a timeout and capped output |
 | `agent`                                    | Start a read-only sub-agent, in the background if asked        |
 | `wait_agents`, `list_agents`, `stop_agent` | Collect, list or stop background sub-agents                    |
+
+Set [`YADA_MCP_SERVERS`](mcp.md#optional-environment-configuration), in the environment or `~/.yada/.env`, to add MCP servers. Their tools appear as `<server>__<tool>`: `readTools` run without asking, `confirmTools` and `writeTools` ask first like any other change. A server that fails to connect is reported and skipped.
 
 Skills in `.claude/skills`, `.agents/skills` and `~/.yada/skills` are loaded too; identical copies of a skill are ignored, invalid or conflicting duplicates are skipped and listed on one warning line, and the first directory wins. Files over 64 KiB are left out of a skill rather than skipping it.
 

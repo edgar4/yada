@@ -1,18 +1,28 @@
 import { existsSync } from "node:fs";
+import { appendFile, mkdir } from "node:fs/promises";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { Writable } from "node:stream";
 import { createInterface } from "node:readline/promises";
 import { parseArgs } from "node:util";
 import {
   createCodingAgent,
   defaultHome,
   listSessions,
+  localIdentity,
   type Approval,
   type ApprovalRequest,
   type CodingAgent,
 } from "../coding/agent.js";
 import { loadSettings, trustProject } from "../coding/settings.js";
-import { createProvider, providerConfigFromEnv } from "../providers/config.js";
+import {
+  createProvider,
+  providerConfigFromEnv,
+  providers,
+} from "../providers/config.js";
+import { connectMcp } from "../connectors/mcp/index.js";
+import { mcpServersFromEnv } from "../connectors/mcp/config.js";
+import { reconnectingMcp } from "../connectors/mcp/reconnect.js";
 import { chat, printer, printOnce } from "./chat.js";
 import {
   computerKinds,
@@ -40,7 +50,7 @@ Starts the coding agent in the current directory.
   --computer <kind>     ${computerKinds.join(" or ")}: let the agent use a screen
   --plain               use the line interface instead of the full-screen one
   --trace <directory>   record every turn as a trace file in this directory
-Configure the model with YADA_LLM_PROVIDER, YADA_LLM_MODEL and YADA_LLM_API_KEY, in the environment or ~/.yada/.env.`;
+Configure the model with YADA_LLM_PROVIDER, YADA_LLM_MODEL and YADA_LLM_API_KEY, in the environment or ~/.yada/.env. The first run asks for them. YADA_MCP_SERVERS adds MCP servers.`;
 
 export function commands(
   agent: CodingAgent,
@@ -49,14 +59,15 @@ export function commands(
 ): Commands {
   let approver: Commands["approve"] = () => Promise.resolve("no");
   let computer: StartedComputer | undefined;
+  const fixed = agent.tools;
   const setComputer = async (kind?: ComputerKind) => {
-    agent.tools = [];
+    agent.tools = fixed;
     const previous = computer;
     computer = undefined;
     await previous?.close();
     if (!kind) return "Computer off.";
     computer = await start(kind);
-    agent.tools = computer.tools;
+    agent.tools = [...fixed, ...computer.tools];
     return computer.note;
   };
   return {
@@ -131,6 +142,49 @@ export function commands(
   };
 }
 
+async function prompt(question: string, secret = false) {
+  let muted = false;
+  const rl = createInterface({
+    input: process.stdin,
+    output: new Writable({
+      write(chunk: Buffer, _encoding, done) {
+        if (!muted) process.stderr.write(chunk);
+        done();
+      },
+    }),
+    terminal: true,
+  });
+  const answer = rl.question(question);
+  muted = secret;
+  const text = (await answer).trim();
+  rl.close();
+  if (secret) process.stderr.write("\n");
+  return text;
+}
+
+export async function firstRun(file: string, ask: typeof prompt = prompt) {
+  const provider =
+    (await ask(`Model provider (${providers.join(", ")}) [anthropic]: `)) ||
+    "anthropic";
+  const local = provider === "ollama" || provider === "llamacpp";
+  const compatible = provider === "openai-compatible";
+  const settings = {
+    YADA_LLM_PROVIDER: provider,
+    ...(compatible && { YADA_LLM_BASE_URL: await ask("Base URL: ") }),
+    ...((local || compatible) && { YADA_LLM_MODEL: await ask("Model: ") }),
+    ...(!local && { YADA_LLM_API_KEY: await ask("API key: ", true) }),
+  };
+  Object.assign(process.env, settings);
+  await mkdir(dirname(file), { recursive: true });
+  await appendFile(
+    file,
+    Object.entries(settings)
+      .map(([name, value]) => `${name}=${value}\n`)
+      .join(""),
+    { mode: 0o600 },
+  );
+}
+
 export async function startCoding(argv: readonly string[]) {
   const { values, positionals } = (() => {
     try {
@@ -158,8 +212,34 @@ export async function startCoding(argv: readonly string[]) {
     throw new Error(codingUsage);
   const envFile = join(defaultHome(), ".env");
   if (existsSync(envFile)) process.loadEnvFile(envFile);
+  if (
+    !process.env["YADA_LLM_PROVIDER"]?.trim() &&
+    values.print === undefined &&
+    process.stdin.isTTY
+  )
+    await firstRun(envFile);
   const config = providerConfigFromEnv(process.env);
   const root = process.cwd();
+  const identity = localIdentity();
+  const servers = mcpServersFromEnv(process.env);
+  const connected = await Promise.allSettled(
+    servers.map((server) =>
+      reconnectingMcp((signal) =>
+        connectMcp(
+          server,
+          { identity, authorize: () => Promise.resolve(true) },
+          signal,
+        ),
+      ),
+    ),
+  );
+  const connections = connected.flatMap((result, index) => {
+    if (result.status === "fulfilled") return [result.value];
+    console.error(
+      `MCP server ${servers[index]?.name ?? ""} is unavailable: ${result.reason instanceof Error ? result.reason.message : String(result.reason)}`,
+    );
+    return [];
+  });
   const { untrusted, changed } = await loadSettings(root, defaultHome());
   if (untrusted && values.print === undefined && process.stdin.isTTY) {
     const rl = createInterface({
@@ -193,6 +273,7 @@ export async function startCoding(argv: readonly string[]) {
     root,
     provider: createProvider(config),
     providerFor: (model) => createProvider({ ...config, model }),
+    tools: connections.flatMap((connection) => connection.tools),
     ...(mode && { mode }),
     ...(session ? { session } : {}),
     approve: (request) =>
@@ -248,5 +329,8 @@ export async function startCoding(argv: readonly string[]) {
     await handlers.computer().catch((error: unknown) => {
       console.error(error instanceof Error ? error.message : String(error));
     });
+    await Promise.allSettled(
+      connections.map((connection) => connection.close()),
+    );
   }
 }
