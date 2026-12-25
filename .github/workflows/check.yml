@@ -47,6 +47,11 @@ jobs:
       - run: dist-bin/yada-linux-x64/yada --version
       - run: dist-bin/yada-linux-x64/yada --help | grep -q 'Usage. yada'
       - run: "! YADA_LLM_PROVIDER=gemini YADA_LLM_API_KEY=x dist-bin/yada-linux-x64/yada -p hi 2>&1 | grep '@google/genai'"
+      - run: |
+          for provider in anthropic openai; do
+            out=$(YADA_LLM_PROVIDER=$provider YADA_LLM_API_KEY=x YADA_LLM_BASE_URL=http://127.0.0.1:9 YADA_LLM_MAX_RETRIES=0 dist-bin/yada-linux-x64/yada -p hi 2>&1 || true)
+            echo "$out" | grep -q 'Connection error'
+          done
   storage:
     runs-on: ubuntu-latest
     services:

@@ -1,4 +1,4 @@
-import Anthropic from "@anthropic-ai/sdk";
+import type Anthropic from "@anthropic-ai/sdk";
 import type {
   BrowserStateBlockParam,
   ContentBlock,
@@ -69,8 +69,11 @@ const blocksOf = (content: Content): (TextBlockParam | ImageBlockParam)[] =>
 
 const maxContinuations = 3;
 
-const streamedTransient = (error: unknown) =>
-  error instanceof Anthropic.APIError &&
+const streamedTransient = (
+  error: unknown,
+  APIError: typeof Anthropic.APIError,
+) =>
+  error instanceof APIError &&
   error.status === undefined &&
   ["overloaded_error", "api_error", "rate_limit_error"].includes(
     error.type ?? "",
@@ -337,7 +340,14 @@ function toResult(
 export function nativeAnthropicAdapter(
   settings: AnthropicSettings,
 ): ProviderAdapter {
-  const client = new Anthropic(clientOptions(settings));
+  let sdk:
+    | Promise<{ client: Anthropic; APIError: typeof Anthropic.APIError }>
+    | undefined;
+  const load = () =>
+    (sdk ??= import("@anthropic-ai/sdk").then(({ default: Client }) => ({
+      client: new Client(clientOptions(settings)),
+      APIError: Client.APIError,
+    })));
   const params = (
     request: ProviderRequest,
     natives: Partial<Record<Native, ToolSpec>>,
@@ -403,6 +413,7 @@ export function nativeAnthropicAdapter(
     body: MessageCreateParamsNonStreaming,
     signal: AbortSignal,
   ): AsyncGenerator<ProviderDelta, Message> {
+    const { client, APIError } = await load();
     for (let attempt = 0; ; attempt++) {
       let started = false;
       try {
@@ -421,7 +432,7 @@ export function nativeAnthropicAdapter(
           started ||
           signal.aborted ||
           attempt >= settings.maxRetries ||
-          !streamedTransient(error)
+          !streamedTransient(error, APIError)
         )
           throw error;
         await abortable(

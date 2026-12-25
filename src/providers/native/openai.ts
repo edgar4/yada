@@ -1,4 +1,4 @@
-import OpenAI from "openai";
+import type OpenAI from "openai";
 import type {
   ChatCompletionContentPart,
   ChatCompletionCreateParamsNonStreaming,
@@ -152,7 +152,11 @@ function safeJson(text: string): unknown {
 }
 
 export function nativeOpenAIAdapter(settings: OpenAISettings): ProviderAdapter {
-  const client = new OpenAI(clientOptions(settings));
+  let sdk: Promise<OpenAI> | undefined;
+  const load = () =>
+    (sdk ??= import("openai").then(
+      ({ default: Client }) => new Client(clientOptions(settings)),
+    ));
   const params = (
     request: ProviderRequest,
   ): ChatCompletionCreateParamsNonStreaming => {
@@ -187,6 +191,7 @@ export function nativeOpenAIAdapter(settings: OpenAISettings): ProviderAdapter {
       retries: true,
     },
     async complete(request) {
+      const client = await load();
       const response = await client.chat.completions.create(params(request), {
         signal: request.signal,
       });
@@ -219,6 +224,7 @@ export function nativeOpenAIAdapter(settings: OpenAISettings): ProviderAdapter {
       let refused = false;
       const calls: { id: string; name: string; arguments: string }[] = [];
       const slots = new Map<number, (typeof calls)[number]>();
+      const client = await load();
       const chunks = await client.chat.completions.create(
         {
           ...params(request),
