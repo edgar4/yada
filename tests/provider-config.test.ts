@@ -62,6 +62,12 @@ it("names unsupported code settings", () => {
   ).toContain("api is not supported");
 });
 
+it("names only the provider when it is missing", () => {
+  expect(message(() => providerConfigFromEnv({}))).toBe(
+    "Error: Invalid provider configuration: YADA_LLM_PROVIDER must be one of anthropic, openai, gemini, deepseek, ollama, llamacpp, openai-compatible.",
+  );
+});
+
 it("treats blank optional variables as unset", () => {
   expect(
     providerConfigFromEnv({

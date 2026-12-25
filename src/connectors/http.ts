@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { readTool } from "../core/tool.js";
 import { abortable } from "../core/abort.js";
-import type { Identity } from "../core/contracts.js";
+import type { Authorize, Identity } from "../core/contracts.js";
 
 type HeaderValues = Readonly<Record<string, string>>;
 const placeholder = /\{([A-Za-z_]\w*)\}/g;
@@ -16,7 +16,7 @@ export function httpReadTool<S extends z.ZodType>(options: {
     args: z.output<S>,
   ) => Readonly<Record<string, string | undefined>>;
   pathParameters?: (args: z.output<S>) => Readonly<Record<string, string>>;
-  authorize: (identity: Identity) => Promise<boolean>;
+  authorize: Authorize;
   headers?:
     | HeaderValues
     | ((identity: Identity) => HeaderValues | Promise<HeaderValues>);

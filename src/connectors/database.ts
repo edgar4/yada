@@ -3,7 +3,7 @@ import { z } from "zod";
 import { knexClient } from "../optional.js";
 import { readTool } from "../core/tool.js";
 import { abortable } from "../core/abort.js";
-import type { Identity } from "../core/contracts.js";
+import type { Authorize, Identity } from "../core/contracts.js";
 
 const identifier = z.string().regex(/^[A-Za-z_][A-Za-z0-9_]{0,62}$/);
 const configuration = z.discriminatedUnion("driver", [
@@ -51,7 +51,7 @@ export function createReadDatabase(config: ReadDatabaseConfig) {
       values: (
         args: z.output<S>,
       ) => Readonly<Record<string, string | number | boolean | null>>;
-      authorize: (identity: Identity) => Promise<boolean>;
+      authorize: Authorize;
       limit?: number;
     }) {
       const table = identifier.parse(options.table);

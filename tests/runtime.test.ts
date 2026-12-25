@@ -62,6 +62,31 @@ describe("standalone runtime", () => {
       text: "Done",
     });
   });
+  it("accepts plain return values and no signal", async () => {
+    const tool = readTool({
+      name: "lookup",
+      description: "Lookup",
+      input: z.strictObject({ id: z.string() }),
+      authorize: () => true,
+      execute: ({ id }) => `Found ${id}`,
+    });
+    const provider = createFakeProvider((_request, call) =>
+      call === 1 ? invocation : answer,
+    );
+    await expect(
+      run({
+        provider,
+        tools: [tool],
+        identity: { actorId: "actor", tenantId: "tenant" },
+        input: "Find a",
+        system: "Help",
+      }),
+    ).resolves.toEqual({ status: "completed", text: "Done" });
+    expect(provider.requests[1]?.messages.at(-1)).toMatchObject({
+      role: "tool",
+      content: "Found a",
+    });
+  });
   it("hides unauthorized tools", async () => {
     const s = setup();
     s.authorize.mockResolvedValue(false);

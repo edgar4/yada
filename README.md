@@ -101,8 +101,8 @@ const orderStatus = readTool({
   name: "order_status",
   description: "Look up an order by ID.",
   input: z.strictObject({ id: z.string() }),
-  authorize: () => Promise.resolve(true),
-  execute: ({ id }) => Promise.resolve(`Order ${id}: shipped`),
+  authorize: () => true,
+  execute: ({ id }) => `Order ${id}: shipped`,
 });
 
 const result = await run({
@@ -111,7 +111,6 @@ const result = await run({
   identity: { actorId: "user-1", tenantId: "acme" },
   input: "Where is order 1042?",
   system: "Help customers with their orders.",
-  signal: AbortSignal.timeout(30_000),
 });
 if (result.status === "completed") console.log(result.text);
 ```

@@ -69,6 +69,10 @@ const envNames: Record<string, string> = {
 };
 
 function invalid(config: Record<string, unknown>, error: z.ZodError) {
+  if (!(providers as readonly unknown[]).includes(config["provider"]))
+    return new Error(
+      `Invalid provider configuration: YADA_LLM_PROVIDER must be one of ${providers.join(", ")}.`,
+    );
   const messages = error.issues.flatMap((issue) => {
     if (issue.code === "unrecognized_keys")
       return issue.keys.map(
@@ -80,8 +84,6 @@ function invalid(config: Record<string, unknown>, error: z.ZodError) {
         : issue.path.slice(0, 1)
     ).join(".");
     const name = key ? (envNames[key] ?? key) : "YADA_LLM_BASE_URL";
-    if (key === "provider")
-      return [`${name} must be one of ${providers.join(", ")}`];
     const value = key
       .split(".")
       .reduce<unknown>(

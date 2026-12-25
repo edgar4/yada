@@ -5,8 +5,8 @@ const tool = readTool({
   name: "catalog_lookup",
   description: "Look up a product",
   input: z.strictObject({ id: z.string() }),
-  authorize: () => Promise.resolve(true),
-  execute: ({ id }) => Promise.resolve(`Product ${id}: available`),
+  authorize: () => true,
+  execute: ({ id }) => `Product ${id}: available`,
 });
 const provider = createFakeProvider((request, call) =>
   call === 1

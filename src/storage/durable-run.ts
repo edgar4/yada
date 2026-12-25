@@ -52,7 +52,9 @@ export async function runDurable(
   const executeWrite =
     runtime.executeWrite?.withLease?.(token) ?? runtime.executeWrite;
   const controller = new AbortController();
-  const signal = AbortSignal.any([options.signal, controller.signal]);
+  const signal = options.signal
+    ? AbortSignal.any([options.signal, controller.signal])
+    : controller.signal;
   let lost: Error | undefined;
   const stopRenewing = renewEvery(
     Math.floor(leaseMs / 3),

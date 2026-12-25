@@ -7,6 +7,7 @@ import { agentRunners, agentTool } from "../core/agent-tool.js";
 import { addUsage } from "../core/runtime.js";
 import type { RunCheckpoint } from "../core/checkpoint.js";
 import type {
+  Authorize,
   Identity,
   ProviderAdapter,
   ReadTool,
@@ -144,7 +145,7 @@ export function delegateTool(options: {
   limits?: RunLimits;
   maxRounds?: number;
   hooks?: RunHooks;
-  authorize?: (identity: Identity) => Promise<boolean>;
+  authorize?: Authorize;
   isolate?: (
     request: Readonly<{
       id: string;
