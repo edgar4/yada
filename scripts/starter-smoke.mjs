@@ -44,23 +44,24 @@ export async function verifyStarter(directory, execute, npm) {
       const result = input.messages.find((message) => message.role === "tool");
       if (result) assert.match(result.content, /Use the installed runtime/);
       calls++;
-      response.writeHead(200, { "content-type": "application/json" });
+      assert.equal(input.stream, true);
+      response.writeHead(200, { "content-type": "text/event-stream" });
       response.end(
-        JSON.stringify({
+        `data: ${JSON.stringify({
           id: "starter-smoke",
-          object: "chat.completion",
+          object: "chat.completion.chunk",
           created: 1,
           model: "fixture",
           choices: [
             {
               index: 0,
-              message: result
+              delta: result
                 ? { role: "assistant", content: "Installed starter works." }
                 : {
                     role: "assistant",
-                    content: null,
                     tool_calls: [
                       {
+                        index: 0,
                         id: "read-skill",
                         type: "function",
                         function: {
@@ -73,7 +74,7 @@ export async function verifyStarter(directory, execute, npm) {
               finish_reason: result ? "stop" : "tool_calls",
             },
           ],
-        }),
+        })}\n\ndata: [DONE]\n\n`,
       );
     });
   });

@@ -1,5 +1,6 @@
 import {
   connectMcp,
+  createEventBus,
   createHandler,
   createProvider,
   createWorker,
@@ -57,8 +58,10 @@ export async function createStarterApp(options: {
       directories: config.skillDirectories,
       authorize: owns,
     });
+    const bus = createEventBus();
     const worker = createWorker({
       storage,
+      bus,
       profiles: {
         starter: {
           provider,
@@ -78,6 +81,7 @@ export async function createStarterApp(options: {
     });
     const api = createHandler({
       storage,
+      bus,
       origins: [config.origin],
       authenticate: auth.authenticate,
       authorizeProfile: (identity, profile) =>

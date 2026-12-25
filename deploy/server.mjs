@@ -1,5 +1,6 @@
 import { timingSafeEqual } from "node:crypto";
 import {
+  createEventBus,
   createFakeProvider,
   createHandler,
   createNodeServer,
@@ -14,8 +15,10 @@ if (!token || token.length < 32)
 const origin = process.env.YADA_DEMO_ORIGIN ?? "http://localhost:3000";
 const expected = Buffer.from(`Bearer ${token}`);
 const storage = await createStorage(storageConfigFromEnv(process.env));
+const bus = createEventBus();
 const worker = createWorker({
   storage,
+  bus,
   profiles: {
     demo: {
       provider: createFakeProvider(() => ({
@@ -31,6 +34,7 @@ const worker = createWorker({
 });
 const handler = createHandler({
   storage,
+  bus,
   origins: [origin],
   authenticate: async (request) => {
     const actual = Buffer.from(request.headers.get("authorization") ?? "");
