@@ -8,7 +8,7 @@ description: "Breaking changes between Yada versions and what to change when you
 
 Each section lists what changed in that release and what you may need to change.
 
-## Unreleased
+## From 0.12 to 0.13
 
 - `yada` connects the MCP servers in `YADA_MCP_SERVERS`, from the environment or `~/.yada/.env`, and offers their tools. If that variable is set only for a service on the same machine, unset it for the terminal.
 - `yada` started in a terminal without `YADA_LLM_PROVIDER` asks for the provider and API key and saves them to `~/.yada/.env` instead of exiting. `-p` and piped runs still fail with the configuration error.
