@@ -17,7 +17,10 @@ import type { StarterConfig } from "./config.js";
 import { starterTools } from "./tools.js";
 
 export type StarterAssets = Readonly<
-  Record<"/" | "/assets/client.js" | "/assets/style.css", string>
+  Record<
+    "/" | "/assets/client.js" | "/assets/style.css" | "/assets/widget.js",
+    string
+  >
 >;
 
 export async function createStarterApp(options: {
@@ -95,6 +98,7 @@ export async function createStarterApp(options: {
       "/": "text/html; charset=utf-8",
       "/assets/client.js": "text/javascript; charset=utf-8",
       "/assets/style.css": "text/css; charset=utf-8",
+      "/assets/widget.js": "text/javascript; charset=utf-8",
     };
     const route = async (request: Request): Promise<Response> => {
       const authenticated = await auth.handle(request);

@@ -37,7 +37,12 @@ async function setup() {
       toolCalls: [],
       finishReason: "stop",
     })),
-    assets: { "/": "Yada", "/assets/client.js": "", "/assets/style.css": "" },
+    assets: {
+      "/": "Yada",
+      "/assets/client.js": "",
+      "/assets/style.css": "",
+      "/assets/widget.js": "",
+    },
   };
 }
 

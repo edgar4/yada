@@ -62,10 +62,8 @@ it("creates the existing starter, private config, skills directory and pinned de
     private: true,
     type: "module",
     dependencies: { "@edgaralochi/yada": original.version },
-    scripts: {
-      build: "node build.mjs",
-      start: "npm run build && node --env-file=.env --import tsx server.ts",
-    },
+    scripts: { start: "node --env-file=.env --import tsx server.ts" },
+    devDependencies: { tsx: expect.any(String) as string },
   });
   expect(await readFile(join(target, "app.ts"), "utf8")).toBe(
     await readFile(

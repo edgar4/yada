@@ -1,26 +1,17 @@
 import { it, expect } from "vitest";
 import { chromium } from "@playwright/test";
-import { build } from "esbuild";
 import { once } from "node:events";
 import { readFile } from "node:fs/promises";
 import { createFakeProvider, createNodeServer } from "@edgaralochi/yada";
 import { createStarterApp } from "../examples/starter/app.js";
 import { starterConfigFromEnv } from "../examples/starter/config.js";
 import { storageFixture } from "./helpers/storage.js";
+import { widgetBundle } from "./helpers/widget-bundle.js";
 
 it.each([true, false])(
   "runs and resumes the bundled widget with password enabled: %s",
   async (passwordEnabled) => {
     const fixture = await storageFixture("sqlite");
-    const bundle = await build({
-      entryPoints: ["examples/starter/client.ts"],
-      bundle: true,
-      write: false,
-      platform: "browser",
-      format: "esm",
-    });
-    const script = bundle.outputFiles[0]?.text;
-    if (!script) throw new Error("Missing browser bundle");
     const password = "generated-starter-password-123";
     const provider = createFakeProvider(() => ({
       content: "Your private workspace answer.",
@@ -48,11 +39,15 @@ it.each([true, false])(
     });
     const assets = {
       "/": await readFile("examples/starter/public/index.html", "utf8"),
-      "/assets/client.js": script,
+      "/assets/client.js": await readFile(
+        "examples/starter/public/client.js",
+        "utf8",
+      ),
       "/assets/style.css": await readFile(
         "examples/starter/public/style.css",
         "utf8",
       ),
+      "/assets/widget.js": await widgetBundle(),
     };
     const browser = await chromium.launch({ headless: true });
     try {
@@ -134,7 +129,9 @@ it.each([true, false])(
         .waitFor();
       expect(provider.requests).toHaveLength(1);
       expect(await page.evaluate(() => document.cookie)).toBe("");
-      expect(script).not.toContain("never-browser-visible");
+      expect(Object.values(assets).join("")).not.toContain(
+        "never-browser-visible",
+      );
       expect(violations).toEqual([]);
     } finally {
       await browser.close();

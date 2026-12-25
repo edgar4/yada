@@ -1,36 +1,30 @@
-import { BrowserClient, ClientError } from "@edgaralochi/yada/client";
-import {
-  defineYadaWidget,
-  type YadaWidget,
-  type WidgetRunDetail,
-} from "@edgaralochi/yada/widget";
-
-function element(id: string): HTMLElement {
+const { BrowserClient, ClientError, defineYadaWidget } = Yada;
+function element(id) {
   const node = document.getElementById(id);
   if (!node) throw new Error(`Missing element: ${id}`);
   return node;
 }
 const login = element("login");
 const chat = element("chat");
-const form = element("login-form") as HTMLFormElement;
-const password = element("password") as HTMLInputElement;
-const loginButton = element("login-button") as HTMLButtonElement;
-const logout = element("logout") as HTMLButtonElement;
-const retry = element("retry") as HTMLButtonElement;
+const form = element("login-form");
+const password = element("password");
+const loginButton = element("login-button");
+const logout = element("logout");
+const retry = element("retry");
 const status = element("status");
 const error = element("error");
 const container = element("widget");
 const runKey = "yada-starter:run";
 const conversationKey = "yada-starter:conversation";
-const memory = new Map<string, string>();
-function stored(key: string): string | null {
+const memory = new Map();
+function stored(key) {
   try {
     return localStorage.getItem(key);
   } catch {
     return memory.get(key) ?? null;
   }
 }
-function remember(key: string, value: string | null): void {
+function remember(key, value) {
   if (value === null) memory.delete(key);
   else memory.set(key, value);
   try {
@@ -41,9 +35,7 @@ function remember(key: string, value: string | null): void {
       "Browser storage is unavailable. Your conversation cannot resume after a reload.";
   }
 }
-type Face = Record<"l" | "r" | "s" | "d", number[]>;
-type Mood = "neutral" | "smile" | "wink" | "shock" | "anger" | "thinking";
-const faces: Record<Mood, Face> = {
+const faces = {
   neutral: {
     l: [30, 32, 45, 46, 60, 60],
     r: [90, 32, 75, 46, 60, 60],
@@ -81,7 +73,7 @@ const faces: Record<Mood, Face> = {
     d: [60, 78, 0],
   },
 };
-const moods: Partial<Record<string, Mood>> = {
+const moods = {
   Connecting: "thinking",
   "Loading conversation": "thinking",
   Reconnecting: "thinking",
@@ -99,10 +91,10 @@ const moods: Partial<Record<string, Mood>> = {
 };
 const face = element("face");
 const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
-let shown: Face = structuredClone(faces.neutral);
+let shown = structuredClone(faces.neutral);
 let frame = 0;
-function draw(f: Face): void {
-  for (const key of ["l", "r", "s"] as const) {
+function draw(f) {
+  for (const key of ["l", "r", "s"]) {
     const p = f[key];
     face
       .querySelector(`[data-part="${key}"]`)
@@ -115,7 +107,7 @@ function draw(f: Face): void {
   for (const [i, attr] of ["cx", "cy", "r"].entries())
     dot?.setAttribute(attr, String(f.d[i]));
 }
-function mood(name: Mood): void {
+function mood(name) {
   const target = faces[name];
   cancelAnimationFrame(frame);
   if (still) {
@@ -125,24 +117,24 @@ function mood(name: Mood): void {
   }
   const from = structuredClone(shown);
   const start = performance.now();
-  const step = (now: number) => {
+  const step = (now) => {
     const t = Math.min((now - start) / 320, 1);
     const e = 1 - (1 - t) ** 3;
-    for (const key of ["l", "r", "s", "d"] as const)
+    for (const key of ["l", "r", "s", "d"])
       shown[key] = from[key].map((v, i) => v + ((target[key][i] ?? v) - v) * e);
     draw(shown);
     if (t < 1) frame = requestAnimationFrame(step);
   };
   frame = requestAnimationFrame(step);
 }
-function follow(current: YadaWidget): void {
+function follow(current) {
   const line = current.shadowRoot?.querySelector('[role="status"]');
   if (!line) return;
   new MutationObserver(() => {
     if (widget === current) mood(moods[line.textContent] ?? "smile");
   }).observe(line, { childList: true, characterData: true, subtree: true });
 }
-let widget: YadaWidget | undefined;
+let widget;
 let authenticated = false;
 let passwordRequired = true;
 let generation = 0;
@@ -150,17 +142,16 @@ let pending = false;
 let retryAction = () => {
   void checkSession();
 };
-
-function busy(value: boolean): void {
+function busy(value) {
   pending = value;
   loginButton.disabled = logout.disabled = retry.disabled = value;
   form.setAttribute("aria-busy", String(value));
 }
-function detach(): void {
+function detach() {
   widget?.remove();
   widget = undefined;
 }
-function signedOut(message = ""): void {
+function signedOut(message = "") {
   generation++;
   authenticated = false;
   detach();
@@ -184,12 +175,11 @@ const client = new BrowserClient({
   },
 });
 defineYadaWidget();
-
-async function restore(): Promise<void> {
+async function restore() {
   if (!authenticated) return;
   detach();
   retry.hidden = true;
-  const current = document.createElement("yada-chat") as YadaWidget;
+  const current = document.createElement("yada-chat");
   widget = current;
   let conversationId = stored(conversationKey);
   if (!conversationId) {
@@ -198,7 +188,7 @@ async function restore(): Promise<void> {
   }
   current.configure({ client, conversationId, profileId: "starter" });
   current.addEventListener("yada-run", (event) => {
-    remember(runKey, (event as CustomEvent<WidgetRunDetail>).detail.runId);
+    remember(runKey, event.detail.runId);
   });
   container.append(current);
   follow(current);
@@ -231,7 +221,7 @@ async function restore(): Promise<void> {
     retry.hidden = false;
   }
 }
-async function checkSession(): Promise<void> {
+async function checkSession() {
   const operation = ++generation;
   busy(true);
   status.textContent = "Checking your session…";
@@ -247,7 +237,7 @@ async function checkSession(): Promise<void> {
       return;
     }
     if (!response.ok) throw new Error("Session unavailable");
-    const session: unknown = await response.json();
+    const session = await response.json();
     if (
       typeof session !== "object" ||
       session === null ||

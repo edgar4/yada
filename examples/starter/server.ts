@@ -1,7 +1,6 @@
 import { once } from "node:events";
 import { mkdir, readFile } from "node:fs/promises";
-import { dirname, resolve } from "node:path";
-import { pathToFileURL } from "node:url";
+import { dirname } from "node:path";
 import { createNodeServer, createStorage } from "@edgaralochi/yada";
 import { createStarterApp } from "./app.js";
 import { starterConfigFromEnv } from "./config.js";
@@ -14,19 +13,17 @@ if (config.storage.driver === "sqlite")
   });
 const storage = await createStorage(config.storage);
 try {
-  const publicRoot = pathToFileURL(resolve("work/starter/public") + "/");
+  const asset = (url: string) =>
+    readFile(new URL(url, import.meta.url), "utf8");
   const app = await createStarterApp({
     config,
     storage,
     assets: {
-      "/": await readFile(new URL("index.html", publicRoot), "utf8"),
-      "/assets/client.js": await readFile(
-        new URL("client.js", publicRoot),
-        "utf8",
-      ),
-      "/assets/style.css": await readFile(
-        new URL("style.css", publicRoot),
-        "utf8",
+      "/": await asset("public/index.html"),
+      "/assets/client.js": await asset("public/client.js"),
+      "/assets/style.css": await asset("public/style.css"),
+      "/assets/widget.js": await asset(
+        import.meta.resolve("@edgaralochi/yada/widget.js"),
       ),
     },
   });

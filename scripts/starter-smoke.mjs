@@ -25,8 +25,7 @@ async function waitFor(check) {
   throw new Error("Starter did not become ready");
 }
 
-export async function verifyStarter(directory, execute, npm) {
-  execute(npm, ["run", "build"], directory);
+export async function verifyStarter(directory) {
   const password = randomBytes(24).toString("base64url");
   let calls = 0;
   const provider = createServer((request, response) => {
@@ -157,10 +156,11 @@ export async function verifyStarter(directory, execute, npm) {
     assert.equal(openSession.headers.get("set-cookie"), null);
     await stop();
     await start();
-    assert.equal(
-      (await globalThis.fetch(`${origin}/assets/client.js`)).status,
-      200,
-    );
+    for (const asset of ["client.js", "widget.js"])
+      assert.equal(
+        (await globalThis.fetch(`${origin}/assets/${asset}`)).status,
+        200,
+      );
     const cookie = await login();
     const run = `${origin}/v1/conversations/smoke/runs`;
     assert.equal(

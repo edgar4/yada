@@ -41,6 +41,28 @@ export default ts.config(
     },
   },
   {
+    files: ["examples/starter/public/client.js"],
+    languageOptions: {
+      globals: Object.fromEntries(
+        [
+          "Yada",
+          "MutationObserver",
+          "cancelAnimationFrame",
+          "crypto",
+          "document",
+          "fetch",
+          "localStorage",
+          "location",
+          "matchMedia",
+          "performance",
+          "requestAnimationFrame",
+          "structuredClone",
+          "window",
+        ].map((name) => [name, "readonly"]),
+      ),
+    },
+  },
+  {
     files: ["scripts/*.mjs", "deploy/*.mjs"],
     languageOptions: {
       globals: {

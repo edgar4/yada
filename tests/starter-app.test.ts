@@ -20,6 +20,7 @@ const assets: StarterAssets = {
   "/": "<h1>Yada</h1>",
   "/assets/client.js": "export {};",
   "/assets/style.css": "body{}",
+  "/assets/widget.js": "var Yada = {};",
 };
 
 for (const driver of drivers)

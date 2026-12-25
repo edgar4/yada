@@ -4,10 +4,9 @@ import { chromium, type Browser } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
 import { once } from "node:events";
 import { readFile, mkdir } from "node:fs/promises";
-import ts from "typescript";
 import { createNodeServer } from "../src/service/node.js";
 import { jobInputSchema, type Job } from "../src/service/contracts.js";
-import { browserModules } from "./helpers/browser-modules.js";
+import { widgetBundle } from "./helpers/widget-bundle.js";
 
 const password = "starter-password-for-tests-only";
 const malicious = '<img src=x onerror="globalThis.compromised=true">';
@@ -19,30 +18,26 @@ let loginRequested = false;
 let loginGate: Promise<void> | undefined;
 let submissions = 0;
 const jobs = new Map<string, Job>();
-const importMap =
-  '<script type="importmap">{"imports":{"@edgaralochi/yada/client":"/src/client/index.js","@edgaralochi/yada/widget":"/src/widget/index.js","zod":"/node_modules/zod/index.js"}}</script>';
+let widget = "";
 const server = createNodeServer(async (request) => {
   const path = new URL(request.url).pathname;
-  if (path === "/") {
-    const html = await readFile("examples/starter/public/index.html", "utf8");
-    return new Response(html.replace("<head>", `<head>${importMap}`), {
-      headers: { "content-type": "text/html" },
-    });
-  }
+  if (path === "/")
+    return new Response(
+      await readFile("examples/starter/public/index.html", "utf8"),
+      { headers: { "content-type": "text/html" } },
+    );
   if (path === "/assets/style.css")
     return new Response(await readFile("examples/starter/public/style.css"), {
       headers: { "content-type": "text/css" },
     });
   if (path === "/assets/client.js")
-    return new Response(
-      ts.transpileModule(await readFile("examples/starter/client.ts", "utf8"), {
-        compilerOptions: {
-          target: ts.ScriptTarget.ES2022,
-          module: ts.ModuleKind.ESNext,
-        },
-      }).outputText,
-      { headers: { "content-type": "application/javascript" } },
-    );
+    return new Response(await readFile("examples/starter/public/client.js"), {
+      headers: { "content-type": "application/javascript" },
+    });
+  if (path === "/assets/widget.js")
+    return new Response(widget, {
+      headers: { "content-type": "application/javascript" },
+    });
   const valid =
     authenticated && request.headers.get("cookie")?.includes("starter=test");
   if (path === "/auth/session")
@@ -129,7 +124,7 @@ const server = createNodeServer(async (request) => {
       );
     return Response.json(job);
   }
-  return browserModules(request, "");
+  return new Response(null, { status: 404 });
 });
 let browser: Browser;
 let origin: string;
@@ -150,6 +145,7 @@ const signIn = async (page: Awaited<ReturnType<typeof open>>) => {
 };
 beforeAll(async () => {
   await mkdir("work", { recursive: true });
+  widget = await widgetBundle();
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
   const address = server.address();

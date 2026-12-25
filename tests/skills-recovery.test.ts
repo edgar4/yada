@@ -157,6 +157,7 @@ for (const driver of drivers)
           "/": "Yada",
           "/assets/client.js": "",
           "/assets/style.css": "",
+          "/assets/widget.js": "",
         },
       });
       try {
