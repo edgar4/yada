@@ -1,4 +1,4 @@
-import OpenAI from "openai";
+import type OpenAI from "openai";
 import type {
   Response,
   ResponseComputerToolCall,
@@ -374,7 +374,11 @@ function toProviderResult(
 export function nativeOpenAIResponsesAdapter(
   settings: OpenAISettings & ServerToolSettings,
 ): ProviderAdapter {
-  const client = new OpenAI(clientOptions(settings));
+  let sdk: Promise<OpenAI> | undefined;
+  const load = () =>
+    (sdk ??= import("openai").then(
+      ({ default: Client }) => new Client(clientOptions(settings)),
+    ));
   const params = (
     request: ProviderRequest,
   ): ResponseCreateParamsNonStreaming => {
@@ -445,6 +449,7 @@ export function nativeOpenAIResponsesAdapter(
       retries: true,
     },
     async complete(request) {
+      const client = await load();
       const response = await client.responses.create(params(request), {
         signal: request.signal,
       });
@@ -456,6 +461,7 @@ export function nativeOpenAIResponsesAdapter(
       );
     },
     async *stream(request) {
+      const client = await load();
       const events = await client.responses.create(
         { ...params(request), stream: true },
         { signal: request.signal },
