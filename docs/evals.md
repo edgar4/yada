@@ -1,10 +1,12 @@
 ---
 layout: doc
-title: "Evals"
-description: "Run fixture-based agent scenarios against the deterministic fake provider in CI or against a live model."
+title: "Agent evals and regression tests"
+description: "Test AI agents with Yada's fixture-based eval scenarios, against a deterministic fake provider in CI or against a live model with regression checks."
 ---
 
 # Evals
+
+Evals run your agent against fixed scenarios and check what it did, so a prompt, model or tool change that breaks behavior shows up before your users see it.
 
 Scenarios in `evals/scenarios.ts` describe an input, optional `history`, optional `run` settings (`limits`, `maxRounds`, `maxToolCalls`, `summarize`, passed to `run`), scripted tools, a deterministic fake-provider script and the [checks](#checks) in `expect`. Shipped scenarios cover tool error self-correction, multiple tools, approval suspension, skill reads, truncated long output, reasoning replay across tool rounds, parallel reads, delegation to parallel and background sub-agents and multimodal input. `build` receives the provider under test, for tools such as `delegateTool` that run their own model calls. `input` is a string or content parts.
 

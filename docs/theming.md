@@ -1,6 +1,6 @@
 ---
 layout: doc
-title: "Widget theming"
+title: "Chat widget theming"
 description: "Rename and restyle Yada's chat widget: every option, CSS part, variable, slot, render hook and event, with a live restyled example."
 ---
 

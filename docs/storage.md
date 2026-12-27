@@ -1,6 +1,6 @@
 ---
 layout: doc
-title: "Durable storage"
+title: "Durable storage for agent runs"
 description: "Persist Yada conversations, runs, approvals and OAuth sessions with encrypted SQLite, PostgreSQL or MySQL storage and versioned migrations."
 ---
 

@@ -1,6 +1,6 @@
 ---
 layout: doc
-title: "Starter app"
+title: "Starter app for a TypeScript agent"
 description: "Run a complete Yada agent with a real model provider, optional password protection, encrypted storage, scoped tools and the browser widget."
 ---
 

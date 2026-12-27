@@ -154,6 +154,14 @@
   border-top: 2px solid var(--line);
   margin-block: 40px;
 }
+.doc-updated {
+  margin-top: 52px;
+  color: var(--muted);
+  font-size: 14px;
+}
+.doc-updated + .doc-bottom {
+  margin-top: 16px;
+}
 .doc-bottom {
   border-top: 2px solid var(--line);
   padding-top: 26px;

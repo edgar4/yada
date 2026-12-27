@@ -4,9 +4,13 @@ absolute_url %} {% assign page_title = page.title | append: ' · Yada' %} {% if
 page.url == '/' or page.url == '/index.html' %} {% assign page_title =
 page.title %} {% endif %} {% assign page_description = page.description |
 default: site.description %} {% assign social_image =
-'/assets/brand/yada-social.png' | absolute_url %}
+'/assets/brand/yada-social.png' | absolute_url %} {% assign modified =
+site.data.modified[page.name] %}
 <title>{{ page_title | escape }}</title>
 <meta name="description" content="{{ page_description | escape }}" />
+{% if page.sitemap == false %}
+<meta name="robots" content="noindex" />
+{% endif %}
 <link rel="canonical" href="{{ canonical_url }}" />
 <meta property="og:type" content="website" />
 <meta property="og:site_name" content="Yada" />
@@ -39,24 +43,47 @@ default: site.description %} {% assign social_image =
         "name": "Yada",
         "url": {{ home_url | jsonify }},
         "description": {{ site.description | jsonify }},
-        "inLanguage": "en"
+        "inLanguage": "en",
+        "publisher": { "@id": {{ home_url | append: '#author' | jsonify }} }
       },
       {
-        "@type": "SoftwareSourceCode",
+        "@type": "Person",
+        "@id": {{ home_url | append: '#author' | jsonify }},
+        "name": "Edgar Alochi",
+        "url": "https://edgar.co.ke",
+        "sameAs": ["https://github.com/edgar4"]
+      },
+      {
+        "@type": ["SoftwareSourceCode", "SoftwareApplication"],
         "@id": {{ home_url | append: '#source' | jsonify }},
         "name": "Yada",
         "url": {{ home_url | jsonify }},
         "description": {{ site.description | jsonify }},
         "codeRepository": "https://github.com/edgar4/yada",
+        "disambiguatingDescription": "Open-source AI agent harness for TypeScript, published on npm as @edgaralochi/yada",
         "programmingLanguage": "TypeScript",
-        "runtimePlatform": "Node.js 24"
+        "runtimePlatform": "Node.js 24",
+        "applicationCategory": "DeveloperApplication",
+        "operatingSystem": "macOS, Linux, Windows",
+        "license": "https://github.com/edgar4/yada/blob/main/LICENSE",
+        "isAccessibleForFree": true,
+        "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
+        "author": { "@id": {{ home_url | append: '#author' | jsonify }} },
+        "sameAs": [
+          "https://github.com/edgar4/yada",
+          "https://www.npmjs.com/package/@edgaralochi/yada"
+        ]
       },
       {
-        "@type": "WebPage",
+        "@type": {% if page.layout == 'doc' %}"TechArticle"{% else %}"WebPage"{% endif %},
         "@id": {{ canonical_url | jsonify }},
         "url": {{ canonical_url | jsonify }},
         "name": {{ page_title | jsonify }},
         "description": {{ page_description | jsonify }},
+        "headline": {{ page.title | jsonify }},
+        "image": {{ social_image | jsonify }},
+        {% if modified %}"dateModified": {{ modified | jsonify }},{% endif %}
+        "author": { "@id": {{ home_url | append: '#author' | jsonify }} },
         "inLanguage": "en",
         "isPartOf": { "@id": {{ home_url | append: '#website' | jsonify }} },
         "about": { "@id": {{ home_url | append: '#source' | jsonify }} }

@@ -1,10 +1,12 @@
 ---
 layout: doc
-title: "Durable service"
+title: "Agent HTTP service and worker"
 description: "Compose Yada’s authenticated HTTP service and worker for durable conversations, scheduled runs, replayable events, cancellation and action decisions."
 ---
 
 # Durable service
+
+The durable service is Yada's HTTP API plus a background worker. It stores conversations and runs, streams events to clients and carries on after a restart.
 
 Compose the server with your application's authentication and authorization:
 

@@ -1,10 +1,12 @@
 ---
 layout: doc
-title: "Approved actions"
+title: "Human approval for agent actions"
 description: "Build approved write tools in Yada with exact action previews, authenticated decisions, version checks, operation IDs and receipt reconciliation."
 ---
 
 # Approved actions
+
+An approved action is a write that Yada shows to a person and runs only after they say yes. It runs at most once and leaves a receipt.
 
 Define mutating tools with `writeTool`, including a schema, tool version, authorization, preparation, execution, and receipt lookup. Use `createWorker` to connect these tools to durable approvals, or supply `actionExecutor(storage.actions, identity, runId)` to `runDurable`.
 

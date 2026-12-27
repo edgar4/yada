@@ -1,10 +1,12 @@
 ---
 layout: doc
-title: "Operations"
+title: "Usage limits, backups and retention"
 description: "Operate Yada with context and usage limits, encrypted backups, verified restore, key rotation, retention, erasure and recovery monitoring."
 ---
 
 # Operations
+
+This guide covers running Yada in production: capping context and cost, setting tenant quotas, backing up and restoring data, rotating keys, erasing users and monitoring recovery.
 
 ## Context, usage and cost reservations
 

@@ -1,7 +1,7 @@
 ---
 layout: doc
-title: "Upgrading"
-description: "Breaking changes between Yada versions and what to change when you upgrade."
+title: "Upgrade guide"
+description: "Breaking changes in each Yada release and what to change in your code, configuration and database when you upgrade."
 ---
 
 # Upgrading

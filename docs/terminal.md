@@ -1,7 +1,7 @@
 ---
 layout: doc
 title: "Terminal coding agent"
-description: "Install yada with curl, PowerShell, Homebrew, WinGet or npm and use it to read, edit and run code in your terminal, with plans, approvals, mid-run direction, sessions and undo."
+description: "Install yada with curl, PowerShell, Homebrew, WinGet or npm, then read, edit and run code in your terminal with plans, approvals, sessions and undo."
 ---
 
 # Terminal coding agent

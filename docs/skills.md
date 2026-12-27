@@ -1,6 +1,6 @@
 ---
 layout: doc
-title: "Skills"
+title: "Agent Skills with SKILL.md"
 description: "Reuse SKILL.md instructions and resources from Claude, Cursor, Codex and other Agent Skills tools with any Yada model provider."
 ---
 

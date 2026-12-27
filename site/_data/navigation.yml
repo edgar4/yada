@@ -12,6 +12,10 @@
       url: /browser.html
     - title: Widget theming
       url: /theming.html
+    - title: Yada compared
+      url: /comparison.html
+    - title: Engineering articles
+      url: /articles.html
 - title: Connect and act
   pages:
     - title: Skills
