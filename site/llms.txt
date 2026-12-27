@@ -1,0 +1,13 @@
+---
+layout: null
+---
+# Yada
+
+> {{ site.description }}
+
+Yada is MIT-licensed and published on npm as `@edgaralochi/yada`. Source: https://github.com/edgar4/yada
+{% for group in site.data.navigation %}
+## {{ group.title }}
+{% for entry in group.pages %}{% assign guide = site.html_pages | where: "url", entry.url | first %}
+- [{{ guide.title }}]({{ entry.url | absolute_url }}): {{ guide.description }}{% endfor %}
+{% endfor %}

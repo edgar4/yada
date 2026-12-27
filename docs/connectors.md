@@ -1,10 +1,12 @@
 ---
 layout: doc
-title: "Read connectors"
+title: "HTTP and database connectors"
 description: "Connect Yada to reviewed HTTP APIs and tenant-scoped business database reads using typed inputs, authorization checks and bounded results."
 ---
 
 # Read connectors
+
+Read connectors turn an HTTP API or a business database into a typed tool that an agent can query but not change.
 
 `httpReadTool` uses a Zod input schema, a fixed reviewed origin and path, and a trusted query parameter mapper. Only GET requests are issued. Redirects are refused; credentials and headers come from application configuration. Every execution checks authorization again, validates input, uses the caller's abort signal, and bounds streamed response bytes (32,000 by default; at most 1,000,000). Non-success responses and invalid UTF-8 fail without returning response content. Configure only trusted network destinations and headers.
 

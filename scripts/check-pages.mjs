@@ -119,6 +119,18 @@ try {
         [],
         `${name} at ${viewport.width}`,
       );
+      await page.emulateMedia({ colorScheme: "dark" });
+      const dark = await new AxeBuilder({ page })
+        .withRules(["color-contrast"])
+        .analyze();
+      assert.deepEqual(
+        dark.violations.flatMap(({ nodes }) =>
+          nodes.map(({ target }) => target),
+        ),
+        [],
+        `${name} at ${viewport.width} in dark mode`,
+      );
+      await page.emulateMedia({ colorScheme: "light" });
       for (const href of await page
         .locator("a[href]")
         .evaluateAll((anchors) =>
@@ -140,13 +152,17 @@ try {
         if (new URL(src).origin === base)
           assert.equal((await context.request.get(src)).status(), 200, src);
       }
-      const brokenImages = await page
-        .locator("img")
-        .evaluateAll((nodes) =>
-          /** @type {HTMLImageElement[]} */ (nodes)
-            .filter((image) => !image.complete || image.naturalWidth === 0)
-            .map((image) => image.src),
-        );
+      const brokenImages = await page.locator("img").evaluateAll((nodes) =>
+        Promise.all(
+          /** @type {HTMLImageElement[]} */ (nodes).map(async (image) => {
+            image.loading = "eager";
+            return image.decode().then(
+              () => [],
+              () => [image.src],
+            );
+          }),
+        ).then((sources) => sources.flat()),
+      );
       assert.deepEqual(brokenImages, [], `${name}: image loading`);
       if (name === "index.html") {
         await page.screenshot({
@@ -182,7 +198,7 @@ try {
         );
         await page.keyboard.press("Enter");
         assert.equal(await page.locator(":focus").getAttribute("id"), "main");
-      } else {
+      } else if (name !== "404.html") {
         const current = page.locator(
           `a[aria-current=page][href="${mount}/${name}"]`,
         );

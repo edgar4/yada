@@ -13,6 +13,7 @@ export function createSeoCheck({ siteUrl, mount, output, files }) {
     assert.equal(await page.locator("head title").count(), 1);
     const title = (await page.title()).trim();
     assert(title.includes("Yada"));
+    assert(title.length <= 65, `${name}: long title`);
     assert(!titles.has(title), `${name}: duplicate title`);
     titles.add(title);
     const meta = async (selector) => {
@@ -25,6 +26,11 @@ export function createSeoCheck({ siteUrl, mount, output, files }) {
     const description = await meta('name="description"');
     assert(!descriptions.has(description), `${name}: duplicate description`);
     descriptions.add(description);
+    assert(description.length <= 160, `${name}: long description`);
+    assert.equal(
+      await page.locator('head meta[name="robots"][content="noindex"]').count(),
+      name === "404.html" ? 1 : 0,
+    );
     assert.equal(await page.locator('head link[rel="canonical"]').count(), 1);
     assert.equal(
       await page.locator('head link[rel="canonical"]').getAttribute("href"),
@@ -55,26 +61,35 @@ export function createSeoCheck({ siteUrl, mount, output, files }) {
     assert.equal(await scripts.count(), 1);
     const data = JSON.parse(await scripts.textContent());
     assert.equal(data["@context"], "https://schema.org");
-    assert.equal(data["@graph"].length, 3);
+    assert.equal(data["@graph"].length, 4);
     const website = data["@graph"].find(
       (entry) => entry["@type"] === "WebSite",
     );
     const source = data["@graph"].find(
-      (entry) => entry["@type"] === "SoftwareSourceCode",
+      (entry) => entry["@id"] === `${home}#source`,
     );
-    const webPage = data["@graph"].find(
-      (entry) => entry["@type"] === "WebPage",
-    );
+    const webPage = data["@graph"].find((entry) => entry["@id"] === canonical);
     assert.equal(website["@id"], `${home}#website`);
     assert.equal(website.url, home);
     assert.equal(website.name, "Yada");
-    assert.equal(source["@id"], `${home}#source`);
+    const author = data["@graph"].find((entry) => entry["@type"] === "Person");
+    assert.deepEqual(source["@type"], [
+      "SoftwareSourceCode",
+      "SoftwareApplication",
+    ]);
+    assert.equal(source.author["@id"], author["@id"]);
     assert.equal(source.url, home);
     assert.equal(source.codeRepository, "https://github.com/edgar4/yada");
     assert.equal(source.programmingLanguage, "TypeScript");
     assert.equal(source.runtimePlatform, "Node.js 24");
     assert.equal(webPage.url, canonical);
-    assert.equal(webPage["@id"], canonical);
+    assert.equal(
+      webPage["@type"],
+      ["index.html", "404.html"].includes(name) ? "WebPage" : "TechArticle",
+    );
+    assert.equal(webPage.author["@id"], author["@id"]);
+    if (name !== "404.html")
+      assert.match(webPage.dateModified, /^\d{4}-\d{2}-\d{2}$/);
     assert.equal(webPage.name, title);
     assert.equal(webPage.description, description);
     assert.equal(webPage.isPartOf["@id"], website["@id"]);
@@ -105,8 +120,12 @@ export function createSeoCheck({ siteUrl, mount, output, files }) {
     }, xml);
     assert.deepEqual(
       locations.sort(),
-      files.map((file) => `${home}${file === "index.html" ? "" : file}`).sort(),
+      files
+        .filter((file) => file !== "404.html")
+        .map((file) => `${home}${file === "index.html" ? "" : file}`)
+        .sort(),
     );
+    assert.equal(xml.match(/<lastmod>/g)?.length, locations.length);
     const robots = await readFile(join(output, "robots.txt"), "utf8");
     assert.match(robots, /^User-agent: \*\s+Allow: \/\s+Sitemap: https:\/\//);
     assert.equal(
@@ -114,7 +133,7 @@ export function createSeoCheck({ siteUrl, mount, output, files }) {
       `Sitemap: ${home}sitemap.xml`,
     );
     assert(!robots.includes("Disallow:"));
-    for (const file of ["sitemap.xml", "robots.txt"])
+    for (const file of ["sitemap.xml", "robots.txt", "llms.txt"])
       assert.equal(
         (
           await page

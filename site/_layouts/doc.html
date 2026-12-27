@@ -14,6 +14,12 @@ layout: base
       </nav>
     </details>
     <article class="prose">{{ content }}</article>
+    {% assign modified = site.data.modified[page.name] %} {% if modified %}
+    <p class="doc-updated">
+      Last updated
+      <time datetime="{{ modified }}">{{ modified | date: '%-d %B %Y' }}</time>
+    </p>
+    {% endif %}
     <div class="doc-bottom">
       <a href="{{ '/' | relative_url }}">← Back to Yada</a
       ><a href="https://github.com/edgar4/yada/blob/main/docs/{{ page.name }}"

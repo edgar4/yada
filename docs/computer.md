@@ -1,6 +1,6 @@
 ---
 layout: doc
-title: "Computer use"
+title: "Computer use for AI agents"
 description: "Let a Yada agent look at a screen and use the mouse and keyboard through computerTool, with screenshot scaling, approval modes and safe recovery."
 ---
 

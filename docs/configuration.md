@@ -1,7 +1,7 @@
 ---
 layout: doc
 title: "LLM provider configuration"
-description: "Configure hosted and local model providers for Yada, including Anthropic, OpenAI, Gemini, DeepSeek, Ollama, llama.cpp and any OpenAI-compatible endpoint. Keep credentials on your server."
+description: "Configure Yada for Anthropic, OpenAI, Gemini, DeepSeek, Ollama, llama.cpp or any OpenAI-compatible endpoint, with credentials kept on your server."
 ---
 
 # LLM provider configuration

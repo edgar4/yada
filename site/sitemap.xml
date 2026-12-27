@@ -7,7 +7,7 @@ layout: null
 {% for entry in published_pages %}
 {% if entry.published != false and entry.sitemap != false %}
 {% if entry.layout == 'base' or entry.layout == 'doc' %}
-  <url><loc>{{ entry.url | replace: 'index.html', '' | absolute_url | xml_escape }}</loc></url>
+  <url><loc>{{ entry.url | replace: 'index.html', '' | absolute_url | xml_escape }}</loc>{% assign modified = site.data.modified[entry.name] %}{% if modified %}<lastmod>{{ modified }}</lastmod>{% endif %}</url>
 {% endif %}
 {% endif %}
 {% endfor %}

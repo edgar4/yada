@@ -149,6 +149,15 @@ const play = () => {
   next();
 };
 byId("replay").addEventListener("click", play);
+
+const demo = doc.querySelector(".computer-video");
+if (reduce) demo.controls = true;
+else
+  new globalThis.IntersectionObserver(([entry]) => {
+    if (entry.isIntersecting) void demo.play().catch(() => {});
+    else demo.pause();
+  }).observe(demo);
+
 if (reduce) play();
 else
   new globalThis.IntersectionObserver(

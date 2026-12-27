@@ -1,6 +1,6 @@
 ---
 layout: base
-title: "Yada — open-source AI agent harness for your app"
+title: "Yada — open-source AI agent harness for TypeScript"
 description: "Yada is a free, open-source agent harness for TypeScript. Let your users get things done by chatting, or run its coding agent in your terminal."
 ---
 
@@ -327,6 +327,7 @@ description: "Yada is a free, open-source agent harness for TypeScript. Let your
         <div class="blob" aria-hidden="true"></div>
         <img
           class="terminal-gif"
+          loading="lazy"
           src="{{ '/assets/demo/yada-terminal.gif' | relative_url }}"
           width="1200"
           height="780"
@@ -342,6 +343,7 @@ description: "Yada is a free, open-source agent harness for TypeScript. Let your
         <div class="blob" aria-hidden="true"></div>
         <img
           class="terminal-gif"
+          loading="lazy"
           src="{{ '/assets/demo/yada-plan-mode.gif' | relative_url }}"
           width="1007"
           height="888"
@@ -407,11 +409,10 @@ description: "Yada is a free, open-source agent harness for TypeScript. Let your
         <div class="blob" aria-hidden="true"></div>
         <video
           class="computer-video"
-          autoplay
           muted
           loop
           playsinline
-          preload="metadata"
+          preload="none"
           width="960"
           height="600"
           poster="{{ '/assets/demo/yada-computer-use.jpg' | relative_url }}"
@@ -543,6 +544,65 @@ description: "Yada is a free, open-source agent harness for TypeScript. Let your
         ><h3>Deployment</h3>
         <span aria-hidden="true">→</span></a
       >
+    </div>
+  </section>
+
+  <section class="sec wrap" id="questions" aria-labelledby="questions-title">
+    <h2 id="questions-title" class="centered">Common questions</h2>
+    <div class="faq">
+      <div>
+        <h3>What is Yada?</h3>
+        <p>
+          Yada is a free, open-source AI agent harness for TypeScript. It runs
+          an agent inside your own backend: it calls the model, runs your tools,
+          asks a person before a write and resumes after a restart. The same
+          engine powers yada, a coding agent for your terminal.
+        </p>
+      </div>
+      <div>
+        <h3>What is an agent harness?</h3>
+        <p>
+          An agent harness is the software around a language model. The model
+          decides what to do next. The harness runs the tools, checks
+          permissions, asks for approval, saves progress and enforces limits.
+        </p>
+      </div>
+      <div>
+        <h3>Which models does Yada support?</h3>
+        <p>
+          Anthropic, OpenAI, Gemini, DeepSeek, Ollama, llama.cpp and any
+          OpenAI-compatible endpoint. You choose one with
+          <a href="{{ '/configuration.html' | relative_url }}"
+            >environment variables</a
+          >, not code.
+        </p>
+      </div>
+      <div>
+        <h3>Can the agent change data without asking?</h3>
+        <p>
+          Write tools show the exact change and wait for someone to approve it.
+          Remembering an approval for identical writes is off unless you enable
+          it. See
+          <a href="{{ '/actions.html' | relative_url }}">approved actions</a>.
+        </p>
+      </div>
+      <div>
+        <h3>Is Yada free?</h3>
+        <p>
+          Yes. Yada is MIT-licensed and has no hosted plan. You pay your model
+          provider directly, or run a local model with Ollama or llama.cpp.
+        </p>
+      </div>
+      <div>
+        <h3>How does Yada compare with other agent frameworks?</h3>
+        <p>
+          Yada focuses on agents inside an existing product, with approvals,
+          durable runs and a chat widget included. Read
+          <a href="{{ '/comparison.html' | relative_url }}"
+            >Yada, Mastra, LangGraph and OpenAI Agents SDK compared</a
+          >.
+        </p>
+      </div>
     </div>
   </section>
 

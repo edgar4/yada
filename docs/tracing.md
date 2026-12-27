@@ -1,6 +1,6 @@
 ---
 layout: doc
-title: "Tracing"
+title: "Agent tracing and replay"
 description: "Record every model request, model response, tool call and run event of a run as a JSONL trace you can inspect, replay and turn into evals."
 ---
 
