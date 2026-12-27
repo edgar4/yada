@@ -25,7 +25,14 @@
     <link
       rel="stylesheet"
       href="https://fonts.googleapis.com/css2?family=Geist:wght@400..700&family=Geist+Mono:wght@400;600&display=swap"
+      media="print"
+      onload="this.media = 'all'"
     />
+    <noscript
+      ><link
+        rel="stylesheet"
+        href="https://fonts.googleapis.com/css2?family=Geist:wght@400..700&family=Geist+Mono:wght@400;600&display=swap"
+    /></noscript>
     <link
       rel="stylesheet"
       href="{{ '/assets/site.css' | relative_url }}?v={{ asset_version }}"
